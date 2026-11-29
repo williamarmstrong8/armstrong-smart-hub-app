@@ -87,6 +87,31 @@ export type ActivitySummary = {
   /** [seconds from start, bpm], at most 300 points. */
   heartRate: [number, number][];
   metrics: ActivityMetrics;
+  /** The GPS route, the elevation profile and Strava-style splits; null for activities without records. */
+  track: ActivityTrack | null;
+};
+
+/**
+ * What a map and a splits table need, kept small: at most 600 route points (degrees, 5 places),
+ * 200 elevation points, and one split per whole kilometre and mile (plus the part left over).
+ */
+export type ActivityTrack = {
+  /** [lat, lon] */
+  route: [number, number][];
+  /** [metres from start, metres above sea level] */
+  elevation: [number, number][];
+  splitsKm: Split[];
+  splitsMi: Split[];
+};
+
+export type Split = {
+  /** Metres covered in the split (the last one is usually short). */
+  meters: number;
+  /** Moving seconds: time with the watch recording, pauses left out. */
+  seconds: number;
+  /** Climb minus descent across the split, metres. */
+  elevation: number | null;
+  avgHr: number | null;
 };
 
 /**
@@ -253,7 +278,83 @@ function activity(messages: FitMessage[], offset: number): ActivitySummary | nul
     trainingEffect: num(first, 24, 10),
     heartRate,
     metrics: activityMetrics(messages, start, sportName, subSport, records),
+    track: activityTrack(byNum(messages, MSG.record)),
   };
+}
+
+const SEMICIRCLE = 180 / 2 ** 31;
+
+/** Route, elevation and splits from the record messages (lat 0, lon 1, distance 5, altitude 78 or 2, heart rate 3). */
+export function activityTrack(records: FitMessage[]): ActivityTrack | null {
+  type Point = { t: number; d: number | null; lat: number | null; lon: number | null; alt: number | null; hr: number | null };
+  const points: Point[] = [];
+  for (const r of records) {
+    const t = num(r, 253);
+    if (t === null) continue;
+    const lat = num(r, 0), lon = num(r, 1);
+    const alt = num(r, 78, 5) ?? num(r, 2, 5);
+    const hr = num(r, 3);
+    points.push({
+      t, d: num(r, 5, 100),
+      lat: lat === null || lon === null || (lat === 0 && lon === 0) ? null : lat * SEMICIRCLE,
+      lon: lat === null || lon === null || (lat === 0 && lon === 0) ? null : lon * SEMICIRCLE,
+      alt: alt === null ? null : alt - 500,
+      hr: hr !== null && hr > 0 ? hr : null,
+    });
+  }
+  if (points.length < 2) return null;
+
+  const located = points.filter((p) => p.lat !== null && Math.abs(p.lat) <= 90 && Math.abs(p.lon!) <= 180);
+  const routeStep = Math.max(1, Math.ceil(located.length / 600));
+  const route = located.filter((_, i) => i % routeStep === 0 || i === located.length - 1)
+    .map((p) => [Math.round(p.lat! * 1e5) / 1e5, Math.round(p.lon! * 1e5) / 1e5] as [number, number]);
+
+  const measured = points.filter((p) => p.d !== null);
+  const climbing = measured.filter((p) => p.alt !== null);
+  const elevationStep = Math.max(1, Math.ceil(climbing.length / 200));
+  const elevation = climbing.filter((_, i) => i % elevationStep === 0 || i === climbing.length - 1)
+    .map((p) => [Math.round(p.d!), Math.round(p.alt! * 10) / 10] as [number, number]);
+
+  const splits = (unit: number): Split[] => {
+    const out: Split[] = [];
+    if (measured.length < 2 || measured.at(-1)!.d! < 50) return out;
+    let startD = 0, seconds = 0, hrSum = 0, hrCount = 0;
+    let startAlt: number | null = measured.find((p) => p.alt !== null)?.alt ?? null;
+    let lastAlt = startAlt;
+    let boundary = unit;
+    for (let i = 1; i < measured.length; i++) {
+      const a = measured[i - 1], b = measured[i];
+      const dt = b.t - a.t;
+      // A gap over 30 s with the distance standing still is a pause; leave it out of moving time.
+      if (dt > 0 && !(dt > 30 && b.d! - a.d! < 5)) seconds += Math.min(dt, 30 * 60);
+      if (b.hr !== null) { hrSum += b.hr; hrCount++; }
+      if (b.alt !== null) lastAlt = b.alt;
+      while (b.d! >= boundary) {
+        // Split the step at the boundary so each split gets its share of the time.
+        const share = b.d! > a.d! ? (boundary - a.d!) / (b.d! - a.d!) : 1;
+        const over = Math.max(0, Math.min(1, 1 - share)) * Math.max(0, Math.min(dt, 30 * 60));
+        out.push({
+          meters: boundary - startD, seconds: Math.round((seconds - over) * 10) / 10,
+          elevation: startAlt === null || lastAlt === null ? null : Math.round(lastAlt - startAlt),
+          avgHr: hrCount ? Math.round(hrSum / hrCount) : null,
+        });
+        startD = boundary; seconds = over; hrSum = 0; hrCount = 0; startAlt = lastAlt;
+        boundary += unit;
+      }
+    }
+    const rest = measured.at(-1)!.d! - startD;
+    if (rest >= 20 && seconds > 0) {
+      out.push({
+        meters: Math.round(rest), seconds: Math.round(seconds * 10) / 10,
+        elevation: startAlt === null || lastAlt === null ? null : Math.round(lastAlt - startAlt),
+        avgHr: hrCount ? Math.round(hrSum / hrCount) : null,
+      });
+    }
+    return out;
+  };
+
+  if (!route.length && !elevation.length && measured.length < 2) return null;
+  return { route, elevation, splitsKm: splits(1000), splitsMi: splits(1609.344) };
 }
 
 /** Max and resting heart rate from the zones the watch used, or its user profile. */

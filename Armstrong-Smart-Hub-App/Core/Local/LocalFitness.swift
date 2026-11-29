@@ -21,7 +21,9 @@ nonisolated enum LocalFitness {
             }
             row["metrics"] = LocalDB.parse(row["metrics"])
             row["heartRate"] = LocalDB.parse(row["heartRate"])
-            return HubJS.fitness.call("activity", row).map(LocalHub.Reply.ok) ?? .notFound
+            guard var out = HubJS.fitness.call("activity", row) as? [String: Any] else { return .notFound }
+            out["track"] = track(id) ?? NSNull()
+            return .ok(out)
         }
         r["GET /api/mobile/fitness/sleep"] = { _ in
             .ok(["sleep": db.query(
@@ -150,6 +152,14 @@ nonisolated enum LocalFitness {
                 [fileId, a["sport"] ?? "generic", a["subSport"], start, startMs, a["utcOffset"], a["elapsedSeconds"],
                  a["movingSeconds"], a["distanceMeters"], a["calories"], a["avgHeartRate"], a["maxHeartRate"],
                  a["ascentMeters"], a["avgSpeed"], a["trainingEffect"], LocalDB.json(a["heartRate"]) ?? "[]", LocalDB.json(a["metrics"])])
+            if let t = a["track"] as? [String: Any] {
+                db.run(
+                    """
+                    insert or replace into fitness_activity_tracks (file_id, route, elevation, splits_km, splits_mi) values (?, ?, ?, ?, ?)
+                    """,
+                    [fileId, LocalDB.json(t["route"]) ?? "[]", LocalDB.json(t["elevation"]) ?? "[]",
+                     LocalDB.json(t["splitsKm"]) ?? "[]", LocalDB.json(t["splitsMi"]) ?? "[]"])
+            }
         }
         for case let d as [String: Any] in s["daily"] as? [Any] ?? [] {
             guard let day = d["day"] as? String else { continue }
@@ -211,6 +221,14 @@ nonisolated enum LocalFitness {
             """,
             [day, steps, goal, restingHr, distance, activeKcal, restingKcal, activeSeconds, ascent, descent, moderate, vigorous,
              LocalDB.iso(Date()), final])
+    }
+
+    /// An activity's route, elevation and splits, as the parser wrote them; nil for activities read
+    /// before tracks were kept (their raw files are gone).
+    static func track(_ fileId: String) -> [String: Any]? {
+        guard let row = db.one("select route, elevation, splits_km, splits_mi from fitness_activity_tracks where file_id = ?", [fileId]) else { return nil }
+        return ["route": LocalDB.parse(row["route"]), "elevation": LocalDB.parse(row["elevation"]),
+                "splitsKm": LocalDB.parse(row["splits_km"]), "splitsMi": LocalDB.parse(row["splits_mi"])]
     }
 
     // MARK: Live

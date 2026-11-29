@@ -9,7 +9,7 @@ import Observation
 final class AppRouter {
     static let shared = AppRouter()
 
-    enum Card: String { case checkin, briefing, diet }
+    enum Card: String { case checkin, briefing, diet, strava }
 
     struct Request: Equatable {
         var tab: HubTab

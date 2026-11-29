@@ -197,6 +197,14 @@ nonisolated enum LocalSchema {
         """
         alter table diet_foods add column tip text;
         """,
+        // 10: an activity's GPS route, elevation and splits, for its map, the Strava draft and the
+        // share card. Kept apart from fitness_activities so the snapshot's 100-row reads stay small.
+        """
+        create table if not exists fitness_activity_tracks (
+          file_id text primary key, route text not null default '[]', elevation text not null default '[]',
+          splits_km text not null default '[]', splits_mi text not null default '[]'
+        );
+        """,
     ]
 
     static func migrate(_ db: LocalDB) {

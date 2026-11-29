@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 
 /// GET /api/mobile/fitness: what the hub has parsed from the watch's files.
@@ -172,14 +173,17 @@ struct FitnessActivityDetail: Decodable {
     var extras: ActivityExtras?
     /// The watch's recovery time after the session.
     var recoveryHours: Double?
+    /// GPS route, elevation and splits; nil for activities read before these were kept.
+    var track: ActivityTrack?
 
     init(from decoder: Decoder) throws {
         activity = try FitnessActivity(from: decoder)
-        struct Rest: Decodable { var heartRate: [[Double]]; var extras: ActivityExtras?; var recoveryHours: Double? }
+        struct Rest: Decodable { var heartRate: [[Double]]; var extras: ActivityExtras?; var recoveryHours: Double?; var track: ActivityTrack? }
         let rest = try Rest(from: decoder)
         heartRate = rest.heartRate
         extras = rest.extras
         recoveryHours = rest.recoveryHours
+        track = rest.track
     }
 
     /// (seconds from start, bpm)
@@ -306,4 +310,30 @@ enum FitnessFormat {
         default: .blue
         }
     }
+}
+
+/// An activity's route and splits (lib/fitness/summarize.ts activityTrack).
+struct ActivityTrack: Decodable {
+    /// [lat, lon]
+    var route: [[Double]]
+    /// [metres from start, metres above sea level]
+    var elevation: [[Double]]
+    var splitsKm: [Split]
+    var splitsMi: [Split]
+
+    struct Split: Decodable {
+        var meters: Double
+        var seconds: Double
+        var elevation: Double?
+        var avgHr: Int?
+        /// m/s
+        var speed: Double { seconds > 0 ? meters / seconds : 0 }
+    }
+
+    var coordinates: [CLLocationCoordinate2D] {
+        route.compactMap { $0.count == 2 ? CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) : nil }
+    }
+
+    /// Splits in the phone's units: miles in the US, kilometres elsewhere.
+    var splits: [Split] { Locale.current.measurementSystem == .metric ? splitsKm : splitsMi }
 }

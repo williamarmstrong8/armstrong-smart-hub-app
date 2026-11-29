@@ -32,6 +32,19 @@ struct SettingsView: View {
                         Text("Opens the hub's Calendar page in Safari, where Google is linked. Reconnect to let Jarvis add events.")
                     }
                 }
+                GlassSection {
+                    NavigationLink {
+                        StravaSettingsPage()
+                    } label: {
+                        LabeledContent {
+                            Text(Strava.shared.isConnected ? "Connected" : "Not connected")
+                        } label: {
+                            Label("Strava", systemImage: "figure.run")
+                        }
+                    }
+                } footer: {
+                    Text("Drafts a post for each run and workout; you look it over and post it from Fitness.")
+                }
                 PhoneFeaturesSettings()
                 GlassSection {
                     NavigationLink {

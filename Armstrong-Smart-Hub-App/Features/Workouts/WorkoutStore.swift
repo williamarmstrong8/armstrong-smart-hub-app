@@ -570,6 +570,7 @@ final class WorkoutStore {
         active = nil
         guard !workout.completedSets.isEmpty else { return }
         rememberNotes(workout)
+        StravaDrafts.shared.workoutFinished(workout)
         pending.append(workout)
         save(pending, to: Self.pendingURL)
         // So the next workout fills in from this one, even offline.

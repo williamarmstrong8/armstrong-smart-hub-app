@@ -978,7 +978,13 @@ final class FitStore {
     func markUploaded(_ id: String, parseError: String?) {
         saved[id]?.uploadedAt = .now
         saved[id]?.parseError = parseError
-        if parseError == nil, let item = saved[id] { try? FileManager.default.removeItem(at: url(item)) }
+        if parseError == nil, let item = saved[id] {
+            // A new run or workout from the watch: keep its file for the Strava draft before it goes.
+            if item.kind == "activity", let data = try? Data(contentsOf: url(item)) {
+                StravaDrafts.shared.watchActivityRead(fileId: id, fit: data)
+            }
+            try? FileManager.default.removeItem(at: url(item))
+        }
         write(saved, to: "saved.json")
     }
 

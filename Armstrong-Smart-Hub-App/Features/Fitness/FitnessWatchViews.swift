@@ -116,12 +116,18 @@ struct ActivityPage: View {
         FitPage(title: activity.title) {
             header
             StatStrip(items: stats).padding(.bottom, 8)
+            if let track = detail?.track, track.route.count > 1 { RouteMapSection(track: track) }
             if detail?.extras != nil || activity.trainingEffect != nil { verdict }
             SessionFeedbackSection(kind: "activity", id: activity.id)
+            if let track = detail?.track, track.splits.count > 1 {
+                SplitsSection(track: track, pace: ["running", "walking", "hiking", "swimming"].contains(activity.sport))
+            }
             heartRate
             if let sets = detail?.extras?.sets.filter({ ($0.reps ?? 0) > 0 }), !sets.isEmpty { setsSection(sets) }
             if let laps = detail?.extras?.laps, laps.count > 1 { lapsSection(laps) }
             if let efforts = detail?.extras?.bestEfforts, !efforts.isEmpty { effortsSection(efforts) }
+            // The share card (Save to Photos) and the Strava post.
+            StravaShareSection(source: .activity(activity, detail))
         }
         .task {
             loaded = await store.detail(activity.id, api: session.api)
