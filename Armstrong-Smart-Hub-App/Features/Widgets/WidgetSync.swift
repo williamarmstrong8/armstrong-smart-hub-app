@@ -60,6 +60,11 @@ enum WidgetSync {
     /// A live reading from the watch. Body Battery and stress move slowly, so these reload the
     /// widgets at most every few minutes (the system budgets reloads anyway).
     static func live(_ kind: LiveStore.Kind, _ value: Int, at date: Date) {
+        // Heart rate arrives every second, and each call here reads and rewrites the glance file on
+        // the main thread: that stuttered scrolling. A widget a few seconds behind is fine.
+        let now = Date.now
+        guard now.timeIntervalSince(lastLiveWrite[kind] ?? .distantPast) >= liveWriteEvery else { return }
+        lastLiveWrite[kind] = now
         guard var glance = FitnessGlance.read() else { return }
         switch kind {
         case .bodyBattery: glance.bodyBattery = value
@@ -74,6 +79,8 @@ enum WidgetSync {
     }
 
     private static var lastFitnessReload = Date.distantPast
+    private static var lastLiveWrite: [LiveStore.Kind: Date] = [:]
+    private static let liveWriteEvery: TimeInterval = 20
 
     private static func write(_ glance: FitnessGlance) {
         glance.write()
