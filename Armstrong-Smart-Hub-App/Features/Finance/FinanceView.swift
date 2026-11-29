@@ -79,11 +79,20 @@ struct FinanceView: View {
     }
 
     /// What this month cost, large, over the wallet: the credit cards stacked in liquid glass.
-    /// Rent is a fixed cost, so it stays out of the total.
+    /// Rent is a fixed cost, so it stays out of the total. So are transfers and money
+    /// moved to a brokerage: that's invested, not spent.
+    private static let investingPayee = try! Regex(
+        #"(?i)\b(brokerage|invest(ment|ing)?|401\(?k\)?|ira|roth|vanguard|fidelity|schwab|robinhood|etrade|e\*trade|acorns|wealthfront|betterment|webull|securities)\b"#)
+
+    private static func isInvesting(_ t: Transaction) -> Bool {
+        "\(t.payee) \(t.description) \(t.memo ?? "")".contains(investingPayee)
+    }
+
     private func hero(_ d: Dashboard) -> some View {
         let month = Date.now.formatted(.dateTime.month(.wide))
         let spent = d.transactions
-            .filter { $0.netEffect < 0 && !$0.hold && $0.category != "Rent"
+            .filter { $0.netEffect < 0 && !$0.hold && $0.category != "Rent" && $0.category != "Transfers"
+                && !Self.isInvesting($0)
                 && Calendar.current.isDate($0.date, equalTo: .now, toGranularity: .month) }
             .reduce(0) { $0 + abs($1.netEffect) }
         let owed = d.accounts.filter(\.isLiability).reduce(0) { $0 + $1.magnitude }
@@ -99,6 +108,7 @@ struct FinanceView: View {
                     .font(.footnote.weight(.medium)).foregroundStyle(BrickLook.soft)
                     .padding(.horizontal, 12).padding(.vertical, 5)
                     .glassEffect(.regular, in: .capsule)
+                    .padding(.top, 10)
             }
             CardStack(accounts: d.accounts)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
