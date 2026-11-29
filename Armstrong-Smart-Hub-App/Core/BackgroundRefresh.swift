@@ -8,7 +8,8 @@ import WidgetKit
 /// - loads the newest Fitness snapshot and check-in guess, so widgets and
 ///   tomorrow's 8 am notification carry it;
 /// - writes new data to Apple Health;
-/// - sends the morning or night briefing when one is due.
+/// - sends the morning or night briefing when one is due;
+/// - syncs finances when the 7 am or 7 pm one is due.
 ///
 /// The watch's Bluetooth syncs wake the app too; those run the same steps.
 /// iOS gives no refreshes to an app swiped away in the app switcher.
@@ -47,6 +48,8 @@ final class BackgroundRefresh {
         guard let api, !running else { return }
         running = true
         defer { running = false }
+        // Money: the 7 am / 7 pm sync, so the page is already fresh when opened.
+        if !Demo.isOn { await LocalFinance.syncIfDue() }
         AlcoholStore.shared.sync()
         await CheckinStore.shared.load(api: api)
         // The briefing loads the Fitness snapshot, which also goes on to Health and the widgets.

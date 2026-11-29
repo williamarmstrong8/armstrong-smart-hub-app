@@ -53,6 +53,11 @@ export type NormalizedTransaction = {
   category: Category;
   /** "manual" once the user has picked or confirmed the category. */
   categorySource: "auto" | "manual";
+  /**
+   * False only when the app is guessing: no rule matched, or only a weak one did. Confident
+   * tags are applied without asking; the rest are what the Tag card puts to the user.
+   */
+  confident: boolean;
 };
 
 /** Dividends aren't counted as income anywhere, even if one lands in checking. */
@@ -76,6 +81,9 @@ const LIABILITY_PATTERNS =
   /\b(credit|card|visa|mastercard|amex|american express|discover|loan|mortgage|heloc|line of credit|auto ?loan|student)\b/i;
 const INVESTMENT_PATTERNS =
   /\b(brokerage|invest|401k|401\(k\)|ira|roth|hsa|portfolio|vanguard|fidelity|schwab|robinhood|etrade|securities)\b/i;
+
+/** The processor prefix rule: a lean, not a match. Toast and Square rows are asked about. */
+const WEAK_PATTERN = /\btst ?\*|\bsq ?\*/i;
 
 const CATEGORY_PATTERNS: [Category, RegExp][] = [
   [
@@ -140,7 +148,7 @@ const CATEGORY_PATTERNS: [Category, RegExp][] = [
   // only to restaurants. Square ("SQ *") is broader — it also serves small
   // retail — so this leans Food & Drinks on the balance of probability rather than
   // certainty, and a wrong guess is one click to fix on the transaction row.
-  ["Food & Drinks", /\btst ?\*|\bsq ?\*/i],
+  ["Food & Drinks", WEAK_PATTERN],
 ];
 
 /**
@@ -179,19 +187,31 @@ function venmoPayback(category: Category, netEffect: number, text: string): Cate
 }
 
 export function categorize(description: string, amount: number): Category {
+  return categorizeWithConfidence(description, amount).category;
+}
+
+/**
+ * Like categorize, plus whether the rule is one to trust unasked. Not confident: nothing
+ * matched, or only the payment-processor prefix did (see the last pattern), or the money is
+ * incoming with no rule at all (assumed income).
+ */
+export function categorizeWithConfidence(
+  description: string,
+  amount: number,
+): { category: Category; confident: boolean } {
   const text = description.toLowerCase();
 
-  if (amount > 0 && VENMO.test(text)) return "Food & Drinks";
+  if (amount > 0 && VENMO.test(text)) return { category: "Food & Drinks", confident: true };
 
   for (const [category, pattern] of CATEGORY_PATTERNS) {
     if (pattern.test(text)) {
       // A pattern like "refund" can appear on a charge; trust the sign over the word.
       if (category === "Income" && amount < 0) continue;
-      return category;
+      return { category, confident: pattern !== WEAK_PATTERN };
     }
   }
 
-  return amount > 0 ? "Income" : UNCATEGORIZED;
+  return amount > 0 ? { category: "Income", confident: false } : { category: UNCATEGORIZED, confident: false };
 }
 
 function classifyAccount(name: string, institution: string, balance: number): AccountKind {
@@ -308,6 +328,11 @@ export function buildDashboard(
       }
       const id = `${account.id}:${transaction.id}`;
       const override = categoryOverrides.get(id);
+      const rememberedCategory = remembered.get(merchantKey(description));
+      const guess = categorizeWithConfidence(
+        `${description} ${transaction.memo ?? ""} ${transaction.description ?? ""}`,
+        amount * sign,
+      );
 
       transactions.push({
         id,
@@ -324,16 +349,12 @@ export function buildDashboard(
         pending: Boolean(transaction.pending),
         hold: Boolean(transaction.pending) && Math.abs(amount) <= 1,
         category: venmoPayback(
-          override ??
-            remembered.get(merchantKey(description)) ??
-            categorize(
-              `${description} ${transaction.memo ?? ""} ${transaction.description ?? ""}`,
-              amount * sign,
-            ),
+          override ?? rememberedCategory ?? guess.category,
           amount * sign,
           `${description} ${transaction.description ?? ""}`,
         ),
         categorySource: override ? "manual" : "auto",
+        confident: Boolean(override ?? rememberedCategory) || guess.confident,
       });
     }
   }
@@ -372,6 +393,7 @@ export function buildDashboard(
       (t) =>
         !t.hold &&
         t.categorySource === "auto" &&
+        !t.confident &&
         queued.has(t.id) &&
         !TRUSTED_PAYEES[t.category]?.test(`${t.payee} ${t.description}`),
     ),

@@ -37,6 +37,16 @@ final class FinanceStore {
         }
     }
 
+    /// The twice-a-day refresh: loads what's on the phone, syncs if the 7 am or 7 pm one hasn't run, loads again.
+    func refreshIfDue(api: APIClient) async {
+        if !fetched { await load(api: api) }
+        guard !Demo.isOn, response?.configured == true, !syncing else { return }
+        syncing = true
+        let synced = await LocalFinance.syncIfDue()
+        syncing = false
+        if synced { await load(api: api) }
+    }
+
     func sync(api: APIClient, toast: Toast) async {
         syncing = true
         defer { syncing = false }

@@ -69,6 +69,8 @@ struct Transaction: Decodable, Identifiable, Equatable, Sendable {
     let hold: Bool
     var category: String
     var categorySource: String
+    /// False when the app is only guessing the tag (so it asks); nil from older data means sure.
+    var confident: Bool?
 
     var date: Date { Date(timeIntervalSince1970: posted) }
 }

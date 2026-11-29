@@ -249,6 +249,11 @@ const { accountSetErrors, institutionName } = __require("lib/simplefin");
                      
                                                                      
                                     
+     
+                                                                                            
+                                                                                      
+     
+                     
   
 
 /** Dividends aren't counted as income anywhere, even if one lands in checking. */
@@ -272,6 +277,9 @@ const LIABILITY_PATTERNS =
   /\b(credit|card|visa|mastercard|amex|american express|discover|loan|mortgage|heloc|line of credit|auto ?loan|student)\b/i;
 const INVESTMENT_PATTERNS =
   /\b(brokerage|invest|401k|401\(k\)|ira|roth|hsa|portfolio|vanguard|fidelity|schwab|robinhood|etrade|securities)\b/i;
+
+/** The processor prefix rule: a lean, not a match. Toast and Square rows are asked about. */
+const WEAK_PATTERN = /\btst ?\*|\bsq ?\*/i;
 
 const CATEGORY_PATTERNS                       = [
   [
@@ -336,7 +344,7 @@ const CATEGORY_PATTERNS                       = [
   // only to restaurants. Square ("SQ *") is broader — it also serves small
   // retail — so this leans Food & Drinks on the balance of probability rather than
   // certainty, and a wrong guess is one click to fix on the transaction row.
-  ["Food & Drinks", /\btst ?\*|\bsq ?\*/i],
+  ["Food & Drinks", WEAK_PATTERN],
 ];
 
 /**
@@ -375,19 +383,31 @@ function venmoPayback(category          , netEffect        , text        )      
 }
 
 function categorize(description        , amount        )           {
+  return categorizeWithConfidence(description, amount).category;
+}
+
+/**
+ * Like categorize, plus whether the rule is one to trust unasked. Not confident: nothing
+ * matched, or only the payment-processor prefix did (see the last pattern), or the money is
+ * incoming with no rule at all (assumed income).
+ */
+function categorizeWithConfidence(
+  description        ,
+  amount        ,
+)                                             {
   const text = description.toLowerCase();
 
-  if (amount > 0 && VENMO.test(text)) return "Food & Drinks";
+  if (amount > 0 && VENMO.test(text)) return { category: "Food & Drinks", confident: true };
 
   for (const [category, pattern] of CATEGORY_PATTERNS) {
     if (pattern.test(text)) {
       // A pattern like "refund" can appear on a charge; trust the sign over the word.
       if (category === "Income" && amount < 0) continue;
-      return category;
+      return { category, confident: pattern !== WEAK_PATTERN };
     }
   }
 
-  return amount > 0 ? "Income" : UNCATEGORIZED;
+  return amount > 0 ? { category: "Income", confident: false } : { category: UNCATEGORIZED, confident: false };
 }
 
 function classifyAccount(name        , institution        , balance        )              {
@@ -504,6 +524,11 @@ function buildDashboard(
       }
       const id = `${account.id}:${transaction.id}`;
       const override = categoryOverrides.get(id);
+      const rememberedCategory = remembered.get(merchantKey(description));
+      const guess = categorizeWithConfidence(
+        `${description} ${transaction.memo ?? ""} ${transaction.description ?? ""}`,
+        amount * sign,
+      );
 
       transactions.push({
         id,
@@ -520,16 +545,12 @@ function buildDashboard(
         pending: Boolean(transaction.pending),
         hold: Boolean(transaction.pending) && Math.abs(amount) <= 1,
         category: venmoPayback(
-          override ??
-            remembered.get(merchantKey(description)) ??
-            categorize(
-              `${description} ${transaction.memo ?? ""} ${transaction.description ?? ""}`,
-              amount * sign,
-            ),
+          override ?? rememberedCategory ?? guess.category,
           amount * sign,
           `${description} ${transaction.description ?? ""}`,
         ),
         categorySource: override ? "manual" : "auto",
+        confident: Boolean(override ?? rememberedCategory) || guess.confident,
       });
     }
   }
@@ -568,6 +589,7 @@ function buildDashboard(
       (t) =>
         !t.hold &&
         t.categorySource === "auto" &&
+        !t.confident &&
         queued.has(t.id) &&
         !TRUSTED_PAYEES[t.category]?.test(`${t.payee} ${t.description}`),
     ),
@@ -781,7 +803,7 @@ function buildSpending(transactions                         , windowDays        
   };
 }
 
-return { isExcludedAccount, isSpendingOffset, categorize, buildDashboard, isCountable, CATEGORIES, UNCATEGORIZED };
+return { isExcludedAccount, isSpendingOffset, categorize, categorizeWithConfidence, buildDashboard, isCountable, CATEGORIES, UNCATEGORIZED };
 };
 
 __modules["lib/recurring"] = function () {

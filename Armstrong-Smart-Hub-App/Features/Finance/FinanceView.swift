@@ -4,6 +4,7 @@ import SwiftUI
 /// transactions to tag with one tap, where the money went, and the accounts.
 struct FinanceView: View {
     @Environment(AppSession.self) private var session
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store = FinanceStore()
     @State private var toast = Toast()
     @State private var retagging: Transaction?
@@ -19,8 +20,9 @@ struct FinanceView: View {
             }, mountains: true)
             .toolbarBackground(HubDesign.page, for: .navigationBar)
             .toolbar(.hidden, for: .navigationBar)
-            .task {
-                if !store.fetched { await store.load(api: session.api) }
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                await store.refreshIfDue(api: session.api)
             }
             .refreshable {
                 if store.response?.configured == true { await store.sync(api: session.api, toast: toast) }
@@ -151,7 +153,8 @@ struct FinanceView: View {
     }
 }
 
-/// One new transaction at a time, in a single glass card: the merchant's name, when it
+/// Only what the app isn't confident about lands here; the rest is tagged on its own.
+/// One transaction at a time, in a single glass card: the merchant's name, when it
 /// happened ("Friday night"), then one best guess at its tag. Tap the guess to confirm and
 /// move to the next; "Something else" opens the full list.
 private struct TagCard: View {
@@ -167,6 +170,8 @@ private struct TagCard: View {
         let info = MerchantInfo.resolve(t, history: history)
         let guess = bestGuess
         VStack(alignment: .leading, spacing: 16) {
+            // Everything it's sure about is tagged already; this is the one it isn't.
+            BrickCaps(text: "Not sure about this one").foregroundStyle(BrickLook.soft)
             HStack(alignment: .center, spacing: 12) {
                 MerchantLogo(info: info, category: t.category, size: 44)
                 VStack(alignment: .leading, spacing: 3) {

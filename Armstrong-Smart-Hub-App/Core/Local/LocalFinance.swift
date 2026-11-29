@@ -7,8 +7,8 @@ import Security
 /// transactions in its database, and runs the hub's own finance code
 /// (HubJS.finance) to build the page, so the numbers match.
 ///
-/// Syncing only happens when asked (pull to refresh): SimpleFIN allows 24
-/// requests a day.
+/// Syncing happens twice a day on its own (7 am and 7 pm, see syncIfDue) and
+/// on pull to refresh: SimpleFIN allows 24 requests a day.
 nonisolated enum LocalFinance {
     /// Days of history the dashboard renders (store.ts DASHBOARD_DAYS).
     static let historyDays = 90
@@ -34,6 +34,33 @@ nonisolated enum LocalFinance {
             SimpleFinCredential.delete()
             return .done
         }
+    }
+
+    /// Local hours the automatic syncs are due from.
+    static let syncHours = [7, 19]
+    private static let attemptKey = "finance.lastAutoSyncAttempt"
+
+    /// The latest slot (7 am or 7 pm) that has already started.
+    static func latestSlot(_ now: Date = Date()) -> Date {
+        let cal = Calendar.current
+        let today = syncHours.compactMap { cal.date(bySettingHour: $0, minute: 0, second: 0, of: now) }.filter { $0 <= now }
+        if let slot = today.max() { return slot }
+        let yesterday = cal.date(byAdding: .day, value: -1, to: now) ?? now
+        return cal.date(bySettingHour: syncHours.max() ?? 19, minute: 0, second: 0, of: yesterday) ?? now
+    }
+
+    /// Syncs if the last good one is older than the latest slot. A failed try waits half an hour
+    /// before the next. Answers whether it synced, so callers know to reload.
+    @discardableResult
+    static func syncIfDue() async -> Bool {
+        guard SimpleFinCredential.read() != nil else { return false }
+        let last = (db.one("select max(finished_at) as at from sync_runs where status = 'success'")?["at"] as? String).flatMap(LocalDB.date)
+        guard (last ?? .distantPast) < latestSlot() else { return false }
+        let defaults = UserDefaults.standard
+        if let tried = defaults.object(forKey: attemptKey) as? Date, Date().timeIntervalSince(tried) < 1_800 { return false }
+        defaults.set(Date(), forKey: attemptKey)
+        let reply = await sync(mode: "incremental", trigger: "auto")
+        return (reply.body as? [String: Any])?["ok"] as? Bool == true
     }
 
     static func registerAsync(_ r: inout [String: LocalHub.AsyncHandler]) {
