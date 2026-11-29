@@ -254,11 +254,20 @@ private struct LiveHeartRow: View {
     var store: FitnessStore
 
     var body: some View {
-        let series = store.series(.heartRate)
-        OverviewRow(title: "Heart rate", value: (watch.heartRate?.bpm ?? series.last?.value).map(String.init) ?? "–", unit: "bpm",
+        OverviewRow(title: "Heart rate", value: (watch.heartRate?.bpm ?? store.series(.heartRate).last?.value).map(String.init) ?? "–", unit: "bpm",
                     caption: store.restingHr.map { "Resting \($0)" }, tint: Fit.heart) {
-            MiniTrend(values: OverviewList.thin(series.map { Double($0.value) }, to: 40), tint: Fit.heart)
+            LiveHeartTrend(store: store)
         }
+    }
+}
+
+/// The row's sparkline. It doesn't read the live beat, so the per-second beat
+/// doesn't rebuild the thinned series; it redraws only when the readings change.
+private struct LiveHeartTrend: View {
+    var store: FitnessStore
+
+    var body: some View {
+        MiniTrend(values: OverviewList.thin(store.series(.heartRate).map { Double($0.value) }, to: 40), tint: Fit.heart)
     }
 }
 
@@ -634,15 +643,14 @@ struct SleepPage: View {
 
 struct HeartPage: View {
     var store: FitnessStore
-    @Environment(WatchLink.self) private var watch
 
     var body: some View {
         let readings = store.series(.heartRate)
         let points = readings.map { TimeValue(date: $0.date, value: Double($0.value)) }
-        let now = watch.heartRate?.bpm ?? readings.last?.value
         FitPage(title: "Heart") {
-            BigNumber(value: now.map(String.init) ?? "–", unit: "bpm",
-                      caption: watch.heartRate == nil ? "Latest reading" : "Now, live from the watch", tint: Fit.heart)
+            // The only part that reads the watch's per-second beat, so the chart
+            // and sections below aren't rebuilt (and don't jitter) while scrolling.
+            LiveHeartNumber(latest: readings.last?.value)
             StatStrip(items: [("Resting", store.restingHr.map { "\($0)" } ?? "–"),
                               ("Lowest", points.map(\.value).min().map { "\(Int($0))" } ?? "–"),
                               ("Highest", points.map(\.value).max().map { "\(Int($0))" } ?? "–")])
@@ -659,6 +667,18 @@ struct HeartPage: View {
             RestingSection(store: store)
             HrvSection(store: store)
         }
+    }
+}
+
+/// The big live heart rate. Its own view, since the beat changes every second.
+private struct LiveHeartNumber: View {
+    @Environment(WatchLink.self) private var watch
+    var latest: Int?
+
+    var body: some View {
+        let now = watch.heartRate?.bpm ?? latest
+        BigNumber(value: now.map(String.init) ?? "–", unit: "bpm",
+                  caption: watch.heartRate == nil ? "Latest reading" : "Now, live from the watch", tint: Fit.heart)
     }
 }
 
