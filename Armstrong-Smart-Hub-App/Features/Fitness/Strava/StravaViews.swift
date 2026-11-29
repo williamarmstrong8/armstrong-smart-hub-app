@@ -176,13 +176,11 @@ struct StravaPostSheet: View {
                     }
                 }
 
-                GlassSection {
+                GlassSection("Post") {
                     TextField("Title", text: $draft.name)
                         .font(.headline)
                     TextField("How did it go?", text: $draft.description, axis: .vertical)
                         .lineLimit(3...12)
-                } header: {
-                    Text("Post")
                 }
 
                 GlassSection {
