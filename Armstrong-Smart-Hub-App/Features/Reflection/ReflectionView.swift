@@ -492,6 +492,7 @@ private struct NewQuoteCard: View {
                 .accessibilityHidden(true)
             card
                 .padding(.top, 80)
+                .transition(.scale(scale: 0.94, anchor: .top).combined(with: .opacity))
         }
         .transition(.opacity)
     }
