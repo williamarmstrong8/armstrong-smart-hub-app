@@ -11,7 +11,10 @@ nonisolated enum LocalWorkouts {
     static let setKinds: Set<String> = ["warmup", "normal", "drop", "failure"]
 
     static func register(_ r: inout [String: LocalHub.Handler]) {
-        r["GET /api/mobile/workouts"] = { _ in .ok(home()) }
+        r["GET /api/mobile/workouts"] = { _ in
+            LocalWatchWorkouts.importEarlierWatchWorkouts()
+            return .ok(home())
+        }
         r["POST /api/mobile/workouts"] = { req in
             guard let input = WorkoutInput(req.body) else { return .error("Not a valid workout.") }
             guard input.endedAt >= input.startedAt else { return .error("The workout ends before it starts.") }
@@ -211,6 +214,7 @@ nonisolated enum LocalWorkouts {
     static func save(_ w: WorkoutInput) {
         let db = LocalHub.db
         db.transaction {
+            LocalWatchWorkouts.dropImported(overlapping: w)
             db.run(
                 """
                 insert into workouts (id, name, routine_id, started_at, ended_at, notes, hr_series, place, updated_at)

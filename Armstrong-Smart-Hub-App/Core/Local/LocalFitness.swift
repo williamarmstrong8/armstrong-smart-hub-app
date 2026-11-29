@@ -136,6 +136,7 @@ nonisolated enum LocalFitness {
             return .created(["duplicate": false, "parsed": false, "error": error])
         }
         db.transaction { apply(fileId: id, parsed) }
+        if kind == "activity" { LocalWatchWorkouts.importWatch(fileId: id) }
         db.run("update fitness_files set parsed_at = ? where file_id = ?", [now, id])
         return .created(["duplicate": false, "parsed": true])
     }

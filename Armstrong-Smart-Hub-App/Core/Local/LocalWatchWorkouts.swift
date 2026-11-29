@@ -8,7 +8,8 @@ import Foundation
 /// A session the app already logged (an app workout overlapping it in time)
 /// is left alone: that workout already uses the watch's heart rate. Each
 /// imported workout has an id made from the watch file's, so reading the
-/// file again replaces it instead of adding a copy.
+/// file again replaces it instead of adding a copy. Runs and rides stay in
+/// Fitness › Activities.
 nonisolated enum LocalWatchWorkouts {
     /// The watch's exercise categories (FIT `exercise_category`) mapped to the library.
     static let watchExercises: [String: String] = [
@@ -20,6 +21,7 @@ nonisolated enum LocalWatchWorkouts {
         "hip_raise": "hip-raise-bent-knee", "leg_raise": "hanging-leg-raise", "hyperextension": "hyperextension-on-bench",
     ]
 
+    static let note = "Recorded on the watch."
     private static let importedKey = "workouts.watchImport.v1"
 
     /// Logs one watch activity as a workout if it was a strength session.
@@ -47,7 +49,7 @@ nonisolated enum LocalWatchWorkouts {
         let subSport = a["sub_sport"] as? String
         let metrics = LocalDB.parse(a["metrics"]) as? [String: Any]
         let sets = ((metrics?["extras"] as? [String: Any])?["sets"] as? [[String: Any]]) ?? []
-        let strength = subSport == "strength_training" || (sport == "training" && subSport == nil) || !sets.isEmpty
+        let strength = subSport == "strength_training" || (sport == "training" && (subSport == nil || subSport == "generic")) || !sets.isEmpty
         guard strength, sport != "running", sport != "cycling", sport != "swimming",
               let fileId = a["file_id"] as? String,
               let startText = a["start_time"] as? String, let start = LocalDB.date(startText),
@@ -93,11 +95,24 @@ nonisolated enum LocalWatchWorkouts {
 
         let body: [String: Any] = [
             "id": id, "name": defaultName(start), "startedAt": LocalDB.iso(start), "endedAt": LocalDB.iso(end),
-            "notes": "Recorded on the watch.", "heartRate": LocalDB.parse(a["hr_series"]) as? [[Any]] ?? [],
+            "notes": note, "heartRate": LocalDB.parse(a["hr_series"]) as? [[Any]] ?? [],
             "exercises": exercises,
         ]
         guard let input = LocalWorkouts.WorkoutInput(body) else { return }
         LocalWorkouts.save(input)
+    }
+
+    /// A workout logged in the app replaces the watch's copy of the same session.
+    static func dropImported(overlapping w: LocalWorkouts.WorkoutInput) {
+        let start = LocalWorkouts.ms(w.startedAt), end = LocalWorkouts.ms(w.endedAt)
+        let files = LocalHub.db.query(
+            "select file_id from fitness_activities where start_ms < ? and start_ms + coalesce(elapsed_s, 0) * 1000 > ?",
+            [Int(end), Int(start)])
+        for f in files {
+            guard let fileId = f["file_id"] as? String else { continue }
+            let id = workoutId(fileId)
+            if id != w.id { LocalHub.db.run("delete from workouts where id = ?", [id]) }
+        }
     }
 
     /// A stable uuid for a watch file, so re-reading it replaces its workout.
