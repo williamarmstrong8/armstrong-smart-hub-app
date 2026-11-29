@@ -364,6 +364,10 @@ final class Strava {
     private static func message(_ data: Data) -> String? {
         struct Fault: Decodable { var message: String?; var errors: [Item]?; struct Item: Decodable { var field: String?; var code: String? } }
         guard let fault = try? JSONDecoder().decode(Fault.self, from: data) else { return nil }
+        // Since mid-2026 Strava switches off API apps whose owner has no paid subscription.
+        if fault.errors?.contains(where: { $0.field == "Status" && $0.code == "Inactive" }) == true {
+            return "Strava has switched this API app off: it needs a paid Strava subscription on your account. Subscribe, then post again."
+        }
         let detail = fault.errors?.compactMap { e in [e.field, e.code].compactMap { $0 }.joined(separator: " ") }.joined(separator: ", ")
         return [fault.message, detail].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: ": ")
     }
