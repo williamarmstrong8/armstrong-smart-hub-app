@@ -188,11 +188,15 @@ struct ReflectionView: View {
             .sheet(isPresented: $addingBookManually) {
                 ManualBookSheet(store: store)
             }
-            .sheet(isPresented: $addingQuote) {
-                NewQuoteCard { text, author in store.addQuote(text: text, author: author) }
-                    // Full height, so the keyboard doesn't push a half sheet (and the card) up.
-                    .presentationDetents([.large])
-                    .presentationBackground(.clear)
+            // A pop-up card over the page, not a sheet: nothing slides up to fight the keyboard.
+            .overlay {
+                ZStack {
+                    if addingQuote {
+                        NewQuoteCard(onSave: { text, author in store.addQuote(text: text, author: author) },
+                                     onClose: { addingQuote = false })
+                    }
+                }
+                .hubAnimation(value: addingQuote)
             }
             .navigationDestination(isPresented: $startingSession) {
                 StartSessionPage(store: store)
@@ -471,8 +475,8 @@ private struct JournalEntryCard: View, Equatable {
 /// A glass card for typing in a new quote and who said it.
 private struct NewQuoteCard: View {
     let onSave: (String, String) -> Void
+    let onClose: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var author = ""
     @FocusState private var focused: Bool
@@ -480,6 +484,19 @@ private struct NewQuoteCard: View {
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+                .contentShape(.rect)
+                .onTapGesture { onClose() }
+                .accessibilityHidden(true)
+            card
+                .padding(.top, 80)
+        }
+        .transition(.opacity)
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("New quote").font(.headline).accessibilityAddTraits(.isHeader)
             TextField("A quote you like", text: $text, axis: .vertical)
@@ -490,7 +507,7 @@ private struct NewQuoteCard: View {
                 .modifier(FieldBackground())
             Button {
                 onSave(text, author)
-                dismiss()
+                onClose()
             } label: {
                 Label("Save quote", systemImage: "quote.opening")
                     .font(.headline)
@@ -505,9 +522,8 @@ private struct NewQuoteCard: View {
         }
         .padding(HubLayout.cardPadding)
         .glassEffect(.regular, in: .rect(cornerRadius: HubLayout.cardRadius))
-        .padding(HubLayout.gutter)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .focusAfterPresenting($focused)
+        .padding(.horizontal, HubLayout.gutter)
+        .onAppear { focused = true }
     }
 }
 
