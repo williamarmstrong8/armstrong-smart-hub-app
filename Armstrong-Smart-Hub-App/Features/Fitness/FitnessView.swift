@@ -338,7 +338,7 @@ struct FitnessView: View {
         .frame(maxWidth: .infinity)
         .background {
             Color.clear
-                .glassGlare(.regular, in: UnevenRoundedRectangle(bottomLeadingRadius: BrickLook.sheetRadius, bottomTrailingRadius: BrickLook.sheetRadius, style: .continuous))
+                .glassGlare(.regular, in: UnevenRoundedRectangle(bottomLeadingRadius: BrickLook.sheetRadius, bottomTrailingRadius: BrickLook.sheetRadius, style: .continuous), openEdges: [.top, .leading, .trailing])
                 .padding(.top, -600)
         }
     }

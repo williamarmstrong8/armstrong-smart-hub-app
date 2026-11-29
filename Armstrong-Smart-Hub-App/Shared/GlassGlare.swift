@@ -9,7 +9,10 @@ extension View {
     /// the bright edge slides over the top-left corner and down the left side, with the soft one
     /// opposite turning to match. Swiping a card left along a carousel turns it back towards the
     /// top. Glass that isn't in a scroll view keeps the resting rim, bright at the top left.
-    func glassGlare<S: Shape>(_ glass: Glass = .regular, in shape: S) -> some View {
+    ///
+    /// `openEdges` are edges that run into the walls of the screen, like the sides and top of a
+    /// wall-to-wall hero: the rim is left off them, since there it reads as a stray white line.
+    func glassGlare<S: Shape>(_ glass: Glass = .regular, in shape: S, openEdges: Edge.Set = []) -> some View {
         glassEffect(glass, in: shape)
             .overlay {
                 // A conic gradient round the card's centre, turned to face the light, then cut down
@@ -28,7 +31,12 @@ extension View {
                                 content.rotationEffect(GlassLight.angle(for: proxy))
                             }
                     }
-                    .mask { shape.stroke(lineWidth: 1.4) }
+                    .mask {
+                        shape.stroke(lineWidth: 1.4)
+                            // Room for the stroke's outer half on closed edges; a thin strip cut
+                            // off along open ones.
+                            .mask { Rectangle().padding(Edge.Set.all.subtracting(openEdges), -2).padding(openEdges, 1.5) }
+                    }
                     .allowsHitTesting(false)
             }
             .overlay {

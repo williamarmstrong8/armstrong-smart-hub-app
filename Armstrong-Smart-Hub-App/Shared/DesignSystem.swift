@@ -129,7 +129,7 @@ struct HubTabPage<Hero: View, Content: View>: View {
                 .background {
                     if mountains {
                         Color.clear
-                            .glassGlare(.regular, in: UnevenRoundedRectangle(bottomLeadingRadius: BrickLook.sheetRadius, bottomTrailingRadius: BrickLook.sheetRadius, style: .continuous))
+                            .glassGlare(.regular, in: UnevenRoundedRectangle(bottomLeadingRadius: BrickLook.sheetRadius, bottomTrailingRadius: BrickLook.sheetRadius, style: .continuous), openEdges: [.top, .leading, .trailing])
                             .padding(.top, -600)
                     }
                 }
