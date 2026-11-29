@@ -144,6 +144,7 @@ struct Poster: View {
             // A cover seen before shows at once, with no placeholder in between.
             if let image = link.flatMap(PosterImages.cached) ?? loaded.flatMap({ $0.url == link ? $0.image : nil }) {
                 Image(uiImage: image).resizable().scaledToFill()
+                    .transition(.opacity)
             } else {
                 ZStack {
                     Color(.tertiarySystemFill)
@@ -153,7 +154,7 @@ struct Poster: View {
         }
         .task(id: url) {
             guard let link else { loaded = nil; return }
-            if let image = await PosterImages.load(link) { loaded = (link, image) }
+            if let image = await PosterImages.load(link) { withAnimation(.easeOut(duration: 0.2)) { loaded = (link, image) } }
         }
         .frame(width: width.map { $0 - inset * 2 }, height: width.map { $0 * 1.5 - inset * 2 })
         .aspectRatio(2 / 3, contentMode: .fit)
@@ -180,11 +181,31 @@ enum PosterImages {
 
     static func load(_ url: URL) async -> UIImage? {
         if let image = cached(url) { return image }
-        guard let data = try? await URLSession.shared.data(from: url).0 else { return nil }
         let limit = maxPixels
-        let image = await Task.detached(priority: .userInitiated) { downsample(data, maxPixels: limit) }.value
+        let file = diskURL(url)
+        // Seen in an earlier launch: decoded from the small file kept on disk, no network.
+        if let image = await Task.detached(priority: .userInitiated, operation: {
+            (try? Data(contentsOf: file)).flatMap { downsample($0, maxPixels: limit) }
+        }).value {
+            memory.setObject(image, forKey: url as NSURL)
+            return image
+        }
+        guard let data = try? await URLSession.shared.data(from: url).0 else { return nil }
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let image = downsample(data, maxPixels: limit) else { return nil }
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? image.jpegData(compressionQuality: 0.85)?.write(to: file, options: .atomic)
+            return image
+        }.value
         if let image { memory.setObject(image, forKey: url as NSURL) }
         return image
+    }
+
+    /// Covers kept across launches in Caches (the system may clear them; they just refetch).
+    nonisolated private static func diskURL(_ url: URL) -> URL {
+        let name = Data(url.absoluteString.utf8).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_").suffix(120)
+        return URL.cachesDirectory.appending(path: "Posters/\(name).jpg")
     }
 
     /// Decoded now, at the smaller size, so drawing it later costs nothing.
