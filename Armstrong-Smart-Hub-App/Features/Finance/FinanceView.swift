@@ -279,10 +279,9 @@ private struct MonthBars: View {
     }
 
     var body: some View {
-        let top = items.prefix(6)
-        let rest = items.dropFirst(6).reduce(0) { $0 + $1.amount }
-        var rows = top.map { Row(category: $0.category, amount: $0.amount, budget: Self.budgets[$0.category]) }
-        if rest > 0 { rows.append(Row(category: "Everything else", amount: rest)) }
+        // Every tag gets its own bar. Untagged money isn't lumped in here: it waits on the Tag card above.
+        let rows = items.filter { $0.category != "Uncategorized" }
+            .map { Row(category: $0.category, amount: $0.amount, budget: Self.budgets[$0.category]) }
         let spent = rows.reduce(0) { $0 + $1.amount }
         let sheet = [Row(category: "Income", amount: Self.income, kind: .income)] + rows
             + [Row(category: "Invest", amount: max(Self.income - spent, 0), kind: .invest)]

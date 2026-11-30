@@ -135,6 +135,13 @@ nonisolated struct HabitItem: Codable, Hashable, Identifiable, Sendable {
     var icon: String?
     var done: Bool
     var streak: Int
+    /// Times done today and the day's target, for a twice-a-day habit's half-filled circle.
+    var count: Int? = nil
+    var target: Int? = nil
+    /// Ticks itself on workout days; the widget doesn't tick it.
+    var fromWorkouts: Bool? = nil
+
+    var progress: Double { done ? 1 : Double(count ?? 0) / Double(max(target ?? 1, 1)) }
 }
 
 nonisolated struct HabitsSnapshot: Codable, Sendable {
@@ -152,7 +159,8 @@ nonisolated struct HabitsSnapshot: Codable, Sendable {
     /// Today's board from the habits and the days each was done, streaks counted like the app's.
     static func build(
         habits: [(id: String, name: String, color: String, icon: String?)],
-        done: Set<String>, historyDays: Int, today: String = SharedDay.string()
+        done: Set<String>, historyDays: Int, today: String = SharedDay.string(),
+        targets: [String: Int] = [:], counts: [String: Int] = [:], fromWorkouts: Set<String> = []
     ) -> HabitsSnapshot {
         func isDone(_ id: String, _ day: String) -> Bool { done.contains(doneKey(id, day)) }
         let items = habits.map { h -> HabitItem in
@@ -163,7 +171,8 @@ nonisolated struct HabitsSnapshot: Codable, Sendable {
                 day = SharedDay.shift(day, -1)
             }
             let icon = h.icon.flatMap { $0.isEmpty ? nil : String($0.prefix(2)) }
-            return HabitItem(id: h.id, name: h.name, color: h.color, icon: icon, done: isDone(h.id, today), streak: count)
+            return HabitItem(id: h.id, name: h.name, color: h.color, icon: icon, done: isDone(h.id, today), streak: count,
+                             count: counts[h.id], target: targets[h.id], fromWorkouts: fromWorkouts.contains(h.id))
         }
         return HabitsSnapshot(day: today, habits: items)
     }
