@@ -12,10 +12,10 @@ struct MealRead: Equatable {
 }
 
 /// Reads a meal from a photo or from what he said, with a small, cheap vision model
-/// (Claude Haiku through the Pi's AI Gateway relay, about $0.0003 a photo). The model
+/// (Gemma 4 31B through the Pi's AI Gateway relay, well under a tenth of a cent a photo). The model
 /// is given the food guide's names so most foods come back already rated.
 enum DietMealReader {
-    static let model = "anthropic/claude-haiku-5.5"
+    static let model = "google/gemma-4-31b-it"
 
     enum Failure: LocalizedError {
         case unreachable, nothing
