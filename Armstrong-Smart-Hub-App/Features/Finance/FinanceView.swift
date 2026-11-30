@@ -154,7 +154,11 @@ struct FinanceView: View {
 
         if holdings.hasHoldings {
             if investmentsLock.isLocked {
-                InvestmentsLockedCard(lock: investmentsLock)
+                InvestmentsLockedCard(lock: investmentsLock) {
+                    let groups = holdings.response?.groups ?? []
+                    investmentsGroup = groups.contains(.brokerage) ? .brokerage : (groups.first ?? .brokerage)
+                    showingInvestments = true
+                }
             } else {
                 InvestmentsCard(store: holdings) { group in
                     investmentsGroup = group
@@ -333,9 +337,16 @@ private struct MonthBars: View {
 /// Stands in for the Investments card until Face ID unlocks it.
 private struct InvestmentsLockedCard: View {
     let lock: JournalLock
+    /// Runs once Face ID succeeds, to open Investments.
+    let onUnlocked: () -> Void
 
     var body: some View {
-        Button { Task { await lock.unlock() } } label: {
+        Button {
+            Task {
+                await lock.unlock()
+                if !lock.isLocked { onUnlocked() }
+            }
+        } label: {
             HStack(spacing: 12) {
                 Image(systemName: "lock.fill").foregroundStyle(.secondary)
                 Text("Investments").font(.headline)
