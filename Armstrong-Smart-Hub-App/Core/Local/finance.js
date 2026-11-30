@@ -1345,7 +1345,10 @@ return { monthlyTrend, project, bestSeries };
     const positions = new Map();
     let asOf = null;
 
+    const { isExcludedAccount } = __require("lib/finance");
     for (const row of accountRows) {
+      // The long-term Wells Fargo brokerage stays out of Investments too.
+      if (isExcludedAccount(row.name)) continue;
       const list = holdingsOf(row.raw).map(normalizeHolding).filter((h) => h !== null);
       const balanceDate = Math.floor(new Date(row.balance_date).getTime() / 1000);
       asOf = Math.max(asOf ?? 0, balanceDate);
