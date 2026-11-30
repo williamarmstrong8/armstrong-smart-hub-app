@@ -8,6 +8,8 @@ struct WorkoutWidgetsBundle: WidgetBundle {
         WorkoutLiveActivity()
         WorkoutHomeWidget()
         TVLiveActivity()
+        MeditationLiveActivity()
+        FocusLiveActivity()
         LightsWidget()
         LightControl()
         HabitsWidget()
@@ -43,7 +45,7 @@ struct RepsBar: View {
             }
             .frame(height: 5)
             HStack {
-                Text("\(state.repsDone) of \(state.repsTotal) reps")
+                Text("\(state.repsDone) of \(state.repsTotal) reps").contentTransition(.numericText())
                 Spacer()
                 if let bpm = state.bpm {
                     Label("\(bpm)", systemImage: "heart.fill").foregroundStyle(WidgetColor.heart)

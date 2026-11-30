@@ -79,6 +79,8 @@ final class WorkoutActivityController {
     private var activity: Activity<WorkoutActivityAttributes>?
     private var lastState: WorkoutActivityState?
     private var lastPush = Date.distantPast
+    /// What the workout came to, kept from Finish so the activity can show it after the workout is gone.
+    private var summary: WorkoutActivityState?
 
     private init() {
         // Picks the activity back up after the app was closed.
@@ -111,14 +113,29 @@ final class WorkoutActivityController {
         }
     }
 
+    /// Called by Finish while the workout is still there: the activity ends on a
+    /// summary (sets, volume, time) rather than vanishing.
+    func finishing(_ store: WorkoutStore) {
+        guard var state = store.activityState else { return }
+        state.endedAt = .now
+        state.restEndsAt = nil
+        state.exerciseName = nil
+        state.bpm = nil
+        summary = state
+    }
+
     private func end() {
         guard lastState != nil || activity != nil || !Activity<WorkoutActivityAttributes>.activities.isEmpty else { return }
         lastState = nil
         activity = nil
         WorkoutSnapshot.write(nil)
         WidgetCenter.shared.reloadTimelines(ofKind: WorkoutSnapshot.widgetKind)
+        // A finished workout stays on the lock screen for 15 minutes; a discarded one goes at once.
+        let final = summary.map { ActivityContent(state: $0, staleDate: nil) }
+        let policy: ActivityUIDismissalPolicy = final == nil ? .immediate : .after(.now.addingTimeInterval(15 * 60))
+        summary = nil
         for running in Activity<WorkoutActivityAttributes>.activities {
-            Task { await running.end(nil, dismissalPolicy: .immediate) }
+            Task { await running.end(final, dismissalPolicy: policy) }
         }
     }
 }

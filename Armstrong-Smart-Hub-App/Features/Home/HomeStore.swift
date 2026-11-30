@@ -50,6 +50,28 @@ final class HomeStore {
         (state?.requests ?? []).filter { $0.stage.isActive || $0.stage == .pendingApproval }
     }
 
+    /// When each request was first seen still searching; cleared once it moves on.
+    private var searchingSince: [Int: Date] = [:]
+    private static let stalledAfter: TimeInterval = 5 * 60
+
+    private func trackSearching(_ requests: [MediaRequest]?) {
+        let searching = Set((requests ?? []).filter { $0.stage == .searching }.map(\.id))
+        searchingSince = searchingSince.filter { searching.contains($0.key) }
+        for id in searching where searchingSince[id] == nil { searchingSince[id] = Date() }
+    }
+
+    /// Still searching after five minutes: nothing's coming, so it drops to the end of the shelf.
+    func isStalled(_ r: MediaRequest) -> Bool {
+        guard r.stage == .searching, let since = searchingSince[r.id] else { return false }
+        return Date().timeIntervalSince(since) > Self.stalledAfter
+    }
+
+    /// Shelf order: downloads, then ready titles, then anything stuck searching.
+    var shelfOrdered: [MediaRequest] {
+        let all = activeDownloads + ready
+        return all.filter { !isStalled($0) } + all.filter { isStalled($0) }
+    }
+
     var ready: [MediaRequest] { (state?.requests ?? []).filter { $0.stage == .available } }
 
     var isBusy: Bool { (state?.requests ?? []).contains { $0.stage.isActive } }
@@ -71,6 +93,7 @@ final class HomeStore {
             // A failed requests fetch must not leave last poll's downloads on screen as if current.
             merged.requests = next.requests ?? (next.errors.requests == nil ? state?.requests : nil)
             merged.automations = next.automations ?? state?.automations
+            trackSearching(merged.requests)
             state = merged
             loadError = nil
             failures = 0

@@ -565,6 +565,9 @@ final class WorkoutStore {
     func finish(api: APIClient) async {
         guard var workout = active else { return }
         workout.endedAt = .now
+        #if os(iOS)
+        if !workout.completedSets.isEmpty { WorkoutActivityController.shared.finishing(self) }
+        #endif
         skipRest()
         setTimer = nil
         active = nil

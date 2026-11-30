@@ -222,6 +222,10 @@ struct MainTabView: View {
             case "fitness": tab = .fitness
             case "brick": tab = .brick
             case "reflection": tab = .reflection
+            // The workout's Live Activity: straight back into the workout, or Fitness once it's done.
+            case "workout":
+                tab = .fitness
+                if workouts.active != nil { workouts.isPresented = true }
             default: break
             }
         }

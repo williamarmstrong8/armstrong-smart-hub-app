@@ -150,14 +150,14 @@ struct HomeView: View {
     /// What's on its way, then what's ready; a title just requested from its card goes first until
     /// the hub lists it.
     private var shelfRequests: [MediaRequest] {
-        let real = store.activeDownloads + store.ready
+        let real = store.shelfOrdered
         let pending = TitleCardPresenter.shared.justRequested.filter { p in !real.contains { $0.tmdbId == p.tmdbId } }
         return pending + real
     }
 
     /// Shelf titles as the card opens them.
     private var shelf: [MediaPick] {
-        (store.activeDownloads + store.ready).compactMap { r in
+        store.shelfOrdered.compactMap { r in
             r.tmdbId.map { MediaPick(id: $0, mediaType: r.mediaType, title: r.title, posterURL: r.posterURL,
                                      known: r.stage == .available ? .available : .requested) }
         }

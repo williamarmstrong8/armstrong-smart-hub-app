@@ -25,7 +25,10 @@ nonisolated struct WorkoutActivityState: Codable, Hashable, Sendable {
     var volume: String
     var setsDone: Int
     var bpm: Int?
+    /// Set once the workout is finished: the activity shows a summary for a while, then goes.
+    var endedAt: Date? = nil
 
+    var isFinished: Bool { endedAt != nil }
     var isResting: Bool { (restEndsAt ?? .distantPast) > .now }
     var repFraction: Double { repsTotal > 0 ? min(1, Double(repsDone) / Double(repsTotal)) : 0 }
 }
