@@ -1,13 +1,12 @@
 import Charts
-import PhotosUI
 import SwiftUI
 
 // MARK: Fitness card
 
 /// Diet on the Fitness page: the header (opens the Diet page) and two buttons that
 /// turn the card into what they do, with no sheet in between. How I feel becomes the
-/// symptoms to tap; Log a meal splits into Capture meal (the camera, read by a small
-/// model) and Speak meal (a live waveform while he talks), then a list to confirm.
+/// symptoms to tap; Log a meal starts listening right away (a live waveform while he
+/// talks), a small model turns what he said into foods, then a list to confirm.
 struct DietCard: View {
     @Environment(AppSession.self) private var session
     @State private var store = DietStore.shared
@@ -20,15 +19,12 @@ struct DietCard: View {
     @State private var symptoms: [Symptom: Severity] = [:]
 
     // Logging a meal
-    @State private var camera = false
-    @State private var libraryItem: PhotosPickerItem?
-    @State private var photo: UIImage?
     @State private var listener = MealListener()
     @State private var reading: Task<Void, Never>?
     @State private var saved = 0
 
     private enum Mode: Equatable {
-        case idle, feeling, choosing, listening
+        case idle, feeling, listening
         case reading
         case confirm(MealRead)
         case failed(String)
@@ -43,22 +39,6 @@ struct DietCard: View {
             }
         }
         .sheet(item: $sheet) { $0.view }
-        .fullScreenCover(isPresented: $camera) {
-            MealCamera { image in
-                camera = false
-                read(photo: image)
-            } onCancel: {
-                camera = false
-            }
-            .ignoresSafeArea()
-        }
-        .onChange(of: libraryItem) { _, item in
-            guard let item else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) { read(photo: image) }
-                libraryItem = nil
-            }
-        }
         // A notification's "Something else…": ask about its meal right here.
         .onChange(of: store.askAbout, initial: true) { _, id in
             guard let id else { return }
@@ -88,7 +68,6 @@ struct DietCard: View {
         switch mode {
         case .idle: idle
         case .feeling: feeling
-        case .choosing: choosing
         case .listening: listening
         case .reading: readingView
         case let .confirm(read): confirm(read)
@@ -104,7 +83,7 @@ struct DietCard: View {
 
     private var idle: some View {
         HStack(spacing: 10) {
-            DietCardButton(title: "Log a meal", symbol: "fork.knife", primary: true) { go(.choosing) }
+            DietCardButton(title: "Log a meal", symbol: "fork.knife", primary: true) { startListening() }
                 .matchedGeometryEffect(id: "primary", in: morph)
             DietCardButton(title: "How I feel", symbol: "heart.text.square", primary: false) {
                 openFeeling(mealID: store.awaitingCheck()?.id)
@@ -175,31 +154,6 @@ struct DietCard: View {
 
     // MARK: Log a meal
 
-    private var choosing: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 10) {
-                DietCardButton(title: "Capture meal", symbol: "camera.fill", primary: true) { camera = true }
-                    .matchedGeometryEffect(id: "primary", in: morph)
-                DietCardButton(title: "Speak meal", symbol: "waveform", primary: true, tint: Fit.positive) { startListening() }
-                    .matchedGeometryEffect(id: "secondary", in: morph)
-            }
-            HStack(spacing: 4) {
-                PhotosPicker(selection: $libraryItem, matching: .images) {
-                    Text("Choose a photo").frame(minHeight: HubLayout.minHitTarget)
-                }
-                Text("·").foregroundStyle(BrickLook.soft)
-                Button("Type it") { sheet = .meal(nil); go(.idle) }
-                    .frame(minHeight: HubLayout.minHitTarget)
-                Text("·").foregroundStyle(BrickLook.soft)
-                Button("Cancel") { go(.idle) }
-                    .frame(minHeight: HubLayout.minHitTarget)
-                    .foregroundStyle(BrickLook.soft)
-            }
-            .font(.footnote.weight(.semibold)).foregroundStyle(Fit.action)
-            .transition(.opacity)
-        }
-    }
-
     // MARK: Speak
 
     private func startListening() {
@@ -224,7 +178,7 @@ struct DietCard: View {
                 .contentTransition(.opacity)
                 .animation(HubMotion.standard, value: listener.text)
             DietCardButton(title: "Done", symbol: "stop.fill", primary: true, tint: Fit.positive) { finishListening() }
-                .matchedGeometryEffect(id: "secondary", in: morph)
+                .matchedGeometryEffect(id: "primary", in: morph)
                 .disabled(!listener.listening)
         }
     }
@@ -232,7 +186,6 @@ struct DietCard: View {
     private func finishListening() {
         let said = listener.stop()
         guard !said.isEmpty else { go(.failed("Didn't catch anything. Try again a little closer to the phone.")); return }
-        photo = nil
         go(.reading)
         reading = Task {
             do {
@@ -248,37 +201,13 @@ struct DietCard: View {
         listener.stop()
         reading?.cancel()
         reading = nil
-        photo = nil
         go(.idle)
-    }
-
-    // MARK: Capture
-
-    private func read(photo image: UIImage) {
-        photo = image
-        go(.reading)
-        reading = Task {
-            do {
-                let read = try await DietMealReader.read(photo: image, api: session.api)
-                if !Task.isCancelled { go(.confirm(read)) }
-            } catch {
-                if !Task.isCancelled { go(.failed(error.localizedDescription)) }
-            }
-        }
     }
 
     private var readingView: some View {
         VStack(alignment: .leading, spacing: 14) {
-            stepTitle(photo == nil ? "Reading what you said…" : "Reading your meal…") { cancel() }
-            if let photo {
-                Image(uiImage: photo).resizable().scaledToFill()
-                    .frame(maxWidth: .infinity).frame(height: 170)
-                    .clipShape(.rect(cornerRadius: 20, style: .continuous))
-                    .overlay { ScanSweep().clipShape(.rect(cornerRadius: 20, style: .continuous)) }
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            } else {
-                MealWaveform(level: 0.15).frame(height: 56)
-            }
+            stepTitle("Reading what you said…") { cancel() }
+            MealWaveform(level: 0.15).frame(height: 56)
         }
     }
 
@@ -287,11 +216,6 @@ struct DietCard: View {
     private func confirm(_ read: MealRead) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
-                if let photo {
-                    Image(uiImage: photo).resizable().scaledToFill()
-                        .frame(width: 52, height: 52)
-                        .clipShape(.rect(cornerRadius: 14, style: .continuous))
-                }
                 VStack(alignment: .leading, spacing: 2) {
                     Menu {
                         ForEach(MealSlot.allCases) { slot in
@@ -335,7 +259,6 @@ struct DietCard: View {
                 DietCardButton(title: "Save meal", symbol: "checkmark", primary: true) {
                     store.save(meal(from: read))
                     saved += 1
-                    photo = nil
                     go(.idle)
                 }
                 .matchedGeometryEffect(id: "secondary", in: morph)
@@ -358,7 +281,7 @@ struct DietCard: View {
             Button {
                 var changed = read
                 changed.names.removeAll { $0 == name }
-                go(changed.names.isEmpty ? .choosing : .confirm(changed))
+                go(changed.names.isEmpty ? .idle : .confirm(changed))
             } label: {
                 Image(systemName: "minus.circle.fill").font(.title3).foregroundStyle(BrickLook.soft.opacity(0.7))
                     .frame(width: HubLayout.minHitTarget, height: HubLayout.minHitTarget)
@@ -383,28 +306,9 @@ struct DietCard: View {
             HStack(spacing: 10) {
                 DietCardButton(title: "Type it", symbol: "keyboard", primary: false) { sheet = .meal(nil); cancel() }
                     .matchedGeometryEffect(id: "primary", in: morph)
-                DietCardButton(title: "Try again", symbol: "arrow.clockwise", primary: true) { photo = nil; go(.choosing) }
+                DietCardButton(title: "Try again", symbol: "arrow.clockwise", primary: true) { startListening() }
                     .matchedGeometryEffect(id: "secondary", in: morph)
             }
-        }
-    }
-}
-
-/// A soft band of light passing over the photo while it's being read.
-private struct ScanSweep: View {
-    @State private var phase: CGFloat = -0.4
-
-    var body: some View {
-        GeometryReader { geo in
-            LinearGradient(colors: [.clear, .white.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: geo.size.height * 0.4)
-                .offset(y: geo.size.height * phase)
-                .blendMode(.plusLighter)
-        }
-        .background(Color.black.opacity(0.12))
-        .allowsHitTesting(false)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { phase = 1.0 }
         }
     }
 }

@@ -1,9 +1,8 @@
 import AVFoundation
 import Speech
 import SwiftUI
-import UIKit
 
-/// What a photo or a spoken sentence says was eaten: the foods, by name, and the
+/// What a spoken sentence says was eaten: the foods, by name, and the
 /// meal when it was said ("for breakfast I had…").
 struct MealRead: Equatable {
     var slot: MealSlot
@@ -11,8 +10,8 @@ struct MealRead: Equatable {
     var names: [String]
 }
 
-/// Reads a meal from a photo or from what he said, with a small, cheap vision model
-/// (Gemma 4 31B through the Pi's AI Gateway relay, well under a tenth of a cent a photo). The model
+/// Reads a meal from what he said, with a small, cheap model
+/// (Gemma 4 31B through the Pi's AI Gateway relay, a fraction of a cent a meal). The model
 /// is given the food guide's names so most foods come back already rated.
 enum DietMealReader {
     static let model = "google/gemma-4-31b-it"
@@ -22,34 +21,26 @@ enum DietMealReader {
         var errorDescription: String? {
             switch self {
             case .unreachable: "Couldn't reach the Pi to read it. Check that you're on the tailnet."
-            case .nothing: "Couldn't make out a meal in that."
+            case .nothing: "Couldn't make out any food in that. Try again, naming what you ate."
             }
         }
     }
 
-    static func read(photo: UIImage? = nil, said: String? = nil, api: APIClient, at: Date = .now) async throws -> MealRead {
+    static func read(said: String, api: APIClient, at: Date = .now) async throws -> MealRead {
         let store = DietStore.shared
         let known = store.allFoods.map(\.name).joined(separator: ", ")
-        let source = photo != nil ? "the photo of his meal" : "what he said he ate"
         var prompt = """
-        You log meals for someone on a low-FODMAP diet. List the foods in \(source) so each can be rated on its own.
+        You log meals for someone on a low-FODMAP diet. List the foods in what he said he ate so each can be rated on its own.
 
         - One entry per food or ingredient that matters for FODMAPs: "Chicken", "White rice", "Broccoli", "Soy sauce". \
-        Split dishes into what's in them when you can tell; keep a dish whole ("Pad thai") when you can't.
-        - Name sauces, dressings, garlic, onion and drinks when they're there or clearly part of the dish; don't invent hidden ones.
+        Split dishes into what's in them when he says; keep a dish whole ("Pad thai") when you can't.
+        - Name sauces, dressings, garlic, onion and drinks when he mentions them or they're clearly part of the dish; don't invent hidden ones.
         - Use a name from this list when one fits, spelled the same: \(known)
         - Otherwise a short, plain name with a capital first letter. At most 12 foods, no amounts.
         - meal: the meal only if he said which one; else "unsaid".
         - If there's no food at all, return an empty list.
         """
-        var content: [[String: Any]] = []
-        if let photo, let jpeg = scaled(photo).jpegData(compressionQuality: 0.6) {
-            content.append(["type": "file", "mediaType": "image/jpeg", "data": jpeg.base64EncodedString()])
-        }
-        if let said {
-            prompt += "\n\nHe said: \"\(said)\""
-        }
-        content.append(["type": "text", "text": prompt])
+        prompt += "\n\nHe said: \"\(said)\""
 
         let schema: [String: Any] = [
             "type": "object", "additionalProperties": false, "required": ["meal", "foods"],
@@ -59,7 +50,7 @@ enum DietMealReader {
             ],
         ]
         let body: [String: Any] = [
-            "model": model, "messages": [["role": "user", "content": content]], "output": schema,
+            "model": model, "messages": [["role": "user", "content": prompt]], "output": schema,
             "tags": ["diet", "iphone"],
         ]
         let template = api.request("/api/mobile/llm", method: "POST", timeout: 90)
@@ -75,17 +66,6 @@ enum DietMealReader {
         guard !names.isEmpty else { throw Failure.nothing }
         let slot = (object["meal"] as? String).flatMap(MealSlot.init(rawValue:)) ?? .of(at)
         return MealRead(slot: slot, at: at, names: Array(names))
-    }
-
-    /// At most 1024 px on the long side: plenty to tell foods apart, and a small upload.
-    private static func scaled(_ image: UIImage, longSide: CGFloat = 1024) -> UIImage {
-        let size = image.size
-        let scale = min(1, longSide / max(size.width, size.height))
-        guard scale < 1 else { return image }
-        let target = CGSize(width: size.width * scale, height: size.height * scale)
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: target, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
     }
 }
 
@@ -239,35 +219,5 @@ struct MealWaveform: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-// MARK: Camera
-
-/// The system camera, for a photo of a meal.
-struct MealCamera: UIViewControllerRepresentable {
-    var onPhoto: (UIImage) -> Void
-    var onCancel: () -> Void
-
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let parent: MealCamera
-        init(_ parent: MealCamera) { self.parent = parent }
-
-        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            if let image = info[.originalImage] as? UIImage { parent.onPhoto(image) } else { parent.onCancel() }
-        }
-
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.onCancel() }
     }
 }
