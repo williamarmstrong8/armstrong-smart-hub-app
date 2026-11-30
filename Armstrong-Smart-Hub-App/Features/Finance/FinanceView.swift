@@ -454,13 +454,11 @@ private struct AccountsCard: View {
     }
 }
 
-/// The bank's logo, like the web's BankLogo: bundled art for Amex and Discover,
+/// The bank's logo: bundled art for Amex and Discover,
 /// otherwise the bank site's icon, falling back to a symbol for the account kind.
 struct BankLogo: View {
     let institution: String
     let kind: AccountKind
-
-    @Environment(AppSession.self) private var session
 
     private static let domains: [(String, String)] = [
         ("chase", "chase.com"), ("bank of america|bofa", "bankofamerica.com"), ("wells\\s?fargo", "wellsfargo.com"),
@@ -473,16 +471,19 @@ struct BankLogo: View {
         ("citizens", "citizensbank.com"), ("santander", "santander.us"), ("hsbc", "us.hsbc.com"), ("mercury", "mercury.com"),
         ("wealthfront", "wealthfront.com"), ("betterment", "betterment.com"),
     ]
-    private static let local: [(String, String)] = [("american express|amex", "/logos/amex.png"), ("discover", "/logos/discover.png")]
+    /// Bundled with the app: the hub no longer serves its public/ folder, so a server path left these blank.
+    private static let local: [(String, String)] = [("american express|amex", "LogoAmex"), ("discover", "LogoDiscover")]
 
     /// The bank's website, for its logo.
     static func domain(for institution: String) -> String? {
         domains.first { institution.range(of: $0.0, options: [.regularExpression, .caseInsensitive]) != nil }?.1
     }
 
+    private var bundled: String? {
+        Self.local.first { institution.range(of: $0.0, options: [.regularExpression, .caseInsensitive]) != nil }?.1
+    }
+
     private var url: URL? {
-        func match(_ pattern: String) -> Bool { institution.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
-        if let path = Self.local.first(where: { match($0.0) })?.1 { return session.webURL(path) }
         if let domain = Self.domain(for: institution) {
             return URL(string: "https://www.google.com/s2/favicons?domain=\(domain)&sz=128")
         }
@@ -490,14 +491,20 @@ struct BankLogo: View {
     }
 
     var body: some View {
-        AsyncImage(url: url) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFit().clipShape(.rect(cornerRadius: 8))
+        Group {
+            if let bundled {
+                Image(bundled).resizable().scaledToFit().clipShape(.rect(cornerRadius: 8))
             } else {
-                Image(systemName: symbol)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFit().clipShape(.rect(cornerRadius: 8))
+                    } else {
+                        Image(systemName: symbol)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
             }
         }
         .frame(width: 28, height: 28)

@@ -827,6 +827,8 @@ private enum BreathPhase: CaseIterable {
 /// A solid colour floods the screen on the breath in, stays through the hold, and drains on the breath out.
 private struct MeditationFlood: View {
     let color: Color
+    /// The same colour as hex, for the Live Activity.
+    let colorHex: String
     let minutes: Int
     let pattern: BreathPattern
     let onFinish: (Int) -> Void
@@ -909,7 +911,10 @@ private struct MeditationFlood: View {
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            MeditationActivityController.shared.cancel()
+        }
         .task { await run() }
     }
 
@@ -955,6 +960,12 @@ private struct MeditationFlood: View {
     }
 
     private func run() async {
+        // The lock screen and Dynamic Island count the session down from here.
+        let startsAt = Date().addingTimeInterval(1.5)
+        let active = pattern.inhale + pattern.holdIn + pattern.exhale + pattern.holdOut
+        MeditationActivityController.shared.start(
+            minutes: minutes, pattern: pattern.title, colorHex: colorHex,
+            startsAt: startsAt, endsAt: startsAt.addingTimeInterval(Double(cycles) * active))
         try? await Task.sleep(for: .seconds(1.5))
         for n in 1...cycles {
             cycle = n
@@ -980,6 +991,7 @@ private struct MeditationFlood: View {
         phase = nil
         phaseEnd = nil
         finished = true
+        MeditationActivityController.shared.finish()
         onFinish(minutes)
     }
 
@@ -1088,7 +1100,7 @@ private struct StartSessionPage: View {
         .navigationTitle("Start session")
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(item: $run) { r in
-            MeditationFlood(color: Color(hexForWhiteText: r.hex), minutes: r.minutes, pattern: r.pattern) { done in
+            MeditationFlood(color: Color(hexForWhiteText: r.hex), colorHex: r.hex, minutes: r.minutes, pattern: r.pattern) { done in
                 store.finishedMeditation(minutes: done)
             } onClose: {
                 run = nil

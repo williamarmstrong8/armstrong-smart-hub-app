@@ -130,6 +130,8 @@ enum WidgetSync {
 
     #if os(iOS)
     static func brick(_ store: BrickStore) {
+        // The Brick's Live Activity follows the same checks.
+        FocusActivityController.shared.sync(store)
         let now = Date()
         let startOfDay = Calendar.current.startOfDay(for: now)
         // Today less time asleep. The widget adds the running session from its start, so that part is taken off here.

@@ -40,19 +40,62 @@ struct TVLiveActivity: Widget {
                     .padding(.top, 4)
                 }
             } compactLeading: {
-                Image(systemName: state.isPaused ? "pause.fill" : "tv").foregroundStyle(WidgetColor.blue)
+                TVCompactLeading(state: state, ended: context.isStale)
             } compactTrailing: {
-                if !state.isPaused, !context.isStale, let end = state.endsAt, end > .now {
-                    Text(timerInterval: Date.now...end, countsDown: true)
-                        .monospacedDigit().frame(maxWidth: 52)
-                } else {
-                    Text(TVTime.clock(state.position(at: .now))).monospacedDigit()
-                }
+                TVCompactTrailing(state: state, ended: context.isStale)
             } minimal: {
-                Image(systemName: state.isPaused ? "pause.fill" : "tv").foregroundStyle(WidgetColor.blue)
+                TVRing(state: state, ended: context.isStale)
             }
             .keylineTint(WidgetColor.blue)
             .widgetURL(URL(string: "armstronghub://home"))
+        }
+    }
+}
+
+/// Playing: a ring that fills with the title on its own. Paused or unknown length: the glyph.
+private struct TVRing: View {
+    var state: TVActivityState
+    var ended: Bool
+
+    var body: some View {
+        if !state.isPaused, !ended, let end = state.endsAt, end > .now {
+            IslandTimerRing(interval: state.startedAt...end, countsDown: false, symbol: "tv", tint: WidgetColor.blue)
+        } else if state.runtime != nil {
+            IslandValueRing(value: ended ? 1 : state.fraction, symbol: state.isPaused ? "pause.fill" : "tv", tint: WidgetColor.blue)
+        } else {
+            IslandGlyph(symbol: state.isPaused ? "pause.fill" : "tv", tint: WidgetColor.blue)
+        }
+    }
+}
+
+private struct TVCompactLeading: View {
+    @Environment(\.isDynamicIslandLimitedInWidth) private var limited
+    var state: TVActivityState
+    var ended: Bool
+
+    var body: some View {
+        if limited {
+            TVRing(state: state, ended: ended)
+        } else {
+            IslandGlyph(symbol: state.isPaused ? "pause.fill" : "tv", tint: WidgetColor.blue)
+        }
+    }
+}
+
+/// Time left while playing; where it stopped otherwise.
+private struct TVCompactTrailing: View {
+    @Environment(\.isDynamicIslandLimitedInWidth) private var limited
+    var state: TVActivityState
+    var ended: Bool
+
+    var body: some View {
+        if limited {
+            EmptyView()
+        } else if !state.isPaused, !ended, let end = state.endsAt, end > .now {
+            IslandCountdown(end: end, tint: WidgetColor.blue)
+        } else {
+            Text(TVTime.clock(state.position(at: .now)))
+                .font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(WidgetColor.blue)
         }
     }
 }
@@ -80,7 +123,7 @@ private struct TVLockScreenView: View {
             TVButtons(isPaused: state.isPaused)
         }
         .foregroundStyle(.white)
-        .padding(16)
+        .lockScreenMargins()
     }
 }
 
