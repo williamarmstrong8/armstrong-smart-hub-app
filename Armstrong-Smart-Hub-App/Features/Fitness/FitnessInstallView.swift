@@ -166,8 +166,6 @@ struct WatchFacePreview: View {
 private struct PreviewValues {
     var heart: Int
     var bodyBattery: Int
-    var temp: Int
-    var sky: String
     var calories = 1840
     var steps = 8412
     var stepGoal = 10000
@@ -179,13 +177,6 @@ private struct PreviewValues {
     @MainActor init(watch: WatchLink) {
         heart = watch.heartRate?.bpm ?? 58
         bodyBattery = watch.bodyBattery ?? 72
-        if let weather: WeatherData = DiskCache.read("weather") {
-            temp = weather.current.temp
-            sky = WatchSettings.sky(weather.current.code)
-        } else {
-            temp = 54
-            sky = "sun"
-        }
     }
 }
 
@@ -200,7 +191,6 @@ private enum WatchInk {
     static let faint = Color(watchHex: 0x3A3A3C)
     static let disc = Color(watchHex: 0x1C1C1E)
     static let second = Color(watchHex: 0xFF3B30)
-    static let sun = Color(watchHex: 0xFFD60A)
     static let cloud = Color(watchHex: 0xAEAEB2)
 }
 
@@ -237,7 +227,7 @@ private struct MinimalFace: View {
                         ctx.stroke(bar, with: .color(.white), lineWidth: 7 * k)
                     }
                 }
-                stat(icon: skyIcon, tint: skyTint, value: "\(values.temp)°", k: k, disc: disc).position(x: r, y: r - off)
+                stat(icon: "bolt.fill", tint: WatchInk.teal, value: "\(values.bodyBattery)", k: k, disc: disc).position(x: r, y: r - off)
                 stat(icon: "heart.fill", tint: WatchInk.red, value: "\(values.heart)", k: k, disc: disc).position(x: r - off, y: r)
                 stat(icon: "flame.fill", tint: WatchInk.orange, value: values.calories.formatted(), k: k, disc: disc).position(x: r + off, y: r)
                 stat(icon: "battery.75percent", tint: values.battery <= 15 ? WatchInk.red : WatchInk.green,
@@ -247,24 +237,6 @@ private struct MinimalFace: View {
                 }
             }
             .frame(width: size, height: size)
-        }
-    }
-
-    private var skyIcon: String {
-        switch values.sky {
-        case "sun": "sun.max.fill"
-        case "rain": "cloud.rain.fill"
-        case "snow": "cloud.snow.fill"
-        default: "cloud.fill"
-        }
-    }
-
-    private var skyTint: Color {
-        switch values.sky {
-        case "sun": WatchInk.sun
-        case "rain": WatchInk.teal
-        case "snow": .white
-        default: WatchInk.cloud
         }
     }
 

@@ -31,11 +31,7 @@ final class WatchSettings {
     /// App -> status from AppConfigSetStatus (1 = saved).
     private var statuses: [UUID: UInt64] = [:]
 
-    /// Armstrong Minimal (watch/ArmstrongFace/manifest.xml): gets the hub's weather for its top circle,
-    /// since the watch only has weather of its own when Garmin Connect syncs it.
-    static let minimalFace = UUID(uuidString: "99122c2f-4a24-4fa5-9291-b0eabcf1764c")!
-
-    /// Fetches the hub's values and writes them to each glance, and the weather to the Minimal face.
+    /// Fetches the hub's values and writes them to each glance.
     /// Quietly does nothing while disconnected.
     func push(api: APIClient) async {
         guard !isPushing, let link, link.state == .connected else { return }
@@ -52,14 +48,6 @@ final class WatchSettings {
         } catch {
             lines.append("Couldn't get glance values from the hub: \(error.localizedDescription)")
             link.note("Glance settings: hub fetch failed")
-        }
-        if let raw = try? await api.data(api.request("/api/mobile/weather", timeout: 20)),
-           let weather = try? APIClient.decoder.decode(WeatherData.self, from: raw) {
-            writes.append(("Armstrong Minimal weather", Self.minimalFace, [
-                "wAt": .int(Int32(Date.now.timeIntervalSince1970)),
-                "wTemp": .int(Int32(weather.current.temp)),
-                "wSky": .string(Self.sky(weather.current.code)),
-            ]))
         }
         for write in writes {
             guard link.state == .connected else { break }
@@ -84,16 +72,6 @@ final class WatchSettings {
         }
         lastResult = lines.joined(separator: "\n")
         link.note("Glance settings: \(lines.joined(separator: "; "))")
-    }
-
-    /// A WMO weather code as the face's four skies.
-    static func sky(_ code: Int) -> String {
-        switch code {
-        case 0, 1: "sun"
-        case 71...77, 85, 86: "snow"
-        case 51...67, 80...82, 95...99: "rain"
-        default: "cloud"
-        }
     }
 
     private func waitForStatus(_ app: UUID) async -> UInt64? {

@@ -6,13 +6,13 @@ import Toybox.Math;
 import Toybox.System;
 import Toybox.Time;
 import Toybox.Timer;
-import Toybox.Weather;
 import Toybox.WatchUi;
 
 // Armstrong Minimal: an analog dial in the style of Apple's Meridian. Hour bars
 // out to the bezel, hollow capsule hands with a red seconds hand that sweeps while
-// the screen is awake, and four stat circles: current weather on top, heart rate left,
-// calories right, watch battery at the bottom.
+// the screen is awake, and four stat circles: body battery on top, heart rate left,
+// calories right, watch battery at the bottom. All four come from the watch itself, so
+// nothing depends on Garmin's cloud.
 class ArmstrongFaceView extends WatchUi.WatchFace {
 
     private const DISC   = 0x1C1C1E;
@@ -26,13 +26,6 @@ class ArmstrongFaceView extends WatchUi.WatchFace {
     private var _timer as Timer.Timer? = null;
     private var _lastSec as Number = -1;
     private var _secStart as Number = 0;
-
-    // Current weather from the watch (synced from the phone), read at most once a minute.
-    private const SUN   = 0xFFD60A;
-    private const CLOUD = 0xAEAEB2;
-    private var _weatherAt as Number = -1;
-    private var _temp as String = "--";
-    private var _sky as Symbol = :cloud;
 
     function initialize() {
         WatchFace.initialize();
@@ -103,8 +96,8 @@ class ArmstrongFaceView extends WatchUi.WatchFace {
         // Stat circles, Meridian's four positions.
         var off = (r * 0.42).toNumber();
         var disc = (r * 0.21).toNumber();
-        readWeather();
-        stat(dc, cx, cy - off, disc, _sky, _temp, skyColor(_sky));
+        var energy = HubData.bodyBattery();
+        stat(dc, cx, cy - off, disc, :bolt, Draw.orDash(energy), Draw.TEAL);
         stat(dc, cx - off, cy, disc, :heart, Draw.orDash(HubData.heartRate()), Draw.RED);
         stat(dc, cx + off, cy, disc, :calories, Draw.orDash(caloriesToday()), Draw.ORANGE);
         var charge = HubData.battery();
@@ -173,30 +166,8 @@ class ArmstrongFaceView extends WatchUi.WatchFace {
         var textH = dc.getFontHeight(font);
         var iconY = y - textH / 2 + 2;
         dc.setColor(color, Graphics.COLOR_TRANSPARENT);
-        if (icon == :sun) {
-            dc.fillCircle(x, iconY, 6);
-            dc.setPenWidth(2);
-            for (var i = 0; i < 8; i++) {
-                var a = i * 45.0;
-                dc.drawLine(px(x, a, 9), py(iconY, a, 9), px(x, a, 12), py(iconY, a, 12));
-            }
-            dc.setPenWidth(1);
-        } else if (icon == :cloud || icon == :rain || icon == :snow) {
-            // Cloud from three circles on a flat base, with drops or flakes under it.
-            var cy = icon == :cloud ? iconY + 2 : iconY - 2;
-            dc.setColor(CLOUD, Graphics.COLOR_TRANSPARENT);
-            dc.fillCircle(x - 6, cy + 1, 5);
-            dc.fillCircle(x + 1, cy - 3, 7);
-            dc.fillCircle(x + 7, cy + 1, 5);
-            dc.fillRectangle(x - 6, cy + 1, 13, 5);
-            dc.setColor(color, Graphics.COLOR_TRANSPARENT);
-            if (icon == :rain) {
-                dc.setPenWidth(2);
-                for (var i = -1; i <= 1; i++) { dc.drawLine(x + i * 6 + 1, cy + 9, x + i * 6 - 1, cy + 13); }
-                dc.setPenWidth(1);
-            } else if (icon == :snow) {
-                for (var i = -1; i <= 1; i++) { dc.fillCircle(x + i * 6, cy + 11, 2); }
-            }
+        if (icon == :bolt) {
+            dc.fillPolygon([[x + 3, iconY - 12], [x - 8, iconY + 2], [x - 1, iconY + 2], [x - 4, iconY + 12], [x + 8, iconY - 3], [x + 1, iconY - 3]]);
         } else if (icon == :heart) {
             dc.fillCircle(x - 5, iconY - 3, 6);
             dc.fillCircle(x + 5, iconY - 3, 6);
@@ -218,76 +189,6 @@ class ArmstrongFaceView extends WatchUi.WatchFace {
 
         dc.setColor(Draw.WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(x, iconY + 12, font, value, Graphics.TEXT_JUSTIFY_CENTER);
-    }
-
-    // Temperature in the watch's units and a sky for the icon. The watch's own weather
-    // comes from Garmin Connect, which this watch may not be paired with, so when it has
-    // none the face uses what the phone last pushed from the hub (up to 3 hours old).
-    private function readWeather() as Void {
-        var now = Time.now().value();
-        if (_weatherAt >= 0 && now - _weatherAt < 60) { return; }
-        _weatherAt = now;
-        _temp = "--";
-        _sky = :cloud;
-        var statute = System.getDeviceSettings().temperatureUnits == System.UNIT_STATUTE;
-        if (Toybox has :Weather) {
-            var current = Weather.getCurrentConditions();
-            if (current != null && current.temperature != null) {
-                var c = (current.temperature as Numeric).toFloat();
-                _temp = degrees(statute ? c * 9.0 / 5.0 + 32.0 : c);
-                if (current.condition != null) { _sky = sky(current.condition as Number); }
-                return;
-            }
-        }
-        var at = property("wAt");
-        var f = property("wTemp");
-        if (at instanceof Number && at > 0 && now - at <= 3 * 3600 && f instanceof Number) {
-            var t = f.toFloat();
-            _temp = degrees(statute ? t : (t - 32.0) * 5.0 / 9.0);
-            var pushed = property("wSky");
-            if (pushed instanceof String) {
-                if (pushed.equals("sun")) { _sky = :sun; }
-                else if (pushed.equals("rain")) { _sky = :rain; }
-                else if (pushed.equals("snow")) { _sky = :snow; }
-            }
-        }
-    }
-
-    private function degrees(t as Float) as String {
-        return Math.round(t).toNumber().format("%d") + "°";
-    }
-
-    private function property(key as String) as PropertyValueType or Null {
-        try {
-            return Application.Properties.getValue(key);
-        } catch (e) {
-            return null;
-        }
-    }
-
-    private function sky(condition as Number) as Symbol {
-        var clear = [Weather.CONDITION_CLEAR, Weather.CONDITION_MOSTLY_CLEAR, Weather.CONDITION_PARTLY_CLEAR, Weather.CONDITION_FAIR];
-        var snow = [Weather.CONDITION_SNOW, Weather.CONDITION_LIGHT_SNOW, Weather.CONDITION_HEAVY_SNOW, Weather.CONDITION_FLURRIES,
-            Weather.CONDITION_WINTRY_MIX, Weather.CONDITION_SLEET, Weather.CONDITION_HAIL, Weather.CONDITION_ICE, Weather.CONDITION_ICE_SNOW,
-            Weather.CONDITION_RAIN_SNOW, Weather.CONDITION_LIGHT_RAIN_SNOW, Weather.CONDITION_HEAVY_RAIN_SNOW,
-            Weather.CONDITION_CHANCE_OF_SNOW, Weather.CONDITION_CHANCE_OF_RAIN_SNOW, Weather.CONDITION_CLOUDY_CHANCE_OF_SNOW,
-            Weather.CONDITION_CLOUDY_CHANCE_OF_RAIN_SNOW, Weather.CONDITION_FREEZING_RAIN];
-        var rain = [Weather.CONDITION_RAIN, Weather.CONDITION_LIGHT_RAIN, Weather.CONDITION_HEAVY_RAIN, Weather.CONDITION_DRIZZLE,
-            Weather.CONDITION_SHOWERS, Weather.CONDITION_LIGHT_SHOWERS, Weather.CONDITION_HEAVY_SHOWERS, Weather.CONDITION_SCATTERED_SHOWERS,
-            Weather.CONDITION_CHANCE_OF_SHOWERS, Weather.CONDITION_CLOUDY_CHANCE_OF_RAIN, Weather.CONDITION_THUNDERSTORMS,
-            Weather.CONDITION_SCATTERED_THUNDERSTORMS, Weather.CONDITION_CHANCE_OF_THUNDERSTORMS, Weather.CONDITION_TROPICAL_STORM,
-            Weather.CONDITION_HURRICANE];
-        if (clear.indexOf(condition) >= 0) { return :sun; }
-        if (snow.indexOf(condition) >= 0) { return :snow; }
-        if (rain.indexOf(condition) >= 0) { return :rain; }
-        return :cloud;
-    }
-
-    private function skyColor(sky as Symbol) as Number {
-        if (sky == :sun) { return SUN; }
-        if (sky == :rain) { return Draw.TEAL; }
-        if (sky == :snow) { return Draw.WHITE; }
-        return CLOUD;
     }
 
     private function caloriesToday() as Number? {
