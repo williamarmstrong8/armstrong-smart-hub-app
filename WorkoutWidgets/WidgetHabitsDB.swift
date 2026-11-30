@@ -4,7 +4,7 @@ import SQLite3
 /// The habits widget's window onto the phone's database (the app's LocalDB file in the App Group),
 /// so the widget shows what the app and NFC taps logged, and its buttons write there too. The app
 /// owns the schema: this only reads and writes rows, and gives up (nil) on a database the app
-/// hasn't brought up to schema step 11 yet.
+/// hasn't brought up to schema step 12 yet.
 nonisolated enum WidgetHabitsDB {
     private static let appGroup = "group.com.paularmstrong.ArmstrongSmartHubApp"
     private static let historyDays = 365
@@ -69,7 +69,8 @@ nonisolated enum WidgetHabitsDB {
 
     // MARK: Write
 
-    /// One more time today, the way tapping its circle in the app does: a full circle empties.
+    /// One more time today, the way tapping its circle in the app does: a morning/night habit fills
+    /// the slot for now, and a full circle empties.
     /// Returns false when the database can't be used, so the caller can fall back.
     @discardableResult
     static func tap(_ habitId: String, today: String = SharedDay.string()) -> Bool {
@@ -77,17 +78,29 @@ nonisolated enum WidgetHabitsDB {
             guard let h = query(db, "select per_day, source from habits where id = ?", [habitId]).first else { return true }
             if (h["source"] as? String) == "workouts" { return true }
             let target = h["per_day"] as? Int ?? 1
-            let count = query(db, "select count from habit_completions where habit_id = ? and date = ?", [habitId, today]).first?["count"] as? Int ?? 0
-            let next = count >= target ? 0 : count + 1
+            let row = query(db, "select count, slots from habit_completions where habit_id = ? and date = ?", [habitId, today]).first
+            let count = row?["count"] as? Int ?? 0
+            var slots = HabitSlots.parse(row?["slots"] as? String, count: count, target: target)
+            let next: Int
+            if count >= target {
+                next = 0
+                slots = []
+            } else if HabitSlots.names(target) != nil {
+                // The slot for now (morning or night), else whichever is still open.
+                if let slot = HabitSlots.next(taken: slots, target: target, now: today == SharedDay.string() ? .now : nil) { slots.insert(slot) }
+                next = slots.count
+            } else {
+                next = count + 1
+            }
             if next == 0 {
                 run(db, "delete from habit_completions where habit_id = ? and date = ?", [habitId, today])
             } else {
                 let now = ISO8601DateFormatter()
                 now.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
                 run(db, """
-                    insert into habit_completions (habit_id, date, count, last_at) values (?, ?, ?, ?)
-                    on conflict (habit_id, date) do update set count = excluded.count, last_at = excluded.last_at
-                    """, [habitId, today, next, now.string(from: .now)])
+                    insert into habit_completions (habit_id, date, count, last_at, slots) values (?, ?, ?, ?, ?)
+                    on conflict (habit_id, date) do update set count = excluded.count, last_at = excluded.last_at, slots = excluded.slots
+                    """, [habitId, today, next, now.string(from: .now), HabitSlots.text(slots)])
             }
             return true
         } ?? false
@@ -104,9 +117,9 @@ nonisolated enum WidgetHabitsDB {
         }
         defer { sqlite3_close_v2(db) }
         sqlite3_busy_timeout(db, 3000)
-        // Needs the habit counts the app added in schema step 11.
+        // Needs the habit counts and morning/night slots the app added in schema steps 11 and 12.
         let version = query(db, "pragma user_version").first?["user_version"] as? Int ?? 0
-        guard version >= 11 else { return nil }
+        guard version >= 12 else { return nil }
         return body(db)
     }
 

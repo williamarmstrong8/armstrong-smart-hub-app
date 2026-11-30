@@ -177,7 +177,7 @@ struct HabitDaySheet: View {
                         ForEach(store.habits) { habit in
                             VStack(spacing: 6) {
                                 HabitButton(habit: habit, done: store.isDone(habit.id, day), saving: store.isSaving(habit.id, day),
-                                            progress: store.progress(habit, day), size: 76) {
+                                            progress: store.progress(habit, day), detail: store.detail(habit, day), size: 76) {
                                     Task { await store.toggle(habit, day, api: session.api, toast: toast) }
                                 }
                                 let streak = store.streakText(habit)
@@ -187,7 +187,6 @@ struct HabitDaySheet: View {
                             }
                         }
                     }
-                    .sensoryFeedback(.success, trigger: done.count) { old, new in new > old }
                 }
                 .padding(.horizontal, HubLayout.gutter)
                 .padding(.top, HubLayout.topInset)

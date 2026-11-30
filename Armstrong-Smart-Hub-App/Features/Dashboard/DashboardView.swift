@@ -562,13 +562,25 @@ struct HabitButton: View {
     let saving: Bool
     /// 0 to 1 for a habit done more than once a day: brushed once of twice fills half the circle.
     var progress: Double = 0
+    /// "Morning done" under a part-full morning/night circle.
+    var detail: String? = nil
     var size: CGFloat = 110
     /// Off for the wall header's small circles, where the emoji says which habit it is.
     var showsName = true
     let onTap: () -> Void
 
+    /// Set by a tap, so the ripple and haptic answer his tap and not a reload.
+    @State private var armed = false
+    @State private var pulse = 0
+    @State private var finished = false
+
+    private var level: Double { done ? 1 : progress }
+
     var body: some View {
-        Button(action: onTap) {
+        Button {
+            armed = true
+            onTap()
+        } label: {
             VStack(spacing: size * 0.09) {
                 // Untinted Liquid Glass: regular until it's done, then it fills in with clear glass.
                 Circle()
@@ -594,6 +606,16 @@ struct HabitButton: View {
                         }
                     }
                     .animation(.spring(duration: 0.3, bounce: 0.2), value: done)
+                    // A tap that adds: the glass bounces and a ring ripples out (two when it's done).
+                    .keyframeAnimator(initialValue: 1.0, trigger: pulse) { content, scale in
+                        content.scaleEffect(scale)
+                    } keyframes: { _ in
+                        MoveKeyframe(1.0)
+                        SpringKeyframe(finished ? 1.12 : 1.06, duration: 0.14, spring: .snappy)
+                        SpringKeyframe(1.0, duration: 0.5, spring: .bouncy)
+                    }
+                    .background { ripple(delay: 0) }
+                    .background { if finished { ripple(delay: 0.14) } }
                 .frame(width: size, height: size)
                 if showsName {
                     Text(habit.name)
@@ -601,6 +623,12 @@ struct HabitButton: View {
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
+                    if let detail {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.opacity)
+                    }
                 }
             }
             .frame(maxWidth: .infinity)
@@ -609,11 +637,35 @@ struct HabitButton: View {
         .buttonStyle(CardPressStyle())
         .disabled(saving)
         .accessibilityLabel(label)
+        .onChange(of: level) { old, new in
+            guard armed else { return }
+            armed = false
+            guard new > old else { return }
+            finished = new >= 1
+            pulse += 1
+        }
+        .sensoryFeedback(trigger: pulse) { _, _ in finished ? .success : .impact(flexibility: .soft, intensity: 0.8) }
+    }
+
+    private func ripple(delay: Double) -> some View {
+        Circle()
+            .strokeBorder(Color.white.opacity(finished ? 0.8 : 0.6), lineWidth: finished ? 3 : 2)
+            .keyframeAnimator(initialValue: 1.0, trigger: pulse) { content, t in
+                content
+                    .scaleEffect(1 + (finished ? 0.5 : 0.3) * t)
+                    .opacity(t >= 1 || t <= 0 ? 0 : 1 - t)
+            } keyframes: { _ in
+                MoveKeyframe(0.0)
+                LinearKeyframe(0.0, duration: delay)
+                CubicKeyframe(1.0, duration: finished ? 0.7 : 0.5)
+            }
+            .allowsHitTesting(false)
     }
 
     private var label: String {
         if habit.fromWorkouts { return done ? "\(habit.name), done from a workout" : "\(habit.name), ticks itself when you work out" }
         if done { return "\(habit.name), done. Tap to undo." }
+        if let detail { return "\(habit.name), \(detail.lowercased()). Tap to log the next one." }
         if habit.target > 1 {
             let n = Int((progress * Double(habit.target)).rounded())
             return "\(habit.name), \(n) of \(habit.target). Tap to add one."

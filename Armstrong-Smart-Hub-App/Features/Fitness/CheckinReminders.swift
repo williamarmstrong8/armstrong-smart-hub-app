@@ -322,11 +322,11 @@ final class CheckinReminders: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Check-ins, the briefing, places and Jarvis's build updates show over the open app too;
+    /// Check-ins, the briefing, places, habit NFC taps and Jarvis's build updates show over the open app too;
     /// anything else (the rest timer) stays as it was: not shown.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         let category = notification.request.content.categoryIdentifier
-        let shown = [Self.category, Self.guessCategory, HealthBriefing.category, "jarvis"].contains(category)
+        let shown = [Self.category, Self.guessCategory, HealthBriefing.category, "jarvis", HabitLogBanner.category].contains(category)
             || category.hasPrefix(PlaceMonitor.categoryPrefix) || category.hasPrefix(Self.optionsPrefix)
             || category.hasPrefix(LifeContext.categoryPrefix) || category.hasPrefix(DietStore.categoryPrefix)
         return shown ? [.banner, .sound] : []

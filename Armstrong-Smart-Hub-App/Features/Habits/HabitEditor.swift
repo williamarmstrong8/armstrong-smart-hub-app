@@ -47,7 +47,11 @@ struct HabitEditor: View {
                 } footer: {
                     Text(fromWorkouts
                          ? "Ticks itself on any day with a workout in the app or an activity from the watch."
-                         : perDay > 1
+                         : perDay == 2
+                            ? "Morning and night: a tap (or NFC tag) fills the one for the time of day, before or after 3pm."
+                            : perDay == 3
+                            ? "Morning, midday and night: a tap (or NFC tag) fills the one for the time of day."
+                            : perDay > 1
                             ? "Each tap (or NFC tag tap) fills part of the circle; it's done after \(perDay)."
                             : "Tap it, or tap your phone on an NFC tag set up in Shortcuts.")
                 }
