@@ -10,6 +10,10 @@ struct FinanceView: View {
     @State private var retagging: Transaction?
     /// All transactions, opened on top.
     @State private var showingAll = false
+    /// Brokerage positions, for the Investments card and page.
+    @State private var holdings = HoldingsStore()
+    @State private var showingInvestments = false
+    @State private var investmentsGroup: InvestmentGroup = .brokerage
 
     var body: some View {
         NavigationStack {
@@ -22,11 +26,14 @@ struct FinanceView: View {
             .toolbar(.hidden, for: .navigationBar)
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
-                await store.refreshIfDue(api: session.api)
+                async let finance: Void = store.refreshIfDue(api: session.api)
+                async let positions: Void = holdings.load(api: session.api)
+                _ = await (finance, positions)
             }
             .refreshable {
                 if store.response?.configured == true { await store.sync(api: session.api, toast: toast) }
                 else { await store.load(api: session.api) }
+                await holdings.load(api: session.api)
             }
             .sheet(item: $retagging) { t in
                 CategoryPicker(transaction: t, options: store.categoryOptions, history: store.dashboard?.transactions ?? []) { category in
@@ -34,12 +41,14 @@ struct FinanceView: View {
                 }
             }
             .navigationDestination(isPresented: $showingAll) { TransactionsView(store: store, toast: toast) }
+            .navigationDestination(isPresented: $showingInvestments) { InvestmentsView(store: holdings, finance: store, toast: toast, initialGroup: investmentsGroup) }
             #if DEBUG
             .onAppear {
                 DemoCue.on("nav", arg: { name in
                     if name == "transactions" { showingAll = true }
+                    if name == "investments" { showingInvestments = true }
                 })
-                DemoCue.on("back") { showingAll = false }
+                DemoCue.on("back") { showingAll = false; showingInvestments = false }
                 // `tag`: the next card takes its first suggestion. `tag.other` opens the picker; `tag.pick <Tag>` chooses.
                 DemoCue.on("tag") {
                     guard let next = store.tagQueue.first else { return }
@@ -136,7 +145,14 @@ struct FinanceView: View {
 
         MonthBars(items: d.monthSpending.byCategory, currency: d.currency)
 
-        AccountsCard(accounts: d.accounts)
+        AccountsCard(accounts: d.accounts, live: holdings.liveBalances)
+
+        if holdings.hasHoldings {
+            InvestmentsCard(store: holdings) { group in
+                investmentsGroup = group
+                showingInvestments = true
+            }
+        }
 
         Button { showingAll = true } label: {
             HStack {

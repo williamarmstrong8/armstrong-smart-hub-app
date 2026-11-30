@@ -264,10 +264,11 @@ const NEUTRAL_CATEGORIES = new Set          (["Transfers"]);
 
 /**
  * Accounts left out of the dashboard entirely: balances, net worth, spending
- * and transactions. Brokerage accounts (the Wells Fargo brokerage and its
- * "BROKERAGE CASH" sweep) are left out.
+ * and transactions. The long-term Wells Fargo brokerage is matched by its
+ * masked number so the sweep account beside it ("BROKERAGE CASH ...9770")
+ * stays in.
  */
-const EXCLUDED_ACCOUNTS = [/^brokerage\b/i];
+const EXCLUDED_ACCOUNTS = [/^brokerage \.\.\.5639\b/i];
 
 function isExcludedAccount(name        )          {
   return EXCLUDED_ACCOUNTS.some((pattern) => pattern.test(name.trim()));
