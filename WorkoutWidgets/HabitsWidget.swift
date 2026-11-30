@@ -3,13 +3,15 @@ import SwiftUI
 import WidgetKit
 
 // Today's habits: check them off from the home screen, see the count on the
-// lock screen. The check buttons call the hub from here.
+// lock screen. Habits live in the phone's database (WidgetHabitsDB); the Pi is
+// only asked when that database isn't set up yet.
 
 struct ToggleHabitIntent: AppIntent {
     static let title: LocalizedStringResource = "Check off a habit"
     static let isDiscoverable = false
 
     @Parameter(title: "Habit") var habitId: String
+    /// What the old hub call set; a tap on the phone's database just adds one (or empties a full circle).
     @Parameter(title: "Done") var done: Bool
 
     init() {}
@@ -19,8 +21,13 @@ struct ToggleHabitIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        guard let hub = HubCall.current else { throw HubCallError(message: "Open the app and sign in first.") }
         let today = SharedDay.string()
+        if WidgetHabitsDB.tap(habitId, today: today), var snapshot = WidgetHabitsDB.snapshot(today: today) {
+            snapshot.touchedAt = .now
+            snapshot.write()
+            return .result()
+        }
+        guard let hub = HubCall.current else { throw HubCallError(message: "Open the app and sign in first.") }
         let _: HubNothing? = try await hub.run("setCompletion", [.string(habitId), .string(today), .bool(done)])
         if var snapshot = HabitsSnapshot.read(), snapshot.day == today, let i = snapshot.habits.firstIndex(where: { $0.id == habitId }) {
             if snapshot.habits[i].done != done { snapshot.habits[i].streak = max(0, snapshot.habits[i].streak + (done ? 1 : -1)) }
@@ -69,12 +76,17 @@ private struct HabitsProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<HabitsEntry>) -> Void) {
         Task {
             var snapshot = HabitsSnapshot.read()
-            if !(snapshot?.recentlyTouched ?? false), let hub = HubCall.current,
-               let payload: WidgetHabitsPayload = try? await hub.get("/api/mobile/habits") {
+            let local = WidgetHabitsDB.snapshot()
+            if let local {
+                // The phone's database is the truth: what the app, NFC tags and these buttons logged.
+                snapshot = local
+                if HabitsSnapshot.read()?.habits != local.habits { local.write() }
+            } else if !(snapshot?.recentlyTouched ?? false), let hub = HubCall.current,
+                      let payload: WidgetHabitsPayload = try? await hub.get("/api/mobile/habits") {
                 snapshot = payload.snapshot
                 snapshot?.write()
             }
-            let signedIn = HubCall.current != nil
+            let signedIn = local != nil || HubCall.current != nil
             let midnight = Calendar.current.startOfDay(for: .now.addingTimeInterval(86400))
             let today = snapshot.map { $0.day == SharedDay.string() ? $0 : Self.rolled($0, to: SharedDay.string()) }
             let entries = [
@@ -176,6 +188,12 @@ private struct HabitRow: View {
                     if habit.done {
                         Circle().fill(color)
                         Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                    } else if habit.progress > 0 {
+                        // Brushed once of twice: the circle fills from the bottom.
+                        Circle().fill(color)
+                            .mask(alignment: .bottom) { Rectangle().frame(height: 22 * habit.progress) }
+                    } else if habit.fromWorkouts == true {
+                        Image(systemName: "figure.run").font(.system(size: 10, weight: .semibold)).foregroundStyle(color)
                     }
                 }
                 .frame(width: 22, height: 22)

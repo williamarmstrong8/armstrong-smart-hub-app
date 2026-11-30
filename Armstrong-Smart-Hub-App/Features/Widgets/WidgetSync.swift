@@ -26,20 +26,33 @@ enum WidgetSync {
     static func habits(_ store: HabitsStore) {
         let next = HabitsSnapshot.build(
             habits: store.habits.sorted { $0.position < $1.position }.map { ($0.id, $0.name, $0.color, $0.icon) },
-            done: Set(store.doneKeys), historyDays: store.historyDays)
+            done: Set(store.doneKeys), historyDays: store.historyDays,
+            targets: Dictionary(store.habits.map { ($0.id, $0.target) }, uniquingKeysWith: { a, _ in a }),
+            counts: Dictionary(store.habits.map { ($0.id, store.count($0, store.today)) }, uniquingKeysWith: { a, _ in a }),
+            fromWorkouts: Set(store.habits.filter(\.fromWorkouts).map(\.id)))
         writeHabits(next)
     }
 
     /// Straight from the phone's database, for an NFC tap while no habits screen is open.
     static func habitsFromLocal() {
-        let habits = LocalHabits.habits().map { h in
+        let rows = LocalHabits.habits()
+        let habits = rows.map { h in
             (id: h["id"] as? String ?? "", name: h["name"] as? String ?? "", color: h["color"] as? String ?? "#0F7B6C", icon: h["icon"] as? String)
         }
         let done = LocalHabits.completions().compactMap { c -> String? in
             guard let id = c["habitId"] as? String, let day = c["date"] as? String else { return nil }
             return HabitsSnapshot.doneKey(id, day)
         }
-        var next = HabitsSnapshot.build(habits: habits, done: Set(done), historyDays: LocalHabits.historyDays)
+        let today = SharedDay.string()
+        var counts: [String: Int] = [:]
+        for c in LocalHabits.partialCounts() where (c["date"] as? String) == today {
+            if let id = c["habitId"] as? String { counts[id] = c["count"] as? Int }
+        }
+        var next = HabitsSnapshot.build(
+            habits: habits, done: Set(done), historyDays: LocalHabits.historyDays, today: today,
+            targets: Dictionary(rows.compactMap { h in (h["id"] as? String).map { ($0, h["perDay"] as? Int ?? 1) } }, uniquingKeysWith: { a, _ in a }),
+            counts: counts,
+            fromWorkouts: Set(rows.filter { ($0["source"] as? String) == "workouts" }.compactMap { $0["id"] as? String }))
         // The widget's own refresh shouldn't replace this with an older copy right away.
         next.touchedAt = .now
         writeHabits(next)
