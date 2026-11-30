@@ -26,6 +26,9 @@ struct FinanceView: View {
             }, mountains: true)
             .toolbarBackground(HubDesign.page, for: .navigationBar)
             .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: showingInvestments) { _, showing in
+                if !showing { investmentsLock.lock() }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { investmentsLock.lock(); showingInvestments = false }
             }
