@@ -72,7 +72,9 @@ struct HomeView: View {
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
                 habits.rollDay()
+                async let fresh: Void = habits.load(api: session.api)
                 await store.poll(api: session.api)
+                await fresh
             }
             // The Pi card refreshes every minute while Home is open, and every 15 seconds while
             // the Pi is out of reach, so it turns green again soon after the Pi is back.
@@ -84,6 +86,10 @@ struct HomeView: View {
                 }
             }
             .task { if !habits.fetched { await habits.load(api: session.api) } }
+            // An NFC tag logged a habit while the app was in the background.
+            .onReceive(NotificationCenter.default.publisher(for: .habitsChanged)) { _ in
+                Task { await habits.load(api: session.api) }
+            }
             // The next event, every few minutes while Home is open.
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
