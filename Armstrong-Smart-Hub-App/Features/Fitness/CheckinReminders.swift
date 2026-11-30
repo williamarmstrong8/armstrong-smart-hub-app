@@ -290,10 +290,6 @@ final class CheckinReminders: NSObject, UNUserNotificationCenterDelegate {
             await Self.route(.fitness, card: .briefing)
             return
         }
-        if category == StravaDrafts.notificationCategory {
-            await Self.route(.fitness, card: .strava)
-            return
-        }
         if category.hasPrefix(DietStore.categoryPrefix) {
             let meal = content.userInfo["meal"] as? String
             await DietStore.shared.answer(action: action, mealID: meal)
@@ -333,7 +329,6 @@ final class CheckinReminders: NSObject, UNUserNotificationCenterDelegate {
         let shown = [Self.category, Self.guessCategory, HealthBriefing.category, "jarvis"].contains(category)
             || category.hasPrefix(PlaceMonitor.categoryPrefix) || category.hasPrefix(Self.optionsPrefix)
             || category.hasPrefix(LifeContext.categoryPrefix) || category.hasPrefix(DietStore.categoryPrefix)
-            || category == StravaDrafts.notificationCategory
         return shown ? [.banner, .sound] : []
     }
 

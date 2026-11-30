@@ -197,7 +197,7 @@ nonisolated enum LocalSchema {
         """
         alter table diet_foods add column tip text;
         """,
-        // 10: an activity's GPS route, elevation and splits, for its map, the Strava draft and the
+        // 10: an activity's GPS route, elevation and splits, for its map and the
         // share card. Kept apart from fitness_activities so the snapshot's 100-row reads stay small.
         """
         create table if not exists fitness_activity_tracks (

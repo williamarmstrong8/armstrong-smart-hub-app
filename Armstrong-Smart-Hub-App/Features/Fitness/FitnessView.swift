@@ -40,7 +40,6 @@ struct FitnessView: View {
         LazyVStack(spacing: HubLayout.sectionGap) {
             if watch.savedWatchID == nil {
                 AlcoholCard(fitness: store)
-                StravaDraftsCard().id(AppRouter.Card.strava)
                 DietCard().id(AppRouter.Card.diet)
                 GymPassCard()
                 workoutsSection
@@ -51,8 +50,6 @@ struct FitnessView: View {
                 VStack(spacing: HubLayout.sectionGap) {
                     MorningCheckin(store: checkins)
                         .id(AppRouter.Card.checkin)
-                    // Runs and workouts waiting to go to Strava (StravaViews.swift).
-                    StravaDraftsCard().id(AppRouter.Card.strava)
                     AlcoholCard(fitness: store)
                     today
                 }
@@ -162,7 +159,6 @@ struct FitnessView: View {
             }
             .onChange(of: watch.files.lastSync) {
                 Task { await store.load(api: session.api) }
-                Task { await StravaDrafts.shared.checkProcessing() }
                 // Last night's sleep only reaches the hub on a sync, and the guess needs it.
                 Task { await checkins.load(api: session.api) }
             }

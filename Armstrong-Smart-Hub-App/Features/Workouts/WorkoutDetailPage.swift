@@ -161,8 +161,8 @@ struct WorkoutDetailPage: View {
                 }
             }
 
-            // The share card (Save to Photos) and the Strava post.
-            StravaShareSection(source: .workout(detail))
+            // The share card, with Save to Photos.
+            ActivityShareSection(source: .workout(detail))
         }
         .padding(.horizontal, Fit.gutter)
         .padding(.vertical, 16)

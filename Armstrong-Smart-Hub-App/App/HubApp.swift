@@ -16,6 +16,10 @@ struct HubApp: App {
         CheckinReminders.shared.start()
         // Home, work and gym geofences: an arrival can relaunch the app in the background.
         PlaceMonitor.shared.start()
+        // Strava posting was removed: clear its saved keys, tokens and drafts from the phone.
+        Keychain.delete("strava.credentials")
+        Keychain.delete("strava.session")
+        try? FileManager.default.removeItem(at: URL.applicationSupportDirectory.appending(path: "Strava"))
         #if os(iOS)
         WorkoutActivityController.shared.sync(WorkoutStore.shared)
         #endif

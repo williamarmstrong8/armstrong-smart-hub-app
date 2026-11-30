@@ -126,8 +126,8 @@ struct ActivityPage: View {
             if let sets = detail?.extras?.sets.filter({ ($0.reps ?? 0) > 0 }), !sets.isEmpty { setsSection(sets) }
             if let laps = detail?.extras?.laps, laps.count > 1 { lapsSection(laps) }
             if let efforts = detail?.extras?.bestEfforts, !efforts.isEmpty { effortsSection(efforts) }
-            // The share card (Save to Photos) and the Strava post.
-            StravaShareSection(source: .activity(activity, detail))
+            // The share card, with Save to Photos.
+            ActivityShareSection(source: .activity(activity, detail))
         }
         .task {
             loaded = await store.detail(activity.id, api: session.api)

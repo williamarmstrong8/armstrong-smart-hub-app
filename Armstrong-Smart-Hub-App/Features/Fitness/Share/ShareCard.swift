@@ -53,11 +53,11 @@ extension ShareCardData {
 
     /// A watch activity, with its route and splits when the file had them.
     init(activity: FitnessActivity, detail: FitnessActivityDetail?, title: String? = nil) {
-        let sportType = StravaDrafts.sportType(sport: activity.sport, subSport: activity.subSport).type
-        self.title = title ?? StravaDrafts.defaultName(sportType: sportType, start: activity.start ?? .now)
+        let sportType = ActivityNames.sportType(sport: activity.sport, subSport: activity.subSport).type
+        self.title = title ?? ActivityNames.defaultName(sportType: sportType, start: activity.start ?? .now)
         date = activity.start ?? .now
         icon = activity.symbol
-        sport = StravaDrafts.sportName(sportType)
+        sport = ActivityNames.sportName(sportType)
         avgHr = activity.avgHr
         maxHr = activity.maxHr
         heartRate = detail?.points.map(\.1) ?? []
@@ -109,7 +109,7 @@ extension ShareCardData {
             }
             exercises = order.map { name in
                 let group = grouped[name] ?? []
-                return ExerciseRow(name: name, detail: StravaDrafts.setSummary(reps: group.map(\.reps), kg: group.map(\.weightKg), unit: .localDefault))
+                return ExerciseRow(name: name, detail: ActivityNames.setSummary(reps: group.map(\.reps), kg: group.map(\.weightKg), unit: .localDefault))
             }
         }
     }
@@ -135,7 +135,7 @@ extension ShareCardData {
         exercises = workout.exercises.compactMap { group in
             let sets = group.sets.filter { $0.kind != "warmup" }
             guard !sets.isEmpty else { return nil }
-            return ExerciseRow(name: group.name, detail: StravaDrafts.setSummary(reps: sets.map(\.reps), kg: sets.map(\.weightKg), unit: unit))
+            return ExerciseRow(name: group.name, detail: ActivityNames.setSummary(reps: sets.map(\.reps), kg: sets.map(\.weightKg), unit: unit))
         }
     }
 }
@@ -566,5 +566,95 @@ enum ShareCard {
             if let first = route.first { dot(first, UIColor(red: 0.24, green: 0.86, blue: 0.43, alpha: 1)) }
             if let last = route.last { dot(last, .white) }
         }
+    }
+}
+
+// MARK: Names
+
+/// Names for the card: the sport and a time-of-day title for a watch activity, and a line per exercise.
+enum ActivityNames {
+    /// A sport type for the watch's sport and sub-sport ("TrailRun", "WeightTraining"), and whether it was indoors.
+    static func sportType(sport: String, subSport: String?) -> (type: String, trainer: Bool) {
+        switch (sport, subSport) {
+        case ("running", "trail"): return ("TrailRun", false)
+        case ("running", "treadmill"), ("running", "indoor_running"): return ("Run", true)
+        case ("running", "virtual_activity"): return ("VirtualRun", false)
+        case ("running", _): return ("Run", false)
+        case ("cycling", "mountain"), ("cycling", "downhill"): return ("MountainBikeRide", false)
+        case ("cycling", "gravel_cycling"), ("cycling", "cyclocross"): return ("GravelRide", false)
+        case ("cycling", "virtual_activity"): return ("VirtualRide", false)
+        case ("cycling", "indoor_cycling"), ("cycling", "spin"): return ("Ride", true)
+        case ("cycling", "hand_cycling"): return ("Handcycle", false)
+        case ("cycling", _): return ("Ride", false)
+        case ("e_biking", "e_bike_mountain"): return ("EMountainBikeRide", false)
+        case ("e_biking", _): return ("EBikeRide", false)
+        case ("walking", "indoor_walking"): return ("Walk", true)
+        case ("walking", _): return ("Walk", false)
+        case ("hiking", _), ("mountaineering", _): return ("Hike", false)
+        case ("swimming", _): return ("Swim", false)
+        case ("rowing", "indoor_rowing"), ("fitness_equipment", "indoor_rowing"): return ("Rowing", true)
+        case ("rowing", _): return ("Rowing", false)
+        case (_, "elliptical"): return ("Elliptical", true)
+        case (_, "stair_climbing"), ("floor_climbing", _): return ("StairStepper", true)
+        case (_, "strength_training"): return ("WeightTraining", false)
+        case (_, "yoga"): return ("Yoga", false)
+        case (_, "pilates"): return ("Pilates", false)
+        case ("hiit", _), (_, "hiit"), (_, "tabata"), (_, "amrap"), (_, "emom"): return ("HighIntensityIntervalTraining", false)
+        case (_, "indoor_climbing"), (_, "bouldering"), ("rock_climbing", _): return ("RockClimbing", false)
+        case ("alpine_skiing", "backcountry"): return ("BackcountrySki", false)
+        case ("alpine_skiing", _): return ("AlpineSki", false)
+        case ("cross_country_skiing", _): return ("NordicSki", false)
+        case ("snowboarding", _): return ("Snowboard", false)
+        case ("snowshoeing", _): return ("Snowshoe", false)
+        case ("ice_skating", _): return ("IceSkate", false)
+        case ("inline_skating", _): return ("InlineSkate", false)
+        case ("kayaking", _): return ("Kayaking", false)
+        case ("paddling", _): return ("Canoeing", false)
+        case ("stand_up_paddleboarding", _): return ("StandUpPaddling", false)
+        case ("surfing", _): return ("Surfing", false)
+        case ("sailing", _): return ("Sail", false)
+        case ("windsurfing", _): return ("Windsurf", false)
+        case ("kitesurfing", _): return ("Kitesurf", false)
+        case ("soccer", _): return ("Soccer", false)
+        case ("basketball", _): return ("Basketball", false)
+        case ("tennis", _): return ("Tennis", false)
+        case ("golf", _): return ("Golf", false)
+        case ("dance", _): return ("Dance", false)
+        case (_, "pickleball"): return ("Pickleball", false)
+        case (_, "padel"): return ("Padel", false)
+        default: return ("Workout", false)
+        }
+    }
+
+    /// "Morning Run", "Evening Weight Training".
+    static func defaultName(sportType: String, start: Date) -> String {
+        let hour = Calendar.current.component(.hour, from: start)
+        let part = switch hour {
+        case 4..<12: "Morning"
+        case 12..<17: "Afternoon"
+        case 17..<21: "Evening"
+        default: "Night"
+        }
+        return "\(part) \(sportName(sportType))"
+    }
+
+    /// "WeightTraining" → "Weight Training", with a few shorter words.
+    static func sportName(_ type: String) -> String {
+        switch type {
+        case "HighIntensityIntervalTraining": return "HIIT"
+        case "EBikeRide": return "E-Bike Ride"
+        case "EMountainBikeRide": return "E-Mountain Bike Ride"
+        default:
+            return type.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+        }
+    }
+
+    /// "3 × 8 @ 185 lb".
+    static func setSummary(reps: [Int?], kg: [Double?], unit: WeightUnit) -> String {
+        let counts = reps.compactMap { $0 }
+        let repText = counts.isEmpty ? "\(reps.count) \(reps.count == 1 ? "set" : "sets")"
+            : Set(counts).count == 1 ? "\(reps.count) × \(counts[0])" : counts.map(String.init).joined(separator: ", ")
+        let top = kg.compactMap { $0 }.max()
+        return repText + (top.map { $0 > 0 ? " @ \(unit.text($0)) \(unit.rawValue)" : "" } ?? "")
     }
 }
