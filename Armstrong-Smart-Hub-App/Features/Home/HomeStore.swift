@@ -103,7 +103,6 @@ final class HomeStore {
             // A failed requests fetch must not leave last poll's downloads on screen as if current.
             merged.requests = next.requests ?? (next.errors.requests == nil ? state?.requests : nil)
             merged.automations = next.automations ?? state?.automations
-            trackSearching(merged.requests)
             state = merged
             loadError = nil
             failures = 0

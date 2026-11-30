@@ -59,7 +59,7 @@ struct HomeView: View {
             .onChange(of: store.state?.requests ?? [], initial: true) { _, requests in
                 TitleCardPresenter.shared.requests = requests
             }
-            .onChange(of: shelfRequests.map(\.id), initial: true) { _, _ in store.trackSearching(shelfRequests) }
+            .onChange(of: shelfRequests.map { "\($0.id)\($0.stage.rawValue)" }, initial: true) { _, _ in store.trackSearching(shelfRequests) }
             // Shelf titles' details are fetched ahead, so their cards open complete.
             .task(id: shelf.map(\.id)) { await MediaDetailCache.prefetch(shelf, api: session.api) }
             .toolbar(.hidden, for: .navigationBar)
