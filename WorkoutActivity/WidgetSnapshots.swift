@@ -126,6 +126,45 @@ nonisolated extension LightsSnapshot {
 
 // MARK: Habits
 
+/// Named times of day for a habit done twice (morning, night) or three times (morning, midday,
+/// night). Which one a log fills goes by the clock; other targets just count.
+nonisolated enum HabitSlots {
+    static func names(_ target: Int) -> [String]? {
+        switch target {
+        case 2: return ["Morning", "Night"]
+        case 3: return ["Morning", "Midday", "Night"]
+        default: return nil
+        }
+    }
+
+    /// The slot this time of day falls in: before 3pm is morning for twice a day.
+    static func index(for date: Date, target: Int) -> Int {
+        let hour = Calendar.current.component(.hour, from: date)
+        return target == 3 ? (hour < 11 ? 0 : hour < 17 ? 1 : 2) : (hour < 15 ? 0 : 1)
+    }
+
+    /// Stored as "0,1". Rows from before slots count from the first one.
+    static func parse(_ text: String?, count: Int, target: Int) -> Set<Int> {
+        if let text, !text.isEmpty { return Set(text.split(separator: ",").compactMap { Int($0) }.filter { $0 < target }) }
+        return Set(0..<min(count, target))
+    }
+
+    static func text(_ slots: Set<Int>) -> String { slots.sorted().map(String.init).joined(separator: ",") }
+
+    /// The slot a tap fills: the one for now when it's today and still open, else the first open one.
+    static func next(taken: Set<Int>, target: Int, now: Date?) -> Int? {
+        if let now, !taken.contains(index(for: now, target: target)) { return index(for: now, target: target) }
+        return (0..<target).first { !taken.contains($0) }
+    }
+
+    /// "Morning done", for a circle that's part full.
+    static func detail(_ slots: Set<Int>, target: Int) -> String? {
+        guard let names = names(target), !slots.isEmpty, slots.count < target else { return nil }
+        return slots.sorted().map { names[$0] }.joined(separator: ", ") + " done"
+    }
+}
+
+
 nonisolated struct HabitItem: Codable, Hashable, Identifiable, Sendable {
     var id: String
     var name: String

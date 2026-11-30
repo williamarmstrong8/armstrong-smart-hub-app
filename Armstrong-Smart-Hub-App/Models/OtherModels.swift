@@ -74,6 +74,8 @@ struct HabitCount: Codable, Hashable, Sendable {
     let habitId: String
     let date: String
     let count: Int
+    /// For a morning/night habit, which of those were done (0 morning, 1 night).
+    var slots: [Int]? = nil
 }
 
 struct HabitsResponse: Codable, Sendable {

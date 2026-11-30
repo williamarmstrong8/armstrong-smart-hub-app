@@ -73,6 +73,10 @@ private enum JournalTarget: Identifiable {
 final class JournalLock {
     private(set) var isLocked = true
     private(set) var unlocking = false
+    /// What the Face ID sheet says it's for. The Finance page reuses this lock for investments.
+    let reason: String
+
+    init(reason: String = "Unlock your journal") { self.reason = reason }
 
     /// "Face ID", "Touch ID" or "Passcode", for the unlock button.
     var methodName: String {
@@ -107,7 +111,7 @@ final class JournalLock {
         }
         unlocking = true
         defer { unlocking = false }
-        if (try? await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your journal")) == true {
+        if (try? await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true {
             isLocked = false
         }
     }

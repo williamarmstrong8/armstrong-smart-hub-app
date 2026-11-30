@@ -219,6 +219,11 @@ nonisolated enum LocalSchema {
         update habits set source = 'workouts'
          where lower(name) like '%workout%' or lower(name) like '%gym%' or lower(name) like '%exercise%' or lower(name) like '%lift%';
         """,
+        // 12: which times of day a twice-a-day habit was done ("0,1": morning, night), so a log
+        // says "Morning done" rather than "1 of 2".
+        """
+        alter table habit_completions add column slots text;
+        """,
     ]
 
     static func migrate(_ db: LocalDB) {

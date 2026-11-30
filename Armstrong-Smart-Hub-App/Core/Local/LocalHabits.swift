@@ -37,6 +37,12 @@ nonisolated enum LocalHabits {
             setCount(id.lowercased(), date, count)
             return LocalHub.actionOK()
         }
+        a["tapHabit"] = { args in
+            guard args.count >= 2, let id = args[0] as? String, LocalHub.isUUID(id) else { return LocalHub.actionError("Not a valid habit.") }
+            guard let date = args[1] as? String, LocalHub.isDay(date) else { return LocalHub.actionError("Not a valid date.") }
+            guard let r = tap(id.lowercased(), date) else { return LocalHub.actionError("That habit no longer exists.") }
+            return LocalHub.actionOK(["count": r.count, "slots": r.slots.sorted()])
+        }
         a["createHabit"] = { args in
             switch input(args.first) {
             case .failure(let message): return LocalHub.actionError(message.text)
@@ -118,11 +124,19 @@ nonisolated enum LocalHabits {
         let from = LocalDB.addDays(LocalDB.day(), -(historyDays + 1))
         return LocalHub.db.query(
             """
-            select c.habit_id, c.date, c.count from habit_completions c
+            select c.habit_id, c.date, c.count, c.slots, h.per_day from habit_completions c
               join habits h on h.id = c.habit_id and not h.archived
              where c.date >= ? and h.source = 'manual' and c.count > 0 and c.count < h.per_day
             """, [from]
-        ).map { ["habitId": LocalHub.value($0, "habit_id"), "date": LocalHub.value($0, "date"), "count": LocalHub.int($0["count"]) ?? 0] }
+        ).map { r -> [String: Any] in
+            let count = LocalHub.int(r["count"]) ?? 0
+            let target = LocalHub.int(r["per_day"]) ?? 1
+            var out: [String: Any] = ["habitId": LocalHub.value(r, "habit_id"), "date": LocalHub.value(r, "date"), "count": count]
+            if HabitSlots.names(target) != nil {
+                out["slots"] = HabitSlots.parse(r["slots"] as? String, count: count, target: target).sorted()
+            }
+            return out
+        }
     }
 
     /// Local days with a workout logged in the app or an activity recorded on the watch.
@@ -156,7 +170,7 @@ nonisolated enum LocalHabits {
                             [i.name, i.color, i.icon, i.perDay, i.source, id])
             // Days that were done stay done when the target changes.
             if before != i.perDay {
-                LocalHub.db.run("update habit_completions set count = ? where habit_id = ? and count >= ?", [i.perDay, id, before])
+                LocalHub.db.run("update habit_completions set count = ?, slots = null where habit_id = ? and count >= ?", [i.perDay, id, before])
             }
         }
         return LocalHub.db.one("select \(fields) from habits where id = ?", [id]).map(habit)
@@ -177,19 +191,70 @@ nonisolated enum LocalHabits {
             LocalHub.db.run("delete from habit_completions where habit_id = ? and date = ?", [id, date])
             return
         }
+        let target = LocalHub.db.one("select per_day from habits where id = ?", [id]).flatMap { LocalHub.int($0["per_day"]) } ?? 1
+        write(id, date, Set(0..<min(count, target)), count: min(count, target))
+    }
+
+    /// Stores a day's count and, for a morning/night habit, which of those were done.
+    private static func write(_ id: String, _ date: String, _ slots: Set<Int>, count: Int) {
+        guard count > 0 else {
+            LocalHub.db.run("delete from habit_completions where habit_id = ? and date = ?", [id, date])
+            return
+        }
         LocalHub.db.run(
             """
-            insert into habit_completions (habit_id, date, count, last_at)
-            values (?, ?, min(?, (select per_day from habits where id = ?)), ?)
-            on conflict (habit_id, date) do update set count = excluded.count, last_at = excluded.last_at
-            """, [id, date, count, id, LocalDB.iso(Date())])
+            insert into habit_completions (habit_id, date, count, last_at, slots) values (?, ?, ?, ?, ?)
+            on conflict (habit_id, date) do update set count = excluded.count, last_at = excluded.last_at, slots = excluded.slots
+            """, [id, date, count, LocalDB.iso(Date()), HabitSlots.text(slots)])
+    }
+
+    /// A tap on its circle: fills the slot for now (morning or night) or one more count; a full
+    /// circle empties. Nil when the habit is gone.
+    static func tap(_ id: String, _ date: String, now: Date = Date()) -> (count: Int, slots: Set<Int>)? {
+        guard let h = LocalHub.db.one("select per_day from habits where id = ? and not archived", [id]) else { return nil }
+        let target = LocalHub.int(h["per_day"]) ?? 1
+        return LocalHub.db.transaction {
+            let row = LocalHub.db.one("select count, slots from habit_completions where habit_id = ? and date = ?", [id, date])
+            let count = row.flatMap { LocalHub.int($0["count"]) } ?? 0
+            if count >= target {
+                write(id, date, [], count: 0)
+                return (0, [])
+            }
+            var slots = HabitSlots.parse(row?["slots"] as? String, count: count, target: target)
+            if HabitSlots.names(target) != nil, let next = HabitSlots.next(taken: slots, target: target, now: date == LocalDB.day(now) ? now : nil) {
+                slots.insert(next)
+            }
+            let next = HabitSlots.names(target) != nil ? slots.count : count + 1
+            write(id, date, slots, count: next)
+            return (next, slots)
+        }
     }
 
     /// What one tap of an NFC tag did.
-    struct Logged { let name: String; let count: Int; let target: Int; let repeated: Bool; let fromWorkouts: Bool }
+    struct Logged {
+        let name: String; let count: Int; let target: Int; let repeated: Bool; let fromWorkouts: Bool
+        /// The slot this tap filled (or found already filled), for morning/night habits.
+        var slot: Int? = nil
+        var slots: Set<Int> = []
 
-    /// One more time today, from an NFC tag. A second read of the same tag within a few minutes is
-    /// the phone seeing it twice, not doing the habit twice, so it doesn't count.
+        /// What to tell him: "Morning done. Night still to go." No emoji.
+        var message: String {
+            if fromWorkouts { return "Ticks itself when you work out." }
+            if let names = HabitSlots.names(target), let slot {
+                if repeated { return "\(names[slot]) already logged." }
+                let left = (0..<target).filter { !slots.contains($0) }.map { names[$0].lowercased() }
+                if left.isEmpty { return "\(names[slot]) done. All done today." }
+                return "\(names[slot]) done. \(left.joined(separator: " and ").capitalizedFirst) still to go."
+            }
+            if repeated { return count >= target ? "Already done today." : "Just logged." }
+            if target == 1 { return "Done for today." }
+            return count >= target ? "Done, \(target) of \(target) today." : "\(count) of \(target) today."
+        }
+    }
+
+    /// One more time today, from an NFC tag. A morning/night habit fills the slot for the time of
+    /// day, and a second tap in the same slot doesn't count. Otherwise a second read of the same tag
+    /// within a few minutes is the phone seeing it twice, so it doesn't count either.
     static func log(_ id: String, at now: Date = Date(), gap: TimeInterval = 600) -> Logged? {
         guard let h = LocalHub.db.one("select name, per_day, source from habits where id = ? and not archived", [id]) else { return nil }
         let name = h["name"] as? String ?? "Habit"
@@ -199,8 +264,18 @@ nonisolated enum LocalHabits {
         }
         let day = LocalDB.day(now)
         return LocalHub.db.transaction {
-            let row = LocalHub.db.one("select count, last_at from habit_completions where habit_id = ? and date = ?", [id, day])
+            let row = LocalHub.db.one("select count, last_at, slots from habit_completions where habit_id = ? and date = ?", [id, day])
             let count = row.flatMap { LocalHub.int($0["count"]) } ?? 0
+            if HabitSlots.names(target) != nil {
+                var slots = HabitSlots.parse(row?["slots"] as? String, count: count, target: target)
+                let slot = HabitSlots.index(for: now, target: target)
+                if slots.contains(slot) {
+                    return Logged(name: name, count: count, target: target, repeated: true, fromWorkouts: false, slot: slot, slots: slots)
+                }
+                slots.insert(slot)
+                write(id, day, slots, count: slots.count)
+                return Logged(name: name, count: slots.count, target: target, repeated: false, fromWorkouts: false, slot: slot, slots: slots)
+            }
             if let last = LocalDB.date(row?["last_at"] as? String), now.timeIntervalSince(last) < gap {
                 return Logged(name: name, count: count, target: target, repeated: true, fromWorkouts: false)
             }
@@ -209,4 +284,8 @@ nonisolated enum LocalHabits {
             return Logged(name: name, count: next, target: target, repeated: count >= target, fromWorkouts: false)
         }
     }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

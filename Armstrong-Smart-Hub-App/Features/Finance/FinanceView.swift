@@ -14,6 +14,8 @@ struct FinanceView: View {
     @State private var holdings = HoldingsStore()
     @State private var showingInvestments = false
     @State private var investmentsGroup: InvestmentGroup = .brokerage
+    /// Investments stay hidden behind Face ID, and lock again when the app leaves the foreground.
+    @State private var investmentsLock = JournalLock(reason: "Unlock your investments")
 
     var body: some View {
         NavigationStack {
@@ -24,6 +26,9 @@ struct FinanceView: View {
             }, mountains: true)
             .toolbarBackground(HubDesign.page, for: .navigationBar)
             .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { investmentsLock.lock(); showingInvestments = false }
+            }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
                 async let finance: Void = store.refreshIfDue(api: session.api)
@@ -145,12 +150,16 @@ struct FinanceView: View {
 
         MonthBars(items: d.monthSpending.byCategory, currency: d.currency)
 
-        AccountsCard(accounts: d.accounts, live: holdings.liveBalances)
+        AccountsCard(accounts: d.accounts, live: holdings.liveBalances, hideInvestments: investmentsLock.isLocked)
 
         if holdings.hasHoldings {
-            InvestmentsCard(store: holdings) { group in
-                investmentsGroup = group
-                showingInvestments = true
+            if investmentsLock.isLocked {
+                InvestmentsLockedCard(lock: investmentsLock)
+            } else {
+                InvestmentsCard(store: holdings) { group in
+                    investmentsGroup = group
+                    showingInvestments = true
+                }
             }
         }
 
@@ -321,6 +330,30 @@ private struct MonthBars: View {
     }
 }
 
+/// Stands in for the Investments card until Face ID unlocks it.
+private struct InvestmentsLockedCard: View {
+    let lock: JournalLock
+
+    var body: some View {
+        Button { Task { await lock.unlock() } } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                Text("Investments").font(.headline)
+                Spacer()
+                Label(lock.methodName, systemImage: lock.methodIcon)
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(HubLayout.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(lock.unlocking)
+        .glassGlare(.regular.interactive(), in: .rect(cornerRadius: HubLayout.cardRadius))
+        .accessibilityHint("Unlock with \(lock.methodName)")
+    }
+}
+
 /// The way into Investments: the brokerage account up top, Stocks-style (value,
 /// today's line, a filled change pill), and the retirement accounts as one row
 /// beneath. Each opens Investments on its own tab.
@@ -412,6 +445,8 @@ private struct AccountsCard: View {
     let accounts: [Account]
     /// Investment accounts at today's prices, by id, in place of the balance from the last sync.
     var live: [String: Double] = [:]
+    /// Investment balances show as dots while Investments is locked.
+    var hideInvestments = false
     @State private var open = false
 
     var body: some View {
@@ -440,7 +475,8 @@ private struct AccountsCard: View {
                             Text(a.institution).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
-                        Text(Fmt.compact(a.isLiability ? -a.magnitude : (live[a.id] ?? a.rawBalance), a.currency))
+                        Text(hideInvestments && a.kind == .investment ? "••••"
+                             : Fmt.compact(a.isLiability ? -a.magnitude : (live[a.id] ?? a.rawBalance), a.currency))
                             .font(.subheadline.weight(.semibold)).monospacedDigit()
                             .foregroundStyle(a.isLiability ? Color.negative : .primary)
                     }
