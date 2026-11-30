@@ -556,67 +556,6 @@ struct FlowLayout: Layout {
 }
 
 /// A habit as the dashboard's big circle: tap to fill it for today.
-/// A glass part-filled with liquid: two waves drifting against each other, a bright surface
-/// line, and a level that sloshes up when it changes. Still under Reduce Motion.
-struct HabitLiquid: View {
-    var level: Double
-    var size: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-            let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
-            let amp = size * 0.035
-            ZStack {
-                // The far wave: fainter, slower, moving the other way.
-                LiquidWave(level: level, phase: -t * 1.1 + 1.7, amplitude: amp * 0.8, waves: 1.2)
-                    .fill(Color.white.opacity(0.12))
-                LiquidWave(level: level, phase: t * 1.6, amplitude: amp, waves: 1)
-                    .fill(LinearGradient(colors: [.white.opacity(0.30), .white.opacity(0.16)], startPoint: .top, endPoint: .bottom))
-                LiquidWave(level: level, phase: t * 1.6, amplitude: amp, waves: 1, surfaceOnly: true)
-                    .stroke(Color.white.opacity(0.55), lineWidth: max(1, size * 0.015))
-            }
-        }
-        .clipShape(.circle)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-/// The liquid below a sine-wave surface at `level` (0 empty, 1 full) of its rect.
-struct LiquidWave: Shape {
-    var level: Double
-    var phase: Double
-    var amplitude: CGFloat
-    /// Whole waves across the width.
-    var waves: Double
-    /// Just the surface line, for the highlight.
-    var surfaceOnly = false
-
-    var animatableData: Double {
-        get { level }
-        set { level = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let y0 = rect.maxY - rect.height * level
-        let steps = 48
-        for i in 0...steps {
-            let x = rect.minX + rect.width * CGFloat(i) / CGFloat(steps)
-            let angle = Double(i) / Double(steps) * waves * 2 * .pi + phase
-            let y = y0 + amplitude * CGFloat(sin(angle))
-            if i == 0 { p.move(to: CGPoint(x: x, y: y)) } else { p.addLine(to: CGPoint(x: x, y: y)) }
-        }
-        if !surfaceOnly {
-            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-            p.closeSubpath()
-        }
-        return p
-    }
-}
-
 struct HabitButton: View {
     let habit: Habit
     let done: Bool
