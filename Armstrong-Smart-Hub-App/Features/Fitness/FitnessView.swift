@@ -345,12 +345,12 @@ struct FitnessView: View {
         }
     }
 
-    /// This week: workouts and check-ins in one strip. Straight on the page.
+    /// The last 7 days: workouts and check-ins in one strip. Straight on the page.
     private var today: some View {
         let calendar = Calendar.current
-        let week = calendar.dateInterval(of: .weekOfYear, for: .now)?.start ?? calendar.startOfDay(for: .now)
+        let start = calendar.startOfDay(for: .now)
         let days = workoutDays
-        let done = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week) }.filter { days.contains($0) }.count
+        let done = (-6...0).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }.filter { days.contains($0) }.count
         return WeekStrip(store: checkins, workoutDays: days,
                          trailing: streak > 1 ? "\(streak)-day streak" : "\(done) of 7 days",
                          trailingTint: streak > 1 ? Fit.action : nil)

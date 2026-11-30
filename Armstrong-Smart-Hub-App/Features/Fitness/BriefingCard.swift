@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Today's health briefings on Fitness, under This week: the morning one, and
+/// Today's health briefings on Fitness, under Last 7 days: the morning one, and
 /// the night one once it's written. Written on the phone (HealthBriefing);
 /// the refresh button writes the current one again from the newest data.
 struct BriefingCard: View {

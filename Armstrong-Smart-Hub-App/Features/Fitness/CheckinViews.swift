@@ -120,7 +120,7 @@ struct MorningCheckin: View {
     }
 }
 
-/// This week, Monday to Sunday, one column a day: a circle filled blue for a
+/// The last 7 days, ending today, one column a day: a circle filled blue for a
 /// workout, and under the letter a dot in the color of that morning's
 /// check-in (none when there wasn't one).
 struct WeekStrip: View {
@@ -133,12 +133,11 @@ struct WeekStrip: View {
     var body: some View {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
-        let week = calendar.dateInterval(of: .weekOfYear, for: .now)?.start ?? today
-        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week) }
+        let days = (-6...0).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
         BrickCard {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                BrickCaps(text: "This week").foregroundStyle(BrickLook.soft)
+                BrickCaps(text: "Last 7 days").foregroundStyle(BrickLook.soft)
                 Spacer()
                 BrickCaps(text: trailing).foregroundStyle(trailingTint ?? BrickLook.soft).monospacedDigit()
             }

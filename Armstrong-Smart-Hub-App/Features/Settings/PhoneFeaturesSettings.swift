@@ -41,7 +41,7 @@ struct PhoneFeaturesSettings: View {
             Text("Health briefing")
         } footer: {
             Text(briefing.modelAvailable
-                 ? "Written on this phone by Apple Intelligence after your morning sync, and from 9:30 pm, and shown on Fitness under This week. Today's workout is picked from the same numbers and sent to the watch over Bluetooth after the morning sync. Nothing leaves the phone."
+                 ? "Written on this phone by Apple Intelligence after your morning sync, and from 9:30 pm, and shown on Fitness under Last 7 days. Today's workout is picked from the same numbers and sent to the watch over Bluetooth after the morning sync. Nothing leaves the phone."
                  : "Apple Intelligence isn't on, so the briefing lists the numbers instead of writing them up. Turn it on in Settings › Apple Intelligence & Siri.")
         }
 
