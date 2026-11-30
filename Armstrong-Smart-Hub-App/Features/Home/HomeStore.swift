@@ -50,26 +50,36 @@ final class HomeStore {
         (state?.requests ?? []).filter { $0.stage.isActive || $0.stage == .pendingApproval }
     }
 
-    /// When each request was first seen still searching; cleared once it moves on.
-    private var searchingSince: [Int: Date] = [:]
+    /// When each request was first seen waiting for a release, kept on disk so a relaunch
+    /// doesn't give a stuck title another five minutes up front.
+    private var searchingSince: [Int: Date] = {
+        let raw = UserDefaults.standard.dictionary(forKey: "home.searchingSince") as? [String: Double] ?? [:]
+        return Dictionary(uniqueKeysWithValues: raw.compactMap { k, v in Int(k).map { ($0, Date(timeIntervalSince1970: v)) } })
+    }()
     private static let stalledAfter: TimeInterval = 5 * 60
 
-    private func trackSearching(_ requests: [MediaRequest]?) {
-        let searching = Set((requests ?? []).filter { $0.stage == .searching }.map(\.id))
-        searchingSince = searchingSince.filter { searching.contains($0.key) }
-        for id in searching where searchingSince[id] == nil { searchingSince[id] = Date() }
+    private func waitingForRelease(_ r: MediaRequest) -> Bool { r.stage == .searching || r.stage == .approved }
+
+    /// Starts the clock for anything on the shelf that's waiting and ends it for the rest.
+    func trackSearching(_ requests: [MediaRequest]?) {
+        let waiting = Set((requests ?? []).filter(waitingForRelease).map(\.id))
+        var next = searchingSince.filter { waiting.contains($0.key) }
+        for id in waiting where next[id] == nil { next[id] = Date() }
+        guard next != searchingSince else { return }
+        searchingSince = next
+        UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: next.map { (String($0.key), $0.value.timeIntervalSince1970) }),
+                                  forKey: "home.searchingSince")
     }
 
-    /// Still searching after five minutes: nothing's coming, so it drops to the end of the shelf.
+    /// Still waiting for a release after five minutes: nothing's coming, so it drops to the end.
     func isStalled(_ r: MediaRequest) -> Bool {
-        guard r.stage == .searching, let since = searchingSince[r.id] else { return false }
+        guard waitingForRelease(r), let since = searchingSince[r.id] else { return false }
         return Date().timeIntervalSince(since) > Self.stalledAfter
     }
 
     /// Shelf order: downloads, then ready titles, then anything stuck searching.
-    var shelfOrdered: [MediaRequest] {
-        let all = activeDownloads + ready
-        return all.filter { !isStalled($0) } + all.filter { isStalled($0) }
+    func shelfOrdered(_ list: [MediaRequest]) -> [MediaRequest] {
+        list.filter { !isStalled($0) } + list.filter { isStalled($0) }
     }
 
     var ready: [MediaRequest] { (state?.requests ?? []).filter { $0.stage == .available } }
