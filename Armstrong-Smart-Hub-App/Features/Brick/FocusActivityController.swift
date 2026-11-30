@@ -29,7 +29,7 @@ final class FocusActivityController {
            running.attributes.modeName == name {
             Task { await running.update(content) }
         } else {
-            endRunning(final: nil)
+            endRunning(summary: nil)
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             let attributes = FocusActivityAttributes(modeName: name, strict: store.blockingProfile?.strict ?? true)
             _ = try? Activity.request(attributes: attributes, content: content)
@@ -41,16 +41,16 @@ final class FocusActivityController {
     private func end() {
         guard let last else {
             // After a relaunch: anything left over from before is out of date.
-            endRunning(final: nil)
+            endRunning(summary: nil)
             return
         }
         var state = last.state
         state.endedAt = min(Date.now, state.endsAt ?? Date.now)
         self.last = nil
-        endRunning(final: state)
+        endRunning(summary: state)
     }
 
-    private func endRunning(final state: FocusActivityState?) {
+    private func endRunning(summary state: FocusActivityState?) {
         let content = state.map { ActivityContent(state: $0, staleDate: nil) }
         let policy: ActivityUIDismissalPolicy = state == nil ? .immediate : .after(.now.addingTimeInterval(10 * 60))
         for running in Activity<FocusActivityAttributes>.activities where running.activityState == .active || running.activityState == .stale {

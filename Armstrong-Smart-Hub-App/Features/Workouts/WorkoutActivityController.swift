@@ -131,11 +131,11 @@ final class WorkoutActivityController {
         WorkoutSnapshot.write(nil)
         WidgetCenter.shared.reloadTimelines(ofKind: WorkoutSnapshot.widgetKind)
         // A finished workout stays on the lock screen for 15 minutes; a discarded one goes at once.
-        let final = summary.map { ActivityContent(state: $0, staleDate: nil) }
-        let policy: ActivityUIDismissalPolicy = final == nil ? .immediate : .after(.now.addingTimeInterval(15 * 60))
+        let closing = summary.map { ActivityContent(state: $0, staleDate: nil) }
+        let policy: ActivityUIDismissalPolicy = closing == nil ? .immediate : .after(.now.addingTimeInterval(15 * 60))
         summary = nil
         for running in Activity<WorkoutActivityAttributes>.activities {
-            Task { await running.end(final, dismissalPolicy: policy) }
+            Task { await running.end(closing, dismissalPolicy: policy) }
         }
     }
 }
