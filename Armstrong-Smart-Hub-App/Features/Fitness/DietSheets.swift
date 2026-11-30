@@ -580,7 +580,7 @@ struct FeelingSheet: View {
 }
 
 /// A symptom to tap: off, then mild, moderate and severe, then off again.
-private struct SymptomTile: View {
+struct SymptomTile: View {
     var symptom: Symptom
     var severity: Severity?
     var action: () -> Void

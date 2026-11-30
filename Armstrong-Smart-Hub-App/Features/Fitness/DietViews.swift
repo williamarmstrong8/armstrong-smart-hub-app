@@ -1,42 +1,73 @@
 import Charts
+import PhotosUI
 import SwiftUI
 
 // MARK: Fitness card
 
-/// Diet on the Fitness page: the plan and phase, then either "How do you feel
-/// after lunch?" for a meal waiting on an answer, or today's meals. Log a meal and
-/// How I feel are always one tap away; the header opens the Diet page.
+/// Diet on the Fitness page: the header (opens the Diet page) and two buttons that
+/// turn the card into what they do, with no sheet in between. How I feel becomes the
+/// symptoms to tap; Log a meal splits into Capture meal (the camera, read by a small
+/// model) and Speak meal (a live waveform while he talks), then a list to confirm.
 struct DietCard: View {
+    @Environment(AppSession.self) private var session
     @State private var store = DietStore.shared
     @State private var sheet: DietSheet?
+    @State private var mode: Mode = .idle
+    @Namespace private var morph
+
+    // How I feel
+    @State private var feelingMealID: String?
+    @State private var symptoms: [Symptom: Severity] = [:]
+
+    // Logging a meal
+    @State private var camera = false
+    @State private var libraryItem: PhotosPickerItem?
+    @State private var photo: UIImage?
+    @State private var listener = MealListener()
+    @State private var reading: Task<Void, Never>?
+    @State private var saved = 0
+
+    private enum Mode: Equatable {
+        case idle, feeling, choosing, listening
+        case reading
+        case confirm(MealRead)
+        case failed(String)
+    }
 
     var body: some View {
         BrickCard {
             VStack(alignment: .leading, spacing: 16) {
                 NavigationLink(value: FitnessPage.diet) { header }
                     .buttonStyle(.plain)
-                // Re-asks as meals age into (and out of) the window, and moves the ideas on to the next meal.
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let meal = store.awaitingCheck(now: context.date) { prompt(meal) } else { today }
-                        ideas(now: context.date)
-                    }
-                }
-                HStack(spacing: 10) {
-                    DietCardButton(title: "Log a meal", symbol: "fork.knife", primary: true) { sheet = .meal(nil) }
-                    DietCardButton(title: "How I feel", symbol: "heart.text.square", primary: false) {
-                        sheet = .feeling(mealID: nil, check: nil)
-                    }
-                }
+                content
             }
         }
         .sheet(item: $sheet) { $0.view }
-        // A notification's "Something else…": open the answer for its meal.
+        .fullScreenCover(isPresented: $camera) {
+            MealCamera { image in
+                camera = false
+                read(photo: image)
+            } onCancel: {
+                camera = false
+            }
+            .ignoresSafeArea()
+        }
+        .onChange(of: libraryItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) { read(photo: image) }
+                libraryItem = nil
+            }
+        }
+        // A notification's "Something else…": ask about its meal right here.
         .onChange(of: store.askAbout, initial: true) { _, id in
             guard let id else { return }
-            sheet = .feeling(mealID: id, check: nil)
+            openFeeling(mealID: id)
             store.askAbout = nil
         }
+        .onDisappear { if mode == .listening { cancel() } }
+        .sensoryFeedback(.success, trigger: saved)
+        .sensoryFeedback(.selection, trigger: symptoms)
     }
 
     private var header: some View {
@@ -53,74 +84,327 @@ struct DietCard: View {
         .accessibilityHint("Opens the diet log")
     }
 
-    /// "How do you feel after lunch?", answered in a tap.
-    private func prompt(_ meal: Meal) -> some View {
+    @ViewBuilder private var content: some View {
+        switch mode {
+        case .idle: idle
+        case .feeling: feeling
+        case .choosing: choosing
+        case .listening: listening
+        case .reading: readingView
+        case let .confirm(read): confirm(read)
+        case let .failed(message): failed(message)
+        }
+    }
+
+    private func go(_ next: Mode) {
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { mode = next }
+    }
+
+    // MARK: Idle
+
+    private var idle: some View {
+        HStack(spacing: 10) {
+            DietCardButton(title: "Log a meal", symbol: "fork.knife", primary: true) { go(.choosing) }
+                .matchedGeometryEffect(id: "primary", in: morph)
+            DietCardButton(title: "How I feel", symbol: "heart.text.square", primary: false) {
+                openFeeling(mealID: store.awaitingCheck()?.id)
+            }
+            .matchedGeometryEffect(id: "secondary", in: morph)
+        }
+    }
+
+    /// A small title for each step, with a way back.
+    private func stepTitle(_ title: String, subtitle: String? = nil, close: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.title3.weight(.semibold)).foregroundStyle(BrickLook.ink)
+                if let subtitle {
+                    Text(subtitle).font(.subheadline).foregroundStyle(BrickLook.soft).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 8)
+            Button(action: close) {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(BrickLook.soft)
+                    .frame(width: 32, height: 32)
+                    .glassGlare(.regular.interactive(), in: .circle)
+                    .frame(width: HubLayout.minHitTarget, height: HubLayout.minHitTarget)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel")
+        }
+        .transition(.opacity)
+    }
+
+    // MARK: How I feel
+
+    private func openFeeling(mealID: String?) {
+        feelingMealID = mealID
+        symptoms = mealID.flatMap { store.check(for: $0)?.symptoms } ?? [:]
+        go(.feeling)
+    }
+
+    private var feeling: some View {
+        let meal = store.meal(feelingMealID)
+        return VStack(alignment: .leading, spacing: 14) {
+            stepTitle(meal.map { "How do you feel after \($0.slot.title.lowercased())?" } ?? "How do you feel?",
+                      subtitle: meal.map { "\($0.summary) · \($0.at.formatted(date: .omitted, time: .shortened))" } ?? "Tap again for worse") {
+                go(.idle)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(Symptom.allCases) { symptom in
+                    SymptomTile(symptom: symptom, severity: symptoms[symptom]) {
+                        withAnimation(HubMotion.standard) { symptoms[symptom] = symptoms[symptom].map { $0.next } ?? .mild }
+                    }
+                }
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            DietCardButton(title: symptoms.isEmpty ? "Feeling fine" : "Save \(symptoms.count) \(symptoms.count == 1 ? "symptom" : "symptoms")",
+                           symbol: symptoms.isEmpty ? "face.smiling" : "checkmark", primary: true,
+                           tint: symptoms.isEmpty ? Fit.positive : Fit.action) { saveFeeling() }
+                .matchedGeometryEffect(id: "secondary", in: morph)
+        }
+    }
+
+    private func saveFeeling() {
+        let existing = feelingMealID.flatMap { store.check(for: $0) }
+        store.save(GutCheck(id: existing?.id ?? LocalDB.uuid(), at: existing?.at ?? .now, mealID: feelingMealID,
+                            symptoms: symptoms, note: existing?.note))
+        saved += 1
+        go(.idle)
+    }
+
+    // MARK: Log a meal
+
+    private var choosing: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
+                DietCardButton(title: "Capture meal", symbol: "camera.fill", primary: true) { camera = true }
+                    .matchedGeometryEffect(id: "primary", in: morph)
+                DietCardButton(title: "Speak meal", symbol: "waveform", primary: true, tint: Fit.positive) { startListening() }
+                    .matchedGeometryEffect(id: "secondary", in: morph)
+            }
+            HStack(spacing: 4) {
+                PhotosPicker(selection: $libraryItem, matching: .images) {
+                    Text("Choose a photo").frame(minHeight: HubLayout.minHitTarget)
+                }
+                Text("·").foregroundStyle(BrickLook.soft)
+                Button("Type it") { sheet = .meal(nil); go(.idle) }
+                    .frame(minHeight: HubLayout.minHitTarget)
+                Text("·").foregroundStyle(BrickLook.soft)
+                Button("Cancel") { go(.idle) }
+                    .frame(minHeight: HubLayout.minHitTarget)
+                    .foregroundStyle(BrickLook.soft)
+            }
+            .font(.footnote.weight(.semibold)).foregroundStyle(Fit.action)
+            .transition(.opacity)
+        }
+    }
+
+    // MARK: Speak
+
+    private func startListening() {
+        go(.listening)
+        Task {
+            if let problem = await listener.start() { go(.failed(problem)) }
+        }
+    }
+
+    private var listening: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("How do you feel after \(meal.slot.title.lowercased())?")
-                    .font(.title3.weight(.semibold)).foregroundStyle(BrickLook.ink)
-                Text("\(meal.summary) · \(meal.at.formatted(date: .omitted, time: .shortened))")
-                    .font(.subheadline).foregroundStyle(BrickLook.soft).lineLimit(2)
+            stepTitle("What did you have?", subtitle: listener.listening ? "Listening…" : "Starting the mic…") { cancel() }
+            MealWaveform(level: listener.level)
+                .frame(height: 96)
+                .frame(maxWidth: .infinity)
+                .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            Text(listener.text.isEmpty ? "“Chicken, rice and some spinach for lunch”" : listener.text)
+                .font(.body).foregroundStyle(listener.text.isEmpty ? BrickLook.soft : BrickLook.ink)
+                .italic(listener.text.isEmpty)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+                .animation(HubMotion.standard, value: listener.text)
+            DietCardButton(title: "Done", symbol: "stop.fill", primary: true, tint: Fit.positive) { finishListening() }
+                .matchedGeometryEffect(id: "secondary", in: morph)
+                .disabled(!listener.listening)
+        }
+    }
+
+    private func finishListening() {
+        let said = listener.stop()
+        guard !said.isEmpty else { go(.failed("Didn't catch anything. Try again a little closer to the phone.")); return }
+        photo = nil
+        go(.reading)
+        reading = Task {
+            do {
+                let read = try await DietMealReader.read(said: said, api: session.api)
+                if !Task.isCancelled { go(.confirm(read)) }
+            } catch {
+                if !Task.isCancelled { go(.failed(error.localizedDescription)) }
+            }
+        }
+    }
+
+    private func cancel() {
+        listener.stop()
+        reading?.cancel()
+        reading = nil
+        photo = nil
+        go(.idle)
+    }
+
+    // MARK: Capture
+
+    private func read(photo image: UIImage) {
+        photo = image
+        go(.reading)
+        reading = Task {
+            do {
+                let read = try await DietMealReader.read(photo: image, api: session.api)
+                if !Task.isCancelled { go(.confirm(read)) }
+            } catch {
+                if !Task.isCancelled { go(.failed(error.localizedDescription)) }
+            }
+        }
+    }
+
+    private var readingView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepTitle(photo == nil ? "Reading what you said…" : "Reading your meal…") { cancel() }
+            if let photo {
+                Image(uiImage: photo).resizable().scaledToFill()
+                    .frame(maxWidth: .infinity).frame(height: 170)
+                    .clipShape(.rect(cornerRadius: 20, style: .continuous))
+                    .overlay { ScanSweep().clipShape(.rect(cornerRadius: 20, style: .continuous)) }
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            } else {
+                MealWaveform(level: 0.15).frame(height: 56)
+            }
+        }
+    }
+
+    // MARK: Confirm
+
+    private func confirm(_ read: MealRead) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                if let photo {
+                    Image(uiImage: photo).resizable().scaledToFill()
+                        .frame(width: 52, height: 52)
+                        .clipShape(.rect(cornerRadius: 14, style: .continuous))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Menu {
+                        ForEach(MealSlot.allCases) { slot in
+                            Button(slot.title, systemImage: slot.symbol) {
+                                var changed = read
+                                changed.slot = slot
+                                go(.confirm(changed))
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(read.slot.title).font(.title3.weight(.semibold)).foregroundStyle(BrickLook.ink)
+                            Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Fit.action)
+                        }
+                    }
+                    Text("Is this right? · \(read.at.formatted(date: .omitted, time: .shortened))")
+                        .font(.subheadline).foregroundStyle(BrickLook.soft)
+                }
+                Spacer(minLength: 4)
+                Button { cancel() } label: {
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(BrickLook.soft)
+                        .frame(width: 32, height: 32)
+                        .glassGlare(.regular.interactive(), in: .circle)
+                        .frame(width: HubLayout.minHitTarget, height: HubLayout.minHitTarget)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Discard")
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(read.names.enumerated()), id: \.element) { index, name in
+                    foodRow(name, read: read)
+                    if index < read.names.count - 1 { BrickDivider() }
+                }
             }
             HStack(spacing: 10) {
-                DietCardButton(title: "Feeling fine", symbol: "face.smiling", primary: true, tint: Fit.positive) {
-                    withAnimation(HubMotion.standard) { store.markFine(meal) }
+                DietCardButton(title: "Edit", symbol: "pencil", primary: false) {
+                    sheet = .draft(meal(from: read))
+                    cancel()
                 }
-                DietCardButton(title: "Not great", symbol: "exclamationmark.bubble", primary: false) {
-                    sheet = .feeling(mealID: meal.id, check: nil)
+                .matchedGeometryEffect(id: "primary", in: morph)
+                DietCardButton(title: "Save meal", symbol: "checkmark", primary: true) {
+                    store.save(meal(from: read))
+                    saved += 1
+                    photo = nil
+                    go(.idle)
                 }
-            }
-            Button("Don't ask about this meal") { withAnimation(HubMotion.standard) { store.skip(meal) } }
-                .font(.footnote).foregroundStyle(BrickLook.soft)
-                .frame(maxWidth: .infinity, minHeight: HubLayout.minHitTarget)
-        }
-        .padding(.top, 2)
-        .transition(.opacity)
-        .sensoryFeedback(.success, trigger: store.check(for: meal.id) != nil)
-    }
-
-    /// The top two low-FODMAP ideas for the next meal, from what's in the kitchen.
-    private func ideas(now: Date) -> some View {
-        let slot = DietIdeas.upcoming(store, now: now)
-        let picks = DietIdeas.suggest(store, slot: slot, now: now, limit: 2)
-        let late = slot == .snack && DietIdeas.isLate(now)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                BrickCaps(text: late ? "Ideas for a late snack" : "Ideas for \(slot.title.lowercased())").foregroundStyle(BrickLook.soft)
-                Spacer(minLength: 8)
-                NavigationLink(value: FitnessPage.diet) {
-                    Text("More").font(.footnote.weight(.semibold)).foregroundStyle(Fit.action)
-                        .frame(minHeight: HubLayout.minHitTarget)
-                }
-                .buttonStyle(.plain)
-            }
-            ForEach(picks) { pick in
-                Button { sheet = .draft(DietIdeas.draft(pick, slot: slot, at: now)) } label: {
-                    IdeaLine(pick: pick, showsHave: !store.pantry.isEmpty)
-                }
-                .buttonStyle(.plain)
-                if pick.id != picks.last?.id { BrickDivider() }
+                .matchedGeometryEffect(id: "secondary", in: morph)
+                .disabled(read.names.isEmpty)
             }
         }
     }
 
-    /// Today's meals, one line each, with how he felt after.
-    @ViewBuilder private var today: some View {
-        let day = localDay()
-        let meals = store.meals(on: day)
-        if meals.isEmpty {
-            Text(store.meals.isEmpty ? "Log what you eat and how you feel after. The page lines up foods with symptoms over time."
-                                     : "Nothing logged today.")
-                .font(.subheadline).foregroundStyle(BrickLook.soft)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            VStack(spacing: 0) {
-                ForEach(meals) { meal in
-                    Button { sheet = .meal(meal) } label: { MealLine(meal: meal, check: store.check(for: meal.id)) }
-                        .buttonStyle(.plain)
-                    if meal.id != meals.last?.id { BrickDivider() }
-                }
+    private func foodRow(_ name: String, read: MealRead) -> some View {
+        let rated = store.preview(name)
+        let level = rated?.level ?? .unknown
+        return HStack(spacing: 12) {
+            FodmapDot(level: level)
+            Text(rated?.name ?? name).font(.body).foregroundStyle(BrickLook.ink).lineLimit(1)
+            Spacer(minLength: 6)
+            if level != .low {
+                Text(level == .unknown ? "Rated on save" : level.short)
+                    .font(.caption.weight(.semibold)).foregroundStyle(level == .unknown ? BrickLook.soft : level.color)
             }
+            Button {
+                var changed = read
+                changed.names.removeAll { $0 == name }
+                go(changed.names.isEmpty ? .choosing : .confirm(changed))
+            } label: {
+                Image(systemName: "minus.circle.fill").font(.title3).foregroundStyle(BrickLook.soft.opacity(0.7))
+                    .frame(width: HubLayout.minHitTarget, height: HubLayout.minHitTarget)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(name)")
+        }
+        .frame(minHeight: 46)
+        .transition(.opacity.combined(with: .move(edge: .leading)))
+    }
+
+    /// The meal as it'll be saved: guide foods where the name is one, else his own food (rated as it's added).
+    private func meal(from read: MealRead) -> Meal {
+        Meal(id: LocalDB.uuid(), at: read.at, slot: read.slot, foods: read.names.map { MealFood(store.addCustomFood($0)) }, note: nil)
+    }
+
+    // MARK: Failed
+
+    private func failed(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            stepTitle("That didn't work", subtitle: message) { cancel() }
+            HStack(spacing: 10) {
+                DietCardButton(title: "Type it", symbol: "keyboard", primary: false) { sheet = .meal(nil); cancel() }
+                    .matchedGeometryEffect(id: "primary", in: morph)
+                DietCardButton(title: "Try again", symbol: "arrow.clockwise", primary: true) { photo = nil; go(.choosing) }
+                    .matchedGeometryEffect(id: "secondary", in: morph)
+            }
+        }
+    }
+}
+
+/// A soft band of light passing over the photo while it's being read.
+private struct ScanSweep: View {
+    @State private var phase: CGFloat = -0.4
+
+    var body: some View {
+        GeometryReader { geo in
+            LinearGradient(colors: [.clear, .white.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: geo.size.height * 0.4)
+                .offset(y: geo.size.height * phase)
+                .blendMode(.plusLighter)
+        }
+        .background(Color.black.opacity(0.12))
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { phase = 1.0 }
         }
     }
 }

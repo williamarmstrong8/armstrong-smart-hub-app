@@ -626,29 +626,3 @@ struct IdeaCard: View {
         .padding(.vertical, 12)
     }
 }
-
-/// The card's short version: the top ideas for the next meal, one line each.
-struct IdeaLine: View {
-    var pick: IdeaPick
-    var showsHave: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "lightbulb").font(.body).foregroundStyle(Fit.energy).frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(pick.idea.name).font(.body.weight(.semibold)).foregroundStyle(BrickLook.ink).lineLimit(1)
-                Text(caption).font(.caption).foregroundStyle(pick.complete && showsHave ? Fit.positive : BrickLook.soft).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(BrickLook.soft)
-        }
-        .padding(.vertical, 10)
-        .contentShape(.rect)
-    }
-
-    private var caption: String {
-        guard showsHave else { return pick.foods.map(\.name).joined(separator: ", ") }
-        if pick.complete { return "You have it all" }
-        return "Need " + pick.missing.map { $0.name.lowercased() }.joined(separator: ", ")
-    }
-}
