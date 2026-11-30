@@ -27,6 +27,25 @@ enum WidgetSync {
         let next = HabitsSnapshot.build(
             habits: store.habits.sorted { $0.position < $1.position }.map { ($0.id, $0.name, $0.color, $0.icon) },
             done: Set(store.doneKeys), historyDays: store.historyDays)
+        writeHabits(next)
+    }
+
+    /// Straight from the phone's database, for an NFC tap while no habits screen is open.
+    static func habitsFromLocal() {
+        let habits = LocalHabits.habits().map { h in
+            (id: h["id"] as? String ?? "", name: h["name"] as? String ?? "", color: h["color"] as? String ?? "#0F7B6C", icon: h["icon"] as? String)
+        }
+        let done = LocalHabits.completions().compactMap { c -> String? in
+            guard let id = c["habitId"] as? String, let day = c["date"] as? String else { return nil }
+            return HabitsSnapshot.doneKey(id, day)
+        }
+        var next = HabitsSnapshot.build(habits: habits, done: Set(done), historyDays: LocalHabits.historyDays)
+        // The widget's own refresh shouldn't replace this with an older copy right away.
+        next.touchedAt = .now
+        writeHabits(next)
+    }
+
+    private static func writeHabits(_ next: HabitsSnapshot) {
         guard HabitsSnapshot.read().map({ $0.day != next.day || $0.habits != next.habits }) ?? true else { return }
         next.write()
         WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.habits)

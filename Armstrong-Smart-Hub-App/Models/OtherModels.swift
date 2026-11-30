@@ -55,6 +55,13 @@ struct Habit: Codable, Identifiable, Equatable, Sendable {
     var icon: String?
     var position: Int
     let createdAt: String
+    /// Times a day it takes to be done (brushing teeth: 2). nil from older copies means 1.
+    var perDay: Int?
+    /// "manual" (tapped, or an NFC tag) or "workouts" (done any day with a workout).
+    var source: String?
+
+    var target: Int { max(1, perDay ?? 1) }
+    var fromWorkouts: Bool { source == "workouts" }
 }
 
 struct Completion: Codable, Hashable, Sendable {
@@ -62,9 +69,17 @@ struct Completion: Codable, Hashable, Sendable {
     let date: String
 }
 
+/// A day ticked some times but not yet enough.
+struct HabitCount: Codable, Hashable, Sendable {
+    let habitId: String
+    let date: String
+    let count: Int
+}
+
 struct HabitsResponse: Codable, Sendable {
     let habits: [Habit]
     let completions: [Completion]
+    var counts: [HabitCount]? = nil
     let colors: [String]
     let historyDays: Int
 }

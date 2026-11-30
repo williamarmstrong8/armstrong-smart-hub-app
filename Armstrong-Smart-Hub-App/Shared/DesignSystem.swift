@@ -131,6 +131,8 @@ struct HubTabPage<Hero: View, Content: View>: View {
                         Color.clear
                             .glassGlare(.regular, in: UnevenRoundedRectangle(bottomLeadingRadius: BrickLook.sheetRadius, bottomTrailingRadius: BrickLook.sheetRadius, style: .continuous), openEdges: [.top, .leading, .trailing])
                             .padding(.top, -600)
+                            // Past the side walls too, so the glass's own edge highlight stays off screen.
+                            .padding(.horizontal, -4)
                     }
                 }
                 LazyVStack(alignment: .leading, spacing: HubLayout.sectionGap) {

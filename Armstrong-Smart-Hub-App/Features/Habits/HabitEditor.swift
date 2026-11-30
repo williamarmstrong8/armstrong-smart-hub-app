@@ -12,6 +12,8 @@ struct HabitEditor: View {
     @State private var name = ""
     @State private var icon = ""
     @State private var color = ""
+    @State private var perDay = 1
+    @State private var fromWorkouts = false
     @State private var working = false
     @State private var error: String?
     @State private var confirmRemove = false
@@ -34,6 +36,20 @@ struct HabitEditor: View {
                     TextField("Emoji (optional)", text: $icon)
                 } footer: {
                     Text("Shows as a circle you tap once it's done for the day.")
+                }
+
+                GlassSection {
+                    Toggle("Done when I work out", isOn: $fromWorkouts)
+                    if !fromWorkouts {
+                        Stepper(perDay == 1 ? "Once a day" : perDay == 2 ? "Twice a day" : "\(perDay) times a day",
+                                value: $perDay, in: 1...10)
+                    }
+                } footer: {
+                    Text(fromWorkouts
+                         ? "Ticks itself on any day with a workout in the app or an activity from the watch."
+                         : perDay > 1
+                            ? "Each tap (or NFC tag tap) fills part of the circle; it's done after \(perDay)."
+                            : "Tap it, or tap your phone on an NFC tag set up in Shortcuts.")
                 }
 
                 GlassSection("Color") {
@@ -78,6 +94,8 @@ struct HabitEditor: View {
                 name = habit?.name ?? ""
                 icon = habit?.icon ?? ""
                 color = habit?.color ?? (colors.count > 3 ? colors[3] : colors[0])
+                perDay = habit?.target ?? 1
+                fromWorkouts = habit?.fromWorkouts ?? false
             }
         }
         .presentationDetents([.large])
@@ -87,7 +105,8 @@ struct HabitEditor: View {
         working = true
         Task {
             defer { working = false }
-            let input: JSONValue = ["name": .string(name), "icon": .string(icon), "color": .string(color)]
+            let input: JSONValue = ["name": .string(name), "icon": .string(icon), "color": .string(color),
+                                    "perDay": .int(fromWorkouts ? 1 : perDay), "source": .string(fromWorkouts ? "workouts" : "manual")]
             do {
                 let saved: Habit?
                 if let habit {

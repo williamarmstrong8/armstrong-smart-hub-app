@@ -59,6 +59,11 @@ struct BrickShortcuts: AppShortcutsProvider {
                     phrases: ["Tap \(\.$tag) in \(.applicationName)", "Brick with \(\.$tag) in \(.applicationName)"],
                     shortTitle: "Tap Brick tag",
                     systemImageName: "wave.3.right")
+        // An app has one shortcuts provider, so habits' NFC tap lives here too (HabitIntents.swift).
+        AppShortcut(intent: LogHabitIntent(),
+                    phrases: ["Log \(\.$habit) in \(.applicationName)", "Log a habit in \(.applicationName)"],
+                    shortTitle: "Log habit",
+                    systemImageName: "checkmark.circle")
     }
 }
 #endif

@@ -205,6 +205,20 @@ nonisolated enum LocalSchema {
           splits_km text not null default '[]', splits_mi text not null default '[]'
         );
         """,
+        // 11: habits done more than once a day (brushing teeth twice), counted by NFC taps or in the
+        // app, and habits that tick themselves from workouts. A day is done once `count` reaches
+        // `per_day`. Brushing becomes twice a day and the workout habit follows workouts; days
+        // already ticked stay done.
+        """
+        alter table habits add column per_day integer not null default 1;
+        alter table habits add column source text not null default 'manual';
+        alter table habit_completions add column count integer not null default 1;
+        alter table habit_completions add column last_at text;
+        update habits set per_day = 2 where lower(name) like '%teeth%' or lower(name) like '%brush%';
+        update habit_completions set count = 2 where habit_id in (select id from habits where per_day = 2);
+        update habits set source = 'workouts'
+         where lower(name) like '%workout%' or lower(name) like '%gym%' or lower(name) like '%exercise%' or lower(name) like '%lift%';
+        """,
     ]
 
     static func migrate(_ db: LocalDB) {

@@ -342,7 +342,8 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 14) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 18) {
                     ForEach(habits.habits) { habit in
-                        HabitButton(habit: habit, done: habits.isDone(habit.id, today), saving: habits.isSaving(habit.id, today), size: 84) {
+                        HabitButton(habit: habit, done: habits.isDone(habit.id, today), saving: habits.isSaving(habit.id, today),
+                                    progress: habits.progress(habit, today), size: 84) {
                             Task { await habits.toggle(habit, today, api: session.api, toast: toast) }
                         }
                         .contextMenu { Button("Edit", systemImage: "pencil") { editingHabit = .habit(habit) } }

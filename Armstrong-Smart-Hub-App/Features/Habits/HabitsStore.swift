@@ -8,6 +8,8 @@ import Observation
 final class HabitsStore {
     private(set) var habits: [Habit] = []
     private(set) var done: Set<Completion> = []
+    /// Days ticked some times but short of the habit's target.
+    private(set) var partial: [Completion: Int] = [:]
     private(set) var saving: Set<Completion> = []
     private(set) var colors: [String] = []
     private(set) var historyDays = 365
@@ -27,6 +29,7 @@ final class HabitsStore {
     private func apply(_ r: HabitsResponse) {
         habits = r.habits
         done = Set(r.completions)
+        partial = Dictionary((r.counts ?? []).map { (Completion(habitId: $0.habitId, date: $0.date), $0.count) }, uniquingKeysWith: max)
         colors = r.colors
         historyDays = r.historyDays
         loaded = true
@@ -34,7 +37,8 @@ final class HabitsStore {
 
     /// Keeps the board as it stands now (ticks included) for the next launch, and for the widgets.
     private func persist() {
-        DiskCache.write(HabitsResponse(habits: habits, completions: Array(done), colors: colors, historyDays: historyDays), Self.cacheName)
+        let counts = partial.map { HabitCount(habitId: $0.key.habitId, date: $0.key.date, count: $0.value) }
+        DiskCache.write(HabitsResponse(habits: habits, completions: Array(done), counts: counts, colors: colors, historyDays: historyDays), Self.cacheName)
         WidgetSync.habits(self)
     }
 
@@ -44,6 +48,14 @@ final class HabitsStore {
     var doneToday: Int { habits.filter { isDone($0.id, today) }.count }
 
     func isDone(_ habitId: String, _ day: String) -> Bool { done.contains(Completion(habitId: habitId, date: day)) }
+
+    /// How many times it's been done that day, up to its target.
+    func count(_ habit: Habit, _ day: String) -> Int {
+        isDone(habit.id, day) ? habit.target : partial[Completion(habitId: habit.id, date: day)] ?? 0
+    }
+
+    /// 0 to 1: how full its circle is.
+    func progress(_ habit: Habit, _ day: String) -> Double { Double(count(habit, day)) / Double(habit.target) }
     func isSaving(_ habitId: String, _ day: String) -> Bool { saving.contains(Completion(habitId: habitId, date: day)) }
 
     /// Counts back from today, or from yesterday while today is still open.
@@ -77,19 +89,35 @@ final class HabitsStore {
         }
     }
 
+    /// One more time that day; a full circle empties. A workouts habit isn't ticked by hand.
     func toggle(_ habit: Habit, _ date: String, api: APIClient, toast: Toast) async {
+        if habit.fromWorkouts {
+            toast.show("\(habit.name) ticks itself on days you work out.")
+            return
+        }
         let key = Completion(habitId: habit.id, date: date)
         guard !saving.contains(key) else { return }
-        let next = !done.contains(key)
-        if next { done.insert(key) } else { done.remove(key) }
+        let before = count(habit, date)
+        let next = before >= habit.target ? 0 : before + 1
+        set(key, next, target: habit.target)
         saving.insert(key)
         defer { saving.remove(key) }
         do {
-            let _: Empty? = try await api.run("setCompletion", [.string(habit.id), .string(date), .bool(next)])
+            let _: Empty? = try await api.run("setHabitCount", [.string(habit.id), .string(date), .int(next)])
             persist()
         } catch {
-            if next { done.remove(key) } else { done.insert(key) }
+            set(key, before, target: habit.target)
             toast.error(error)
+        }
+    }
+
+    private func set(_ key: Completion, _ count: Int, target: Int) {
+        if count >= target {
+            done.insert(key)
+            partial[key] = nil
+        } else {
+            done.remove(key)
+            partial[key] = count > 0 ? count : nil
         }
     }
 

@@ -176,7 +176,8 @@ struct HabitDaySheet: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 16)], spacing: 20) {
                         ForEach(store.habits) { habit in
                             VStack(spacing: 6) {
-                                HabitButton(habit: habit, done: store.isDone(habit.id, day), saving: store.isSaving(habit.id, day), size: 76) {
+                                HabitButton(habit: habit, done: store.isDone(habit.id, day), saving: store.isSaving(habit.id, day),
+                                            progress: store.progress(habit, day), size: 76) {
                                     Task { await store.toggle(habit, day, api: session.api, toast: toast) }
                                 }
                                 let streak = store.streakText(habit)

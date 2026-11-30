@@ -560,6 +560,8 @@ struct HabitButton: View {
     let habit: Habit
     let done: Bool
     let saving: Bool
+    /// 0 to 1 for a habit done more than once a day: brushed once of twice fills half the circle.
+    var progress: Double = 0
     var size: CGFloat = 110
     /// Off for the wall header's small circles, where the emoji says which habit it is.
     var showsName = true
@@ -572,6 +574,17 @@ struct HabitButton: View {
                 Circle()
                     .fill(done ? Color.white.opacity(0.22) : .clear)
                     .glassGlare(done ? .clear.interactive() : .regular.interactive(), in: .circle)
+                    // Part done: the circle fills from the bottom.
+                    .overlay(alignment: .bottom) {
+                        if !done, progress > 0 {
+                            Rectangle()
+                                .fill(Color.white.opacity(0.22))
+                                .frame(height: size * min(progress, 1))
+                                .clipShape(Circle().size(width: size, height: size).offset(y: -size * (1 - min(progress, 1))))
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .animation(.spring(duration: 0.3, bounce: 0.2), value: progress)
                     .overlay {
                         if done {
                             Image(systemName: "checkmark")
@@ -598,6 +611,16 @@ struct HabitButton: View {
         }
         .buttonStyle(CardPressStyle())
         .disabled(saving)
-        .accessibilityLabel(done ? "\(habit.name), done. Tap to undo." : "Mark \(habit.name) as done today")
+        .accessibilityLabel(label)
+    }
+
+    private var label: String {
+        if habit.fromWorkouts { return done ? "\(habit.name), done from a workout" : "\(habit.name), ticks itself when you work out" }
+        if done { return "\(habit.name), done. Tap to undo." }
+        if habit.target > 1 {
+            let n = Int((progress * Double(habit.target)).rounded())
+            return "\(habit.name), \(n) of \(habit.target). Tap to add one."
+        }
+        return "Mark \(habit.name) as done today"
     }
 }
