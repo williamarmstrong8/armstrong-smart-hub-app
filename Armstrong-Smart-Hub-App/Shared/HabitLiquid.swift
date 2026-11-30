@@ -13,6 +13,8 @@ final class LiquidMotion {
     private(set) var chop: Double = 0
 
     private var tiltSpeed: Double = 0
+    /// Where the surface is heading, smoothed so a hand's small tremors don't ripple it.
+    private var settled: Double = 0
     private var users = 0
     private let manager = CMMotionManager()
 
@@ -30,7 +32,7 @@ final class LiquidMotion {
         users = max(0, users - 1)
         if users == 0 {
             manager.stopDeviceMotionUpdates()
-            tilt = 0; tiltSpeed = 0; chop = 0
+            tilt = 0; tiltSpeed = 0; chop = 0; settled = 0
         }
     }
 
@@ -44,17 +46,21 @@ final class LiquidMotion {
         // How far "down" leans from the screen's bottom edge; the surface turns the same amount.
         let lean = atan2(gx, gy)
         let target = max(-1.0, min(1.0, lean)) * min(1, onScreen / 0.5)
+        settled += (target - settled) * 0.06
 
-        let omega = 7.0, damping = 0.14
-        let kick = -m.userAcceleration.x * 38
-        let accel = omega * omega * (target - tilt) - 2 * damping * omega * tiltSpeed + kick
+        // Slow, heavily damped: it eases over and sways once or twice, not jitters.
+        let omega = 4.5, damping = 0.35
+        // Only a real jolt moves it; holding the phone doesn't.
+        let ax = m.userAcceleration.x
+        let kick = abs(ax) > 0.12 ? -(ax - (ax > 0 ? 0.12 : -0.12)) * 9 : 0
+        let accel = omega * omega * (settled - tilt) - 2 * damping * omega * tiltSpeed + kick
         tiltSpeed += accel * dt
         tilt += tiltSpeed * dt
-        tilt = max(-1.1, min(1.1, tilt))
+        tilt = max(-0.9, min(0.9, tilt))
 
         let a = m.userAcceleration
         let jolt = (a.x * a.x + a.y * a.y + a.z * a.z).squareRoot()
-        chop = min(1.6, chop * 0.965 + max(0, jolt - 0.05) * 0.5)
+        chop = min(0.7, chop * 0.975 + max(0, jolt - 0.25) * 0.12)
     }
 }
 
@@ -72,8 +78,8 @@ struct HabitLiquid: View {
             let motion = LiquidMotion.shared
             let tilt = reduceMotion ? 0 : motion.tilt
             let chop = reduceMotion ? 0 : motion.chop
-            let amp = size * (0.03 + 0.07 * chop)
-            let speed = 1.4 + 2.5 * chop
+            let amp = size * (0.025 + 0.035 * chop)
+            let speed = 1.2 + 1.0 * chop
             ZStack {
                 // The far wave: fainter, moving the other way.
                 LiquidWave(level: level, tilt: tilt, phase: -t * speed * 0.7 + 1.7, amplitude: amp * 0.9, waves: 1.3)
