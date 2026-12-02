@@ -417,6 +417,48 @@ final class BrickStore: NSObject {
         defaults.set(true, forKey: lockdownKey)
     }
 
+    /// One-off for 2026-12-02, asked for by hand: fills the emergency allowance back up, and cancels today's run
+    /// of every schedule whose window is open now (ends its mode if on, and marks it fired so it won't start
+    /// again today). The schedules stay on for later days. The cancel only applies on 2026-12-02, so a later
+    /// first launch doesn't end that day's schedules.
+    private func repairDecember2() {
+        guard !Demo.isOn else { return }
+        let allowanceKey = "brick.repair.refillAllowance.2026-12-02"
+        if !defaults.bool(forKey: allowanceKey) {
+            emergencyLeft = BrickStore.emergencyAllowance
+            defaults.set(emergencyLeft, forKey: "brick.emergencyLeft")
+            defaults.set(true, forKey: allowanceKey)
+        }
+        let cancelKey = "brick.repair.cancelSchedules.2026-12-02"
+        guard !defaults.bool(forKey: cancelKey) else { return }
+        let cal = Calendar.current
+        let now = Date()
+        let day = cal.dateComponents([.year, .month, .day], from: now)
+        guard day.year == 2026, day.month == 12, day.day == 2 else {
+            defaults.set(true, forKey: cancelKey)
+            return
+        }
+        var all = schedules
+        var changed = false
+        for i in all.indices where all[i].enabled {
+            let s = all[i]
+            guard let at = cal.date(bySettingHour: s.hour, minute: s.minute, second: 0, of: now) else { continue }
+            let firedToday = s.lastFired.map { cal.isDate($0, inSameDayAs: now) } ?? false
+            let windowOpen = now >= at && now < (endDate(of: s, on: now) ?? at.addingTimeInterval(3600))
+            guard firedToday || windowOpen else { continue }
+            if let pid = s.profileID, isOn(pid) {
+                // A schedule-started lockdown has no tag of its own; a tag-started one isn't the schedule's.
+                let tagStarted = lockdowns.first { $0.profileID == pid }?.tagID != nil
+                if !tagStarted { end(pid) }
+            }
+            all[i].lastFired = now
+            changed = true
+        }
+        if changed { save(all, "brick.schedules") }
+        defaults.set(true, forKey: cancelKey)
+        reload()
+    }
+
     // MARK: Sleep
 
     private struct HubSleep: Decodable {
@@ -463,6 +505,7 @@ final class BrickStore: NSObject {
         if approved != authorized { authorized = approved }
         reload()
         repairEmergencyLockdowns()
+        repairDecember2()
         if isBlocking { now = Date() }
         if let endsAt, endsAt <= Date(), let id = blockingProfileID { end(id, byTimer: true) }
         for l in lockdowns where (l.endsAt.map { $0 <= Date() } ?? false) { end(l.profileID, byTimer: true) }
