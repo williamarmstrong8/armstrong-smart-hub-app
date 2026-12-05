@@ -21,6 +21,16 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
 
     static let streamRate: Double = 24_000
 
+    /// When set and connected, Jarvis's reply plays on the stereo (the audio Pi) instead
+    /// of this device's speaker. Set on the iPad only.
+    var stereo: StereoSpeaker?
+    /// The stereo's echo isn't cancelled by voice processing (it's not our speaker), so
+    /// talking over Jarvis needs a louder voice, and the reply ends a little later
+    /// (network + the Pi's buffer).
+    private static let stereoBargeInLevel: Float = 0.72
+    private static let stereoLead: CFAbsoluteTime = 0.2
+    private var onStereo = false
+
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private let lock = NSLock()
@@ -177,7 +187,20 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
             for i in 0..<frames { out[i] = Float(Int16(littleEndian: src[i])) / 32768 }
         }
         let level = Self.level(buffer)
+
+        if let stereo, stereo.isConnected {
+            stereo.send(pcm16: data)
+            lock.withLock {
+                onStereo = true
+                outputLevel = outputLevel * 0.5 + level * 0.5
+                let now = CFAbsoluteTimeGetCurrent()
+                playUntil = max(playUntil, now + Self.stereoLead) + Double(frames) / Self.streamRate
+            }
+            return
+        }
+
         lock.withLock {
+            onStereo = false
             queuedBuffers += 1
             outputLevel = outputLevel * 0.5 + level * 0.5
             playUntil = max(playUntil, CFAbsoluteTimeGetCurrent()) + Double(frames) / Self.streamRate
@@ -194,6 +217,7 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
 
     /// Drops whatever is still queued (you started talking over Jarvis).
     func flushPlayback() {
+        stereo?.flush()
         player.stop()
         lock.withLock {
             queuedBuffers = 0
@@ -245,7 +269,8 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         let out: Data? = lock.withLock {
             let now = CFAbsoluteTimeGetCurrent()
             let speaking = now < playUntil + Self.playSlack
-            if streaming, speaking, level >= Self.bargeInLevel { gateOpenUntil = now + Self.gateHold }
+            let bargeIn = onStereo ? Self.stereoBargeInLevel : Self.bargeInLevel
+            if streaming, speaking, level >= bargeIn { gateOpenUntil = now + Self.gateHold }
             guard streaming, !speaking || now < gateOpenUntil else {
                 preroll.append(data)
                 if preroll.count > Self.prerollBytes { preroll.removeFirst(preroll.count - Self.prerollBytes) }

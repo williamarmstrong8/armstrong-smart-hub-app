@@ -161,6 +161,11 @@ final class VoiceAgent {
 
     private func startAudio() async {
         let fresh = VoiceAudio()
+        // On the iPad, Jarvis talks through the living-room stereo (audio Pi) when it's reachable.
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            StereoSpeaker.shared.start()
+            fresh.stereo = StereoSpeaker.shared
+        }
         let detector = detector
         let pipe = pipe
         fresh.onWakeAudio = { samples in detector?.process(samples) }
