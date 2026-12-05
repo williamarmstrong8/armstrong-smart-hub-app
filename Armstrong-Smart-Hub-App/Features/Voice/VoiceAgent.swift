@@ -99,7 +99,9 @@ final class VoiceAgent {
 
     private var lastLogged = ""
 
-    private static let followUpSeconds: Double = 12
+    /// How long it keeps listening after Jarvis finishes speaking. Starting to talk in that
+    /// window keeps the conversation going.
+    private static let followUpSeconds: Double = 1
     /// End right after this reply instead of listening for a follow-up (bedtime).
     private var endAfterReply = false
 
