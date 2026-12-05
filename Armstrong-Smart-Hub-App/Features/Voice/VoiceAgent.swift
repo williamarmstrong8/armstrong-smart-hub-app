@@ -18,7 +18,13 @@ final class VoiceAgent {
 
     private(set) var phase: Phase = .idle
     /// Whether the overlay is up. Stays true through the follow-up window.
-    private(set) var presented = false
+    /// On the iPad it also ducks the stereo's music (the audio Pi) for as long as it's up.
+    private(set) var presented = false {
+        didSet {
+            guard presented != oldValue, UIDevice.current.userInterfaceIdiom == .pad else { return }
+            StereoSpeaker.shared.duck(presented)
+        }
+    }
     /// A card worth the whole screen. Lights aren't: the wall's own light cards already show the
     /// change, so Jarvis stays a small orb in the corner for them.
     var hasCard: Bool {

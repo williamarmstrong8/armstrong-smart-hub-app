@@ -41,6 +41,9 @@ nonisolated enum LocalHub {
     /// For routes the phone answers only sometimes (Jarvis's tools): nil sends the request on to the Pi.
     typealias MaybeHandler = @Sendable (Request) async -> Reply?
 
+    /// True on the iPad wall, set at launch: routes whose data lives on the phone come from the Pi.
+    nonisolated(unsafe) static var isWall = false
+
     /// "METHOD /path" → handler.
     private static let routes: [String: Handler] = {
         var r: [String: Handler] = [:]
@@ -97,7 +100,10 @@ nonisolated enum LocalHub {
         let body = isJSON ? req.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) } ?? NSNull() : NSNull()
 
         let reply: Reply
-        if path == "/api/mobile/action", method == "POST" {
+        if isWall, method == "GET", path == "/api/mobile/fitness" {
+            // The iPad has no watch data of its own: it shows the phone's, passed through the Pi.
+            reply = await forwardJSON(req, path: "/api/mobile/fitness/shared", timeout: 15)
+        } else if path == "/api/mobile/action", method == "POST" {
             let call = body as? [String: Any] ?? [:]
             guard let name = call["name"] as? String, let action = actions[name] else { return nil }
             let args = call["args"] as? [Any] ?? []

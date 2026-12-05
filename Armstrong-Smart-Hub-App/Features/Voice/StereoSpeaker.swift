@@ -55,6 +55,13 @@ nonisolated final class StereoSpeaker: NSObject, URLSessionWebSocketDelegate, @u
         task.send(.string("flush")) { _ in }
     }
 
+    /// Lowers the stereo's music (AirPlay) while Jarvis is listening or talking; the Pi
+    /// restores it on "unduck", if the socket drops, or after a minute of silence.
+    func duck(_ on: Bool) {
+        guard let task = lock.withLock({ open ? task : nil }) else { return }
+        task.send(.string(on ? "duck" : "unduck")) { _ in }
+    }
+
     private func connect() {
         let t = session.webSocketTask(with: url)
         lock.withLock { task = t; open = false }

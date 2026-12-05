@@ -49,6 +49,22 @@ final class FitnessStore {
         #endif
     }
 
+    /// The last snapshot sent to the Pi for the iPad wall, so an unchanged one isn't sent again.
+    private var sharedHash: Int?
+
+    /// Sends the phone's snapshot to the Pi, where the iPad wall reads it. Best effort: away
+    /// from home or off the tailnet it just waits for the next load.
+    private func shareWithWall(_ data: Data, api: APIClient) {
+        let hash = data.hashValue
+        guard hash != sharedHash else { return }
+        var req = api.request("/api/mobile/fitness/shared", method: "PUT", timeout: 20)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        Task {
+            if (try? await api.data(req)) != nil { sharedHash = hash }
+        }
+    }
+
     func load(api: APIClient) async {
         do {
             let data = try await api.data(api.request("/api/mobile/fitness"))
@@ -57,6 +73,7 @@ final class FitnessStore {
             error = nil
             WidgetSync.fitness(self)
             if Demo.isOn { return }
+            if !LocalHub.isWall { shareWithWall(data, api: api) }
             // New nights, workouts, HRV and resting heart rate go on to Apple Health, when that's on.
             let snapshot = snapshot
             Task { await HealthSync.shared.sync(snapshot, drinks: AlcoholStore.shared.entries) }
