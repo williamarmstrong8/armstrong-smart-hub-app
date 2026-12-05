@@ -333,6 +333,10 @@ struct DayEndTile: View {
 /// color. Timed events first; an all-day one only when nothing timed is left.
 struct NextEventTile: View {
     let calendar: CalendarResponse?
+    /// Opens Google's sign-in when the calendar isn't connected on this device.
+    var onConnect: (() -> Void)?
+
+    private var needsConnect: Bool { calendar != nil && calendar?.status != "connected" }
 
     var body: some View {
         TimelineView(.everyMinute) { context in
@@ -346,10 +350,13 @@ struct NextEventTile: View {
                     BigValue(value: next.title, note: when(next, now: context.date))
                 } else if calendar?.status == "connected" {
                     BigValue(value: "Nothing planned", note: "The next few days are free", tint: BrickLook.soft)
+                } else if needsConnect {
+                    BigValue(value: "Connect", note: "Tap to sign in to Google Calendar", tint: BrickLook.soft)
                 } else {
-                    Placeholder(error: calendar == nil ? nil : "Calendar isn't connected.")
+                    Placeholder(error: nil)
                 }
             }
+            .onTapGesture { if needsConnect { onConnect?() } }
         }
     }
 

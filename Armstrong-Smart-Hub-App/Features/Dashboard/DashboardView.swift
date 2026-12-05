@@ -376,8 +376,19 @@ struct DashboardView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            NextEventTile(calendar: calendar)
-                .frame(maxWidth: .infinity)
+            NextEventTile(calendar: calendar) {
+                Task {
+                    do {
+                        _ = try await GoogleSignIn.connect(api: session.api)
+                        await refresh()
+                    } catch {
+                        if (error as NSError).domain != "com.apple.AuthenticationServices.WebAuthenticationSession" {
+                            toast.error(error)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
         if home.state != nil {
             let shown = home.shownEntities
