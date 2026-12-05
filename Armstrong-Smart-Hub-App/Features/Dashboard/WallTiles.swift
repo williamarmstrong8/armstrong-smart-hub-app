@@ -116,6 +116,81 @@ struct WallLightCard: View {
     }
 }
 
+/// The wall's lights stacked as wide rows that together are one card tall, so any number of
+/// lights sits beside the next event without adding a row to the grid.
+struct WallLightStack: View {
+    let lights: [HAEntity]
+    let onTap: (HAEntity) -> Void
+    let onAdjust: (HAEntity) -> Void
+    @Environment(\.wallCardHeight) private var height
+
+    private static let gap: CGFloat = 10
+
+    var body: some View {
+        let n = CGFloat(max(lights.count, 1))
+        let rowHeight = ((height - Self.gap * (n - 1)) / n).rounded(.down)
+        VStack(spacing: Self.gap) {
+            ForEach(lights) { e in
+                WallLightRow(entity: e, height: rowHeight) { onTap(e) } onAdjust: { onAdjust(e) }
+            }
+        }
+        .frame(height: height, alignment: .top)
+    }
+}
+
+/// One light as a wide card: bulb, name, and brightness or Off on the right.
+/// Tap toggles; hold for brightness and color.
+struct WallLightRow: View {
+    let entity: HAEntity
+    let height: CGFloat
+    let onTap: () -> Void
+    let onAdjust: () -> Void
+
+    @State private var pressed = false
+
+    var body: some View {
+        let on = entity.isOn
+        let tint = entity.rgbColor.map { Color(rgb: $0) } ?? .orange
+        HStack(spacing: 16) {
+            Image(systemName: on ? "lightbulb.fill" : "lightbulb")
+                .font(.system(size: 26, weight: .regular))
+                .foregroundStyle(on ? tint : BrickLook.soft)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 34)
+            Text(entity.name)
+                .font(.system(size: 26, weight: .regular))
+                .foregroundStyle(on ? BrickLook.ink : BrickLook.soft)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Spacer(minLength: 8)
+            Text(entity.isUnavailable ? "Unavailable" : on ? "\(entity.brightnessPct)%" : "Off")
+                .font(.system(size: 18, weight: .medium).monospacedDigit())
+                .foregroundStyle(BrickLook.soft)
+                .contentTransition(.numericText())
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 22)
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .background(BrickLook.card, in: RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
+        .scaleEffect(pressed ? 0.97 : 1)
+        .animation(.spring(duration: 0.2), value: pressed)
+        .animation(.easeOut(duration: 0.2), value: on)
+        .opacity(entity.isUnavailable ? 0.5 : 1)
+        .onTapGesture { if !entity.isUnavailable { onTap() } }
+        .onLongPressGesture(minimumDuration: 0.4) {
+            if !entity.isUnavailable { onAdjust() }
+        } onPressingChanged: { pressed = $0 }
+        .sensoryFeedback(.impact(weight: .medium), trigger: on)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(entity.name), \(entity.stateLabel)")
+        .accessibilityAction { onTap() }
+        .accessibilityAction(named: "Adjust") { onAdjust() }
+    }
+}
+
 // MARK: Weather
 
 /// The morning's weather, big: the temperature now, what it's doing, and today's low to high

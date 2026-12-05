@@ -184,10 +184,8 @@ struct DashboardTab: View {
 
 private let deviceGroups: [(title: String, kinds: Set<ControlKind>)] = [
     ("Lights", [.light]),
-    ("Entertainment", [.remote, .mediaPlayer]),
     ("Climate", [.climate]),
     ("Locks", [.lock]),
-    ("Switches", [.toggle]),
 ]
 
 struct DashboardView: View {
@@ -279,16 +277,13 @@ struct DashboardView: View {
     private static let spacing: CGFloat = 30
     private static let pillRow: CGFloat = 44
 
-    /// The card height that makes the glance row and the rows of lights (two across, the next
-    /// event beside them) fill the screen exactly. Anything else sits below, a scroll away.
+    /// The card height that makes the glance row and the lights row (the lights stacked in one
+    /// card's height, the next event beside them) fill the screen exactly.
     private func cardHeight(screen: CGFloat) -> CGFloat {
-        let lights = home.shownEntities.filter { $0.control == .light }.count
-        let lightRows = max(1, (lights + 1) / 2)
         var fixed: CGFloat = 24 * 2 + Self.spacing // padding, and the gap between the two sections
         if wake.scheduled != nil { fixed += Self.headerHeight + Self.spacing }
         if let p = home.state?.automations, !(p.scenes + p.scripts).isEmpty { fixed += Self.pillRow + Self.spacing }
-        fixed += CGFloat(lightRows - 1) * 14
-        let height = (screen - fixed) / CGFloat(1 + lightRows)
+        let height = (screen - fixed) / 2
         return min(max(height.rounded(.down), 180), 460)
     }
 
@@ -368,20 +363,16 @@ struct DashboardView: View {
             }
             .scrollClipDisabled()
         }
-        // Lights on the left in two columns, the next event filling the right half beside them.
+        // Lights stacked as wide rows on the left, the next event filling the right half beside them.
         let lights = home.shownEntities.filter { $0.control == .light }
         HStack(alignment: .top, spacing: 14) {
             if home.state == nil {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 180)
             } else if !lights.isEmpty {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
-                    ForEach(lights) { e in
-                        WallLightCard(entity: e) {
-                            Task { await home.toggle(e, api: session.api, toast: toast) }
-                        } onAdjust: {
-                            if e.hasLightControls { light = e }
-                        }
-                    }
+                WallLightStack(lights: lights) { e in
+                    Task { await home.toggle(e, api: session.api, toast: toast) }
+                } onAdjust: { e in
+                    if e.hasLightControls { light = e }
                 }
                 .frame(maxWidth: .infinity)
             }
