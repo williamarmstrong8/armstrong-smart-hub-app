@@ -124,7 +124,7 @@ struct WallLightStack: View {
     let onAdjust: (HAEntity) -> Void
     @Environment(\.wallCardHeight) private var height
 
-    private static let gap: CGFloat = 10
+    private static let gap: CGFloat = DashboardView.spacing
 
     var body: some View {
         let n = CGFloat(max(lights.count, 1))

@@ -234,13 +234,12 @@ struct DashboardView: View {
     var body: some View {
         GeometryReader { geo in
             ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: Self.spacing) {
                     header
                     glance
                     homeSection
                 }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 24)
+                .padding(Self.edge)
             }
             .environment(\.wallCardHeight, cardHeight(screen: geo.size.height))
         }
@@ -304,13 +303,15 @@ struct DashboardView: View {
     }
 
     private static let headerHeight: CGFloat = 20
-    private static let spacing: CGFloat = 30
+    /// One gap between every card and row on the wall, and one margin at the screen's edges.
+    static let spacing: CGFloat = 16
+    private static let edge: CGFloat = 24
     private static let pillRow: CGFloat = 44
 
     /// The card height that makes the glance row and the lights row (the lights stacked in one
     /// card's height, the next event beside them) fill the screen exactly.
     private func cardHeight(screen: CGFloat) -> CGFloat {
-        var fixed: CGFloat = 24 * 2 + Self.spacing // padding, and the gap between the two sections
+        var fixed: CGFloat = Self.edge * 2 + Self.spacing // padding, and the gap between the two sections
         if wake.scheduled != nil { fixed += Self.headerHeight + Self.spacing }
         let automations = (home.state?.automations).map { $0.scenes + $0.scripts } ?? []
         if !automations.isEmpty || music.needsConnect { fixed += Self.pillRow + Self.spacing }
@@ -327,7 +328,7 @@ struct DashboardView: View {
             let hour = Calendar.current.component(.hour, from: context.date)
             let night = hour >= 22 || hour < 5
             let readinessTime = hour >= 8 && hour < 22
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: Self.spacing) {
                 if night {
                     ForecastTile(store: weather, now: context.date)
                 } else {
@@ -416,7 +417,7 @@ struct DashboardView: View {
         }
         // Lights stacked as wide rows on the left, the next event filling the right half beside them.
         let lights = home.shownEntities.filter { $0.control == .light }
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: Self.spacing) {
             if home.state == nil {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 180)
             } else if !lights.isEmpty {
@@ -452,7 +453,7 @@ struct DashboardView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 12) {
                             WallHeading(title: group.title, meta: summary(items))
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 14)], spacing: 14) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: Self.spacing)], spacing: Self.spacing) {
                                 ForEach(items) { e in
                                     DeviceButton(entity: e, pending: home.pending.contains(e.id)) {
                                         if e.isTV { remote = e } else { Task { await home.toggle(e, api: session.api, toast: toast) } }
