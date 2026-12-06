@@ -336,14 +336,13 @@ struct DashboardView: View {
                 } else {
                     WeatherTile(store: weather)
                 }
-                // While music plays, the cover and controls take the fitness card's place.
+                // While music plays, the square album cover takes the fitness card's place.
                 if music.showsCard {
                     NowPlayingTile(store: music) { action in
                         Task { await music.control(action, api: session.api, toast: toast) }
                     } onReconnect: {
                         Task { await music.connect(api: session.api, toast: toast) }
                     }
-                    .frame(maxWidth: 300)
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 } else if night {
                     DayEndTile(store: fitness).frame(maxWidth: 300)

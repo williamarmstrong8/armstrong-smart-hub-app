@@ -153,9 +153,8 @@ final class NowPlayingStore {
 /// Stands in for the fitness card while music plays: just the album cover, filling the card.
 /// Tap to pause or play; hold for Reconnect Spotify.
 ///
-/// The card's plain background sets its size and the cover only fills it (as an overlay):
-/// a scaled-to-fill image would otherwise make the card at least as wide as it is tall,
-/// wider than the fitness card's slot, and spill over the weather card beside it.
+/// Square, one card tall: the weather card beside it gives up the width. The plain background
+/// sets that size and the cover only fills it (as an overlay), so the image can't change it.
 struct NowPlayingTile: View {
     let store: NowPlayingStore
     let onControl: (String) -> Void
@@ -166,8 +165,7 @@ struct NowPlayingTile: View {
         if let p = store.playing {
             let shape = RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous)
             BrickLook.card
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
+                .frame(width: height, height: height)
                 .overlay {
                     AsyncImage(url: p.image.flatMap(URL.init(string:))) { image in
                         image.resizable().scaledToFill()
