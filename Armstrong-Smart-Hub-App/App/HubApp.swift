@@ -101,7 +101,11 @@ struct RootView: View {
             if session.isSignedIn || brickPreview {
                 // The iPad is an always-on panel: just the dashboard, no tabs.
                 if UIDevice.current.userInterfaceIdiom == .pad {
+                    // Full screen on the wall: no clock, Wi-Fi or battery along the top,
+                    // and the home bar fades out (iPadOS brings it back on a touch at the bottom edge).
                     DashboardTab()
+                        .statusBarHidden()
+                        .persistentSystemOverlays(.hidden)
                 } else {
                     MainTabView()
                 }
