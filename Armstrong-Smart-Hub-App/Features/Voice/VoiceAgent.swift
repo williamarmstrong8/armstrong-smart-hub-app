@@ -449,18 +449,28 @@ final class VoiceAgent {
         struct Control: Encodable { let op = "control"; let action: String }
         func control(_ action: String) async {
             guard let api else { return }
-            let _: Empty? = try? await api.post("/api/mobile/spotify", body: Control(action: action))
+            do {
+                let _: Empty = try await api.post("/api/mobile/spotify", body: Control(action: action))
+            } catch {
+                musicNotice = error.localizedDescription
+            }
+        }
+        func level(_ c: String) async {
+            if await StereoSpeaker.shared.music(c) == nil { musicNotice = "Can't reach the stereo right now." }
         }
         switch command {
         case .pause: await control("pause")
         case .play: await control("play")
         case .next: await control("next")
         case .previous: await control("previous")
-        case .volumeUp: _ = await StereoSpeaker.shared.music("music+15")
-        case .volumeDown: _ = await StereoSpeaker.shared.music("music-15")
-        case .volume(let n): _ = await StereoSpeaker.shared.music("music=\(n)")
+        case .volumeUp: await level("music+15")
+        case .volumeDown: await level("music-15")
+        case .volume(let n): await level("music=\(n)")
         }
     }
+
+    /// Why a plain music command didn't work, for the wall to show. Nil after it's shown.
+    var musicNotice: String?
 
     private func call(_ name: String, callId: String, arguments: String) {
         responseHadCalls = true

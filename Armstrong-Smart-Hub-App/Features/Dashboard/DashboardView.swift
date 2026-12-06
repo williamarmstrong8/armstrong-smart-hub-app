@@ -285,6 +285,12 @@ struct DashboardView: View {
         }
         .sheet(item: $remote) { e in RemoteSheet(entity: home.entity(e.id) ?? e) }
         .sheet(isPresented: $account) { SettingsView() }
+        // A spoken music command that didn't work ("pause" with nothing playing): say why.
+        .onChange(of: voice.musicNotice) { _, message in
+            guard let message else { return }
+            toast.show(message)
+            voice.musicNotice = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in habits.rollDay() }
         .toast(toast)
     }
