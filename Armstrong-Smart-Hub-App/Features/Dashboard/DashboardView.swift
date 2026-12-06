@@ -232,23 +232,19 @@ struct DashboardView: View {
     @State private var alerts = WallAlertsStore()
 
     var body: some View {
+        // The whole screen, edge to edge (the status bar is hidden and the home bar fades), with
+        // no scrolling: the two rows split the height so the margin is the same top and bottom.
         GeometryReader { geo in
-            ScrollView {
-                VStack(alignment: .leading, spacing: Self.spacing) {
-                    header
-                    glance
-                    homeSection
-                }
-                .padding(Self.edge)
+            VStack(alignment: .leading, spacing: Self.spacing) {
+                header
+                glance
+                homeSection
             }
+            .padding(Self.edge)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             .environment(\.wallCardHeight, cardHeight(screen: geo.size.height))
         }
-        .refreshable {
-            async let a: Void = home.refresh(api: session.api)
-            async let b: Void = refresh()
-            async let c: Void = pi.load(api: session.api)
-            _ = await (a, b, c)
-        }
+        .ignoresSafeArea()
         // Popups (a service down, tomorrow's wake-up, a birthday), one at a time, under Jarvis.
         .overlay { popups }
         // A new song: its cover, big, for a few seconds.
@@ -322,7 +318,7 @@ struct DashboardView: View {
         let automations = (home.state?.automations).map { $0.scenes + $0.scripts } ?? []
         if !automations.isEmpty || music.needsConnect { fixed += Self.pillRow + Self.spacing }
         let height = (screen - fixed) / 2
-        return min(max(height.rounded(.down), 180), 460)
+        return max(height.rounded(.down), 180)
     }
 
     // MARK: Glance
