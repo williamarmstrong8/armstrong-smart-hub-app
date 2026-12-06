@@ -345,9 +345,9 @@ struct DashboardView: View {
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 } else if night {
-                    DayEndTile(store: fitness).frame(maxWidth: 300)
+                    DayEndTile(store: fitness).wallSquare()
                 } else if readinessTime {
-                    FitnessTile(store: fitness).frame(maxWidth: 300)
+                    FitnessTile(store: fitness).wallSquare()
                 }
             }
             .fixedSize(horizontal: false, vertical: true)

@@ -10,6 +10,17 @@ extension EnvironmentValues {
     @Entry var wallCardHeight: CGFloat = WallCard.height
 }
 
+/// A wall card as wide as it is tall (fitness, the album cover); the weather card beside it
+/// takes what's left of the row.
+private struct WallSquare: ViewModifier {
+    @Environment(\.wallCardHeight) private var height
+    func body(content: Content) -> some View { content.frame(width: height) }
+}
+
+extension View {
+    func wallSquare() -> some View { modifier(WallSquare()) }
+}
+
 /// A soft card on the wall: its label and an icon across the top and one big answer along the
 /// bottom, all the same height.
 private struct GlanceTile<Content: View, Corner: View>: View {
