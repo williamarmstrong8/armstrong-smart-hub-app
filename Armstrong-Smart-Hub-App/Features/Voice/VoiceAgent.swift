@@ -387,6 +387,15 @@ final class VoiceAgent {
         case "input-transcription-completed":
             let text = (event.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
+            // Plain music commands run right here: no model, no answer, the overlay just closes.
+            if UIDevice.current.userInterfaceIdiom == .pad, let command = MusicCommand.parse(text) {
+                gate?.dropCurrent()
+                audio.flushPlayback()
+                client?.cancelResponse()
+                end()
+                Task { await runMusic(command) }
+                return
+            }
             withAnimation(.easeOut(duration: 0.2)) { heard = text }
             route(text, turn: turn)
 
@@ -432,6 +441,27 @@ final class VoiceAgent {
         }
     }
 
+    private static let musicTools: Set<String> = ["controlMusic", "setMusicVolume"]
+
+    /// A plain music command, done straight away on the iPad: Spotify through the Pi's hub,
+    /// the level through the stereo's socket.
+    private func runMusic(_ command: MusicCommand) async {
+        struct Control: Encodable { let op = "control"; let action: String }
+        func control(_ action: String) async {
+            guard let api else { return }
+            let _: Empty? = try? await api.post("/api/mobile/spotify", body: Control(action: action))
+        }
+        switch command {
+        case .pause: await control("pause")
+        case .play: await control("play")
+        case .next: await control("next")
+        case .previous: await control("previous")
+        case .volumeUp: _ = await StereoSpeaker.shared.music("music+15")
+        case .volumeDown: _ = await StereoSpeaker.shared.music("music-15")
+        case .volume(let n): _ = await StereoSpeaker.shared.music("music=\(n)")
+        }
+    }
+
     private func call(_ name: String, callId: String, arguments: String) {
         responseHadCalls = true
         pendingCalls += 1
@@ -441,6 +471,16 @@ final class VoiceAgent {
             defer {
                 pendingCalls -= 1
                 if pendingCalls == 0, responseFinished { client?.createResponse() }
+            }
+            // The model can call a music tool before the transcript arrives. Wait briefly for it:
+            // if it turns out to be a plain command, the iPad runs it itself (and the
+            // conversation is closed), so the model's call mustn't run it a second time.
+            if Self.musicTools.contains(name), UIDevice.current.userInterfaceIdiom == .pad {
+                let started = Date.now
+                while heard.isEmpty, phase != .idle, Date.now.timeIntervalSince(started) < 1.5 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                if phase == .idle { return }
             }
             let output: String
             if let refusal = guardCall(name, arguments: arguments) {
