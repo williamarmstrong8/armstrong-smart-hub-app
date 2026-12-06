@@ -62,10 +62,11 @@ struct DashboardTab: View {
     @State private var voice = VoiceAgent()
     @State private var link = HubLink.shared
     @State private var sleep = WallSleep()
+    @State private var music = NowPlayingStore()
 
     var body: some View {
         DashboardView(home: home, habits: habits, weather: weather, pi: pi, fitness: fitness,
-                      calendar: calendar, wake: wake, voice: voice, sleep: sleep) { await refreshSlow() }
+                      calendar: calendar, wake: wake, voice: voice, sleep: sleep, music: music) { await refreshSlow() }
             // Bedtime: once Jarvis has said goodnight, the wall goes dark. Jarvis waking up (or
             // the iPad being unlocked in the morning) brings it back.
             .onChange(of: voice.presented) { _, up in
@@ -77,6 +78,11 @@ struct DashboardTab: View {
                 guard scenePhase == .active else { return }
                 voice.resume()
                 await home.poll(api: session.api)
+            }
+            // What Spotify is playing, every few seconds while the wall is up.
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                await music.run(api: session.api)
             }
             .task {
                 // "Hey Jarvis": when it changes something, refresh that part of the dashboard.
@@ -102,6 +108,8 @@ struct DashboardTab: View {
                         return (["set": true, "alarm": date.formatted(date: .omitted, time: .shortened),
                                  "secondAlarm": wake.followUpScheduled],
                                 .alarm(AlarmCardData(time: date, secondAlarm: wake.followUpScheduled)))
+                    case "setMusicVolume":
+                        return await setMusicVolume(arguments)
                     case "cancelWakeAlarm":
                         await wake.cancel(home: home, api: session.api, toast: Toast())
                         return (["ok": wake.scheduled == nil], .alarm(AlarmCardData(time: nil, secondAlarm: false)))
@@ -127,6 +135,21 @@ struct DashboardTab: View {
                     try? await Task.sleep(for: .seconds(60))
                 }
             }
+    }
+
+    /// "Turn the music down": the stereo's music level on the audio Pi (AirPlay and Spotify alike).
+    private func setMusicVolume(_ arguments: String) async -> (output: [String: Any], view: VoiceView?) {
+        struct Args: Decodable { let level: Double?; let change: String? }
+        let args = try? JSONDecoder().decode(Args.self, from: Data(arguments.utf8))
+        let command: String
+        if let level = args?.level { command = "music=\(Int(level.rounded()))" }
+        else if args?.change == "up" { command = "music+15" }
+        else if args?.change == "down" { command = "music-15" }
+        else { return (["error": "Say a level from 0 to 100, or up or down."], nil) }
+        guard let level = await StereoSpeaker.shared.music(command) else {
+            return (["error": "Can't reach the stereo right now."], nil)
+        }
+        return (["ok": true, "level": level], nil)
     }
 
     private func setAlarm(_ arguments: String) async -> (output: [String: Any], view: VoiceView?) {
@@ -198,6 +221,7 @@ struct DashboardView: View {
     let wake: WakeAlarm
     let voice: VoiceAgent
     let sleep: WallSleep
+    let music: NowPlayingStore
     let refresh: () async -> Void
 
     @Environment(AppSession.self) private var session
@@ -228,6 +252,12 @@ struct DashboardView: View {
         }
         // Popups (a service down, tomorrow's wake-up, a birthday), one at a time, under Jarvis.
         .overlay { popups }
+        // A new song: its cover, big, for a few seconds.
+        .overlay {
+            if let song = music.popup {
+                NowPlayingPopup(song: song) { music.dismissPopup() }
+            }
+        }
         // Jarvis takes the stage once it has a card: the dashboard softens and steps back. While
         // it's only the corner orb, the wall stays as it is.
         .blur(radius: voice.takingOver ? 24 : 0)
@@ -282,7 +312,8 @@ struct DashboardView: View {
     private func cardHeight(screen: CGFloat) -> CGFloat {
         var fixed: CGFloat = 24 * 2 + Self.spacing // padding, and the gap between the two sections
         if wake.scheduled != nil { fixed += Self.headerHeight + Self.spacing }
-        if let p = home.state?.automations, !(p.scenes + p.scripts).isEmpty { fixed += Self.pillRow + Self.spacing }
+        let automations = (home.state?.automations).map { $0.scenes + $0.scripts } ?? []
+        if !automations.isEmpty || music.needsConnect { fixed += Self.pillRow + Self.spacing }
         let height = (screen - fixed) / 2
         return min(max(height.rounded(.down), 180), 460)
     }
@@ -299,13 +330,24 @@ struct DashboardView: View {
             HStack(alignment: .top, spacing: 14) {
                 if night {
                     ForecastTile(store: weather, now: context.date)
-                    DayEndTile(store: fitness).frame(maxWidth: 300)
                 } else {
                     WeatherTile(store: weather)
-                    if readinessTime { FitnessTile(store: fitness).frame(maxWidth: 300) }
+                }
+                // While music plays, the cover and controls take the fitness card's place.
+                if music.showsCard {
+                    NowPlayingTile(store: music) { action in
+                        Task { await music.control(action, api: session.api, toast: toast) }
+                    }
+                    .frame(maxWidth: 520)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                } else if night {
+                    DayEndTile(store: fitness).frame(maxWidth: 300)
+                } else if readinessTime {
+                    FitnessTile(store: fitness).frame(maxWidth: 300)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            .animation(.smooth(duration: 0.5), value: music.showsCard)
             .animation(.smooth(duration: 0.6), value: readinessTime)
             .animation(.smooth(duration: 0.6), value: night)
         }
@@ -343,10 +385,19 @@ struct DashboardView: View {
                 Task { await home.refresh(api: session.api) }
             }
         }
-        if let payload = home.state?.automations, !(payload.scenes + payload.scripts).isEmpty {
+        let automations = (home.state?.automations).map { $0.scenes + $0.scripts } ?? []
+        if !automations.isEmpty || music.needsConnect {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(payload.scenes + payload.scripts) { item in
+                    if music.needsConnect {
+                        Button {
+                            Task { await music.connect(api: session.api, toast: toast) }
+                        } label: {
+                            BrickPill(text: "Connect Spotify", icon: "music.note")
+                        }
+                        .buttonStyle(CardPressStyle())
+                    }
+                    ForEach(automations) { item in
                         Button {
                             Task {
                                 do {

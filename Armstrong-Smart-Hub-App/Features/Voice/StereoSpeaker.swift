@@ -62,6 +62,30 @@ nonisolated final class StereoSpeaker: NSObject, URLSessionWebSocketDelegate, @u
         task.send(.string(on ? "duck" : "unduck")) { _ in }
     }
 
+    private var musicWaiters: [CheckedContinuation<Int?, Never>] = []
+
+    /// Sets the stereo's music level: "music=40", "music+15" or "music-15". Answers the new
+    /// level (0-100), or nil if the Pi isn't reachable or doesn't answer within two seconds.
+    func music(_ command: String) async -> Int? {
+        guard let task = lock.withLock({ open ? task : nil }) else { return nil }
+        return await withCheckedContinuation { (c: CheckedContinuation<Int?, Never>) in
+            lock.withLock { musicWaiters.append(c) }
+            task.send(.string(command)) { [weak self] error in
+                if error != nil { self?.answerMusic(nil) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in self?.answerMusic(nil) }
+        }
+    }
+
+    private func answerMusic(_ level: Int?) {
+        let waiters: [CheckedContinuation<Int?, Never>] = lock.withLock {
+            let w = musicWaiters
+            musicWaiters = []
+            return w
+        }
+        waiters.forEach { $0.resume(returning: level) }
+    }
+
     private func connect() {
         let t = session.webSocketTask(with: url)
         lock.withLock { task = t; open = false }
@@ -73,7 +97,15 @@ nonisolated final class StereoSpeaker: NSObject, URLSessionWebSocketDelegate, @u
     private func receive(on t: URLSessionWebSocketTask) {
         t.receive { [weak self] result in
             guard let self else { return }
-            if case .failure = result { self.dropped(t); return }
+            switch result {
+            case .failure:
+                self.dropped(t)
+                return
+            case .success(.string(let text)) where text.hasPrefix("music="):
+                self.answerMusic(Int(text.dropFirst(6)))
+            default:
+                break
+            }
             self.receive(on: t)
         }
     }
