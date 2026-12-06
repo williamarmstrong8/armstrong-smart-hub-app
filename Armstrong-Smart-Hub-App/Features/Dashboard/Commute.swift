@@ -35,6 +35,9 @@ enum Commute {
     static let board = CLLocationCoordinate2D(latitude: 40.730953, longitude: -73.981628) // 1 Av
     static let exit = CLLocationCoordinate2D(latitude: 40.739864, longitude: -73.986599)  // 23 St
 
+    /// Minutes on foot from home to the L at 1 Av, and from 23 St to the office.
+    static let walkToTrain = 4
+    static let walkFromTrain = 4
     /// Minutes from the L platform to the uptown 6 platform at Union Square.
     static let transfer: TimeInterval = 4 * 60
     /// When there's no live time for a leg: the L's ride, and the 6's wait plus its one stop.
@@ -54,13 +57,6 @@ enum Commute {
     /// The lines' colors.
     static let lColor = Color(red: 0.655, green: 0.663, blue: 0.675)
     static let sixColor = Color(red: 0.0, green: 0.576, blue: 0.235)
-
-    /// Minutes on foot between two points: straight line, stretched for the grid, at 80 m a minute.
-    static func walkMinutes(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Int {
-        let meters = CLLocation(latitude: a.latitude, longitude: a.longitude)
-            .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
-        return max(Int((meters * 1.3 / 80).rounded(.up)), 2)
-    }
 }
 
 /// One train on a leg: when it leaves the boarding stop, and when that same train reaches the
@@ -87,8 +83,6 @@ final class CommuteStore {
     /// The addresses last geocoded; looked up again when they change in settings.
     private var geocoded: (String, String)?
 
-    var walkToTrain: Int { Commute.walkMinutes(home, Commute.board) }
-    var walkFromTrain: Int { Commute.walkMinutes(Commute.exit, office) }
 
     /// Every 30 seconds while the card is on screen.
     func run() async {
@@ -178,12 +172,12 @@ final class CommuteStore {
     /// The L trains you can still walk to, and the first one's door-to-door time and arrival:
     /// the L to Union Square, the change, the first 6 after it, and the walk from 23 St.
     func plan(at now: Date) -> (catchable: [LegTrain], total: Int?, arrive: Date?) {
-        let catchable = lTrains.filter { $0.departs >= now.addingTimeInterval(Double(walkToTrain) * 60) }
+        let catchable = lTrains.filter { $0.departs >= now.addingTimeInterval(Double(Commute.walkToTrain) * 60) }
         if let first = catchable.first {
             let atUnionSquare = first.arrives ?? first.departs.addingTimeInterval(Commute.lRide)
             let ready = atUnionSquare.addingTimeInterval(Commute.transfer)
             let at23 = sixTrains.first { $0.departs >= ready }?.arrives ?? ready.addingTimeInterval(Commute.sixLeg)
-            let arrive = at23.addingTimeInterval(Double(walkFromTrain) * 60)
+            let arrive = at23.addingTimeInterval(Double(Commute.walkFromTrain) * 60)
             return (catchable, Int((arrive.timeIntervalSince(now) / 60).rounded(.up)), arrive)
         }
         if let eta = transitETA {
