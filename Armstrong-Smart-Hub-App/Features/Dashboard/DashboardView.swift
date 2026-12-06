@@ -63,10 +63,11 @@ struct DashboardTab: View {
     @State private var link = HubLink.shared
     @State private var sleep = WallSleep()
     @State private var music = NowPlayingStore()
+    @State private var commute = CommuteStore()
 
     var body: some View {
         DashboardView(home: home, habits: habits, weather: weather, pi: pi, fitness: fitness,
-                      calendar: calendar, wake: wake, voice: voice, sleep: sleep, music: music) { await refreshSlow() }
+                      calendar: calendar, wake: wake, voice: voice, sleep: sleep, music: music, commute: commute) { await refreshSlow() }
             // Bedtime: once Jarvis has said goodnight, the wall goes dark. Jarvis waking up (or
             // the iPad being unlocked in the morning) brings it back.
             .onChange(of: voice.presented) { _, up in
@@ -222,13 +223,14 @@ struct DashboardView: View {
     let voice: VoiceAgent
     let sleep: WallSleep
     let music: NowPlayingStore
+    let commute: CommuteStore
     let refresh: () async -> Void
 
     @Environment(AppSession.self) private var session
     @State private var toast = Toast()
     @State private var light: HAEntity?
     @State private var remote: HAEntity?
-    @State private var account = false
+    @State private var settings = false
     @State private var alerts = WallAlertsStore()
 
     var body: some View {
@@ -280,7 +282,15 @@ struct DashboardView: View {
             LightSheet(entityID: e.id, store: home, toast: toast).presentationDetents([.medium, .large])
         }
         .sheet(item: $remote) { e in RemoteSheet(entity: home.entity(e.id) ?? e) }
-        .sheet(isPresented: $account) { SettingsView() }
+        // Holding the weather card: the wall's settings, the card demo and the account.
+        .sheet(isPresented: $settings) {
+            WallSettingsSheet(onKeyChange: { Task { await commute.load() } }) {
+                WallCardDemo(home: home, weather: weather, fitness: fitness, music: music, commute: commute,
+                             calendar: calendar) { e in
+                    Task { await home.toggle(e, api: session.api, toast: toast) }
+                }
+            }
+        }
         // A spoken music command that didn't work ("pause" with nothing playing): say why.
         .onChange(of: voice.musicNotice) { _, message in
             guard let message else { return }
@@ -331,11 +341,15 @@ struct DashboardView: View {
             let night = hour >= 22 || hour < 5
             let readinessTime = hour >= 8 && hour < 22
             HStack(alignment: .top, spacing: Self.spacing) {
-                if night {
-                    ForecastTile(store: weather, now: context.date)
-                } else {
-                    WeatherTile(store: weather)
+                Group {
+                    if night {
+                        ForecastTile(store: weather, now: context.date)
+                    } else {
+                        WeatherTile(store: weather)
+                    }
                 }
+                // Holding the weather opens the wall's settings.
+                .onLongPressGesture(minimumDuration: 1) { settings = true }
                 // While music plays, the square album cover takes the fitness card's place.
                 if music.showsCard {
                     NowPlayingTile(store: music) { action in
@@ -355,8 +369,6 @@ struct DashboardView: View {
             .animation(.smooth(duration: 0.6), value: readinessTime)
             .animation(.smooth(duration: 0.6), value: night)
         }
-        // Holding the cards for two seconds opens account settings (sign out).
-        .onLongPressGesture(minimumDuration: 2) { account = true }
     }
 
     // MARK: Popups
@@ -418,18 +430,25 @@ struct DashboardView: View {
             }
             .scrollClipDisabled()
         }
-        // Lights stacked as wide rows on the left, the next event filling the right half beside them.
+        // Lights stacked as wide rows on the left, the next event filling the right half beside
+        // them. Weekday mornings from 7 to 9 the commute takes the lights' place.
         let lights = home.shownEntities.filter { $0.control == .light }
         HStack(alignment: .top, spacing: Self.spacing) {
-            if home.state == nil {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 180)
-            } else if !lights.isEmpty {
-                WallLightStack(lights: lights) { e in
-                    Task { await home.toggle(e, api: session.api, toast: toast) }
-                } onAdjust: { e in
-                    if e.hasLightControls { light = e }
+            TimelineView(.everyMinute) { context in
+                if Commute.isCommuteTime(context.date) {
+                    CommuteTile(store: commute)
+                        .frame(maxWidth: .infinity)
+                        .transition(.opacity)
+                } else if home.state == nil {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 180)
+                } else if !lights.isEmpty {
+                    WallLightStack(lights: lights) { e in
+                        Task { await home.toggle(e, api: session.api, toast: toast) }
+                    } onAdjust: { e in
+                        if e.hasLightControls { light = e }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
             }
             NextEventTile(calendar: calendar) {
                 Task {

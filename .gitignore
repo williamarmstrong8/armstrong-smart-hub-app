@@ -21,3 +21,6 @@ Armstrong-Smart-Hub-App/Features/Brick/MacPasscode.txt
 
 # The gym key tag's barcode number, shown as the gym pass on Fitness
 Armstrong-Smart-Hub-App/Features/Fitness/GymPass.txt
+
+# The commute card's home and office addresses (one per line), for the iPad wall
+Armstrong-Smart-Hub-App/Features/Dashboard/Commute.txt

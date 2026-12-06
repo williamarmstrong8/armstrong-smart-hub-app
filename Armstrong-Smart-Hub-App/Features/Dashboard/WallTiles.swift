@@ -23,7 +23,7 @@ extension View {
 
 /// A soft card on the wall: its label and an icon across the top and one big answer along the
 /// bottom, all the same height.
-private struct GlanceTile<Content: View, Corner: View>: View {
+struct GlanceTile<Content: View, Corner: View>: View {
     let title: String
     @ViewBuilder var corner: Corner
     @ViewBuilder var content: Content
@@ -52,7 +52,7 @@ private struct GlanceTile<Content: View, Corner: View>: View {
 }
 
 /// One big light value with a short note under it, readable across the room.
-private struct BigValue: View {
+struct BigValue: View {
     let value: String
     var note: String?
     var tint: Color = BrickLook.ink
