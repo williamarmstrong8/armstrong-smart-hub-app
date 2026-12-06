@@ -78,7 +78,9 @@ struct FinanceView: View {
     @ViewBuilder
     private var content: some View {
         if let r = store.response {
-            if !r.configured {
+            // Also when SimpleFIN rejects the saved access URL (token rotated or revoked): pasting a new
+            // setup token here overwrites the Keychain copy, so there's no separate disconnect step.
+            if !r.configured || r.sync?.failureReason?.contains("rejected these credentials") == true {
                 SimpleFinConnectView(syncing: store.syncing) { token in
                     await store.connect(token: token, api: session.api, toast: toast)
                 }

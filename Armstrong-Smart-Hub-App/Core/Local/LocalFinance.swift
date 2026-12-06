@@ -307,14 +307,23 @@ nonisolated enum SimpleFin {
     struct Failure: Error { let message: String; init(_ message: String) { self.message = message } }
 
     /// An access URL as pasted, or the one a setup token claims.
-    static func accessURL(from input: String) async throws -> String {
+    static func accessURL(from raw: String) async throws -> String {
+        // Tolerate what a paste usually drags along: a SIMPLEFIN_ACCESS_URL= prefix, quotes, spaces, line breaks.
+        var input = raw.components(separatedBy: .whitespacesAndNewlines).joined()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'`"))
+        if let r = input.range(of: "https://", options: .caseInsensitive) { input = String(input[r.lowerBound...]) }
+        else if let eq = input.firstIndex(of: "=") , input[..<eq].uppercased().contains("SIMPLEFIN") { input = String(input[input.index(after: eq)...]) }
+        input = input.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`"))
         if input.lowercased().hasPrefix("http") {
             guard let c = URLComponents(string: input), c.user != nil, c.password != nil else {
                 throw Failure("That access URL is missing its credentials.")
             }
             return input
         }
-        let padded = input + String(repeating: "=", count: (4 - input.count % 4) % 4)
+        // Setup tokens are base64; accept the URL-safe alphabet and missing padding too.
+        let b64 = input.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "="))
+        let padded = b64 + String(repeating: "=", count: (4 - b64.count % 4) % 4)
         guard let data = Data(base64Encoded: padded), let claim = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               let url = URL(string: claim), url.scheme == "https" else { throw Failure("That doesn't look like a SimpleFIN setup token.") }
         var request = URLRequest(url: url)
