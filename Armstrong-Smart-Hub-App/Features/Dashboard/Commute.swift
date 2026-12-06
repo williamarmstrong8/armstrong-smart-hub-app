@@ -2,10 +2,10 @@ import CoreLocation
 import MapKit
 import SwiftUI
 
-/// The weekday-morning commute on the wall: walk to the L at 1 Av, ride to 14 St–Union Sq, walk
-/// to the office. Live L departures come from the MTA's realtime feed (it
-/// needs a free key, kept in the Keychain from the wall's settings); the door-to-door time falls
-/// back to Apple Maps' transit estimate when there's no key or no feed.
+/// The weekday-morning commute on the wall: walk to the L at 1 Av, ride to 14 St–Union Sq,
+/// change to the uptown 6 for one stop to 23 St, walk to the office. Live times come from the
+/// MTA's realtime feeds (they need a free key, kept in the Keychain from the wall's settings);
+/// the door-to-door time falls back to Apple Maps' transit estimate when there's no key or feed.
 ///
 /// The two addresses never go in the repo (it's public): they come from the wall's settings, or
 /// from Commute.txt beside this file (gitignored; home on the first line, the office on the second).
@@ -27,16 +27,19 @@ enum Commute {
         return bundled.count > line ? bundled[line] : ""
     }
 
-    /// The L's Manhattan-bound platforms, from the MTA's stops.txt ("N" is toward 8 Av).
-    static let boardStop = "L06N"   // 1 Av
-    static let alightStop = "L03N"  // 14 St–Union Sq
-    static let stations: [CLLocationCoordinate2D] = [
-        .init(latitude: 40.730953, longitude: -73.981628), // 1 Av
-        .init(latitude: 40.732849, longitude: -73.986122), // 3 Av
-        .init(latitude: 40.734789, longitude: -73.990730), // 14 St–Union Sq
-    ]
-    static var board: CLLocationCoordinate2D { stations[0] }
-    static var alight: CLLocationCoordinate2D { stations[2] }
+    /// Platforms from the MTA's stops.txt. On the L "N" is toward 8 Av; on the 6 it's uptown.
+    static let lBoard = "L06N"    // 1 Av
+    static let lAlight = "L03N"   // 14 St–Union Sq
+    static let sixBoard = "635N"  // 14 St–Union Sq (the 4 and 5 stop here too, but not at 23 St)
+    static let sixAlight = "634N" // 23 St
+    static let board = CLLocationCoordinate2D(latitude: 40.730953, longitude: -73.981628) // 1 Av
+    static let exit = CLLocationCoordinate2D(latitude: 40.739864, longitude: -73.986599)  // 23 St
+
+    /// Minutes from the L platform to the uptown 6 platform at Union Square.
+    static let transfer: TimeInterval = 4 * 60
+    /// When there's no live time for a leg: the L's ride, and the 6's wait plus its one stop.
+    static let lRide: TimeInterval = 4 * 60
+    static let sixLeg: TimeInterval = 6 * 60
 
     /// When the wall swaps the lights for the commute: weekdays, 7 to 9 AM.
     static func isCommuteTime(_ date: Date) -> Bool {
@@ -45,10 +48,13 @@ enum Commute {
         return (7..<9).contains(hour) && !cal.isDateInWeekend(date)
     }
 
-    static let feedURL = URL(string: "https://api-endpoint.mta.info/Dataservices/mtagtfsfeeds/nyct%2Fgtfs-l")!
+    static let lFeed = URL(string: "https://api-endpoint.mta.info/Dataservices/mtagtfsfeeds/nyct%2Fgtfs-l")!
+    /// The numbered lines (1–6, S), for the 6.
+    static let sixFeed = URL(string: "https://api-endpoint.mta.info/Dataservices/mtagtfsfeeds/nyct%2Fgtfs")!
     static let keyAccount = "commute.mtaKey"
-    /// L brand grey.
+    /// The lines' colors.
     static let lColor = Color(red: 0.655, green: 0.663, blue: 0.675)
+    static let sixColor = Color(red: 0.0, green: 0.576, blue: 0.235)
 
     /// Minutes on foot between two points: straight line, stretched for the grid, at 80 m a minute.
     static func walkMinutes(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Int {
@@ -58,8 +64,9 @@ enum Commute {
     }
 }
 
-/// One Manhattan-bound L: when it leaves 1 Av, and when that same train reaches Union Square.
-struct LTrain: Equatable, Identifiable {
+/// One train on a leg: when it leaves the boarding stop, and when that same train reaches the
+/// stop you get off at (when the feed says).
+struct LegTrain: Equatable, Identifiable {
     let id: String
     let departs: Date
     let arrives: Date?
@@ -68,12 +75,13 @@ struct LTrain: Equatable, Identifiable {
 @MainActor
 @Observable
 final class CommuteStore {
-    private(set) var trains: [LTrain] = []
+    private(set) var lTrains: [LegTrain] = []
+    private(set) var sixTrains: [LegTrain] = []
     /// Apple Maps' door-to-door transit time, for when there are no live trains.
     private(set) var transitETA: TimeInterval?
     /// The stations until the addresses are geocoded (and if there are none).
     private(set) var home = Commute.board
-    private(set) var office = Commute.alight
+    private(set) var office = Commute.exit
     private(set) var loaded = false
     private(set) var feedError: String?
     var hasKey: Bool { !(Keychain.read(Commute.keyAccount) ?? "").isEmpty }
@@ -82,7 +90,7 @@ final class CommuteStore {
     private var geocoded: (String, String)?
 
     var walkToTrain: Int { Commute.walkMinutes(home, Commute.board) }
-    var walkFromTrain: Int { Commute.walkMinutes(Commute.alight, office) }
+    var walkFromTrain: Int { Commute.walkMinutes(Commute.exit, office) }
 
     /// Every 30 seconds while the card is on screen.
     func run() async {
@@ -105,7 +113,7 @@ final class CommuteStore {
         async let h = Self.locate(addresses.0)
         async let o = Self.locate(addresses.1)
         home = await h ?? Commute.board
-        office = await o ?? Commute.alight
+        office = await o ?? Commute.exit
         geocoded = addresses
     }
 
@@ -131,101 +139,104 @@ final class CommuteStore {
 
     private func loadTrains() async {
         guard let key = Keychain.read(Commute.keyAccount), !key.isEmpty else {
-            trains = []
+            lTrains = []
+            sixTrains = []
             feedError = nil
             return
         }
-        var request = URLRequest(url: Commute.feedURL, timeoutInterval: 15)
+        async let l = Self.leg(Commute.lFeed, key: key, from: Commute.lBoard, to: Commute.lAlight, needsArrival: false)
+        async let six = Self.leg(Commute.sixFeed, key: key, from: Commute.sixBoard, to: Commute.sixAlight, needsArrival: true)
+        let (lResult, sixResult) = await (l, six)
+        switch lResult {
+        case .success(let trains): lTrains = trains; feedError = nil
+        case .failure(let error):
+            if error is CancellationError { return }
+            lTrains = []
+            feedError = (error as? FeedError)?.message ?? "Can't reach the MTA"
+        }
+        // The 6 is a bonus on top of the L: without it the leg is an estimate.
+        sixTrains = (try? sixResult.get()) ?? []
+    }
+
+    private struct FeedError: Error { let message: String }
+
+    private static func leg(_ url: URL, key: String, from: String, to: String, needsArrival: Bool) async -> Result<[LegTrain], Error> {
+        var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue(key, forHTTPHeaderField: "x-api-key")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                feedError = http.statusCode == 403 ? "The MTA turned down the key" : "MTA feed error \(http.statusCode)"
-                trains = []
-                return
+                throw FeedError(message: http.statusCode == 403 ? "The MTA turned down the key" : "MTA feed error \(http.statusCode)")
             }
             let now = Date.now
-            trains = GTFSRealtime.trips(data)
-                .compactMap { trip -> LTrain? in
-                    guard let board = trip.stops[Commute.boardStop], board > now.addingTimeInterval(-60) else { return nil }
-                    return LTrain(id: trip.id, departs: board, arrives: trip.stops[Commute.alightStop])
+            let trains = GTFSRealtime.trips(data)
+                .compactMap { trip -> LegTrain? in
+                    guard let board = trip.stops[from], board > now.addingTimeInterval(-60) else { return nil }
+                    let arrive = trip.stops[to]
+                    // At Union Square the 4 and 5 share the platform but run express past 23 St.
+                    if needsArrival, arrive == nil { return nil }
+                    return LegTrain(id: trip.id, departs: board, arrives: arrive)
                 }
                 .sorted { $0.departs < $1.departs }
-            feedError = nil
-        } catch is CancellationError {
+            return .success(trains)
         } catch {
-            feedError = "Can't reach the MTA"
+            return .failure(error)
         }
     }
 
-    /// The trains you can still walk to, the first one's door-to-door time, and when to leave.
-    func plan(at now: Date) -> (catchable: [LTrain], total: Int?, leaveIn: Int?, arrive: Date?) {
-        let catchable = trains.filter { $0.departs >= now.addingTimeInterval(Double(walkToTrain) * 60) }
+    /// The L trains you can still walk to, and the first one's door-to-door time and arrival:
+    /// the L to Union Square, the change, the first 6 after it, and the walk from 23 St.
+    func plan(at now: Date) -> (catchable: [LegTrain], total: Int?, arrive: Date?) {
+        let catchable = lTrains.filter { $0.departs >= now.addingTimeInterval(Double(walkToTrain) * 60) }
         if let first = catchable.first {
-            let atStation = first.arrives ?? first.departs.addingTimeInterval(4 * 60)
-            let arrive = atStation.addingTimeInterval(Double(walkFromTrain) * 60)
-            let total = Int((arrive.timeIntervalSince(now) / 60).rounded(.up))
-            let leave = Int((first.departs.timeIntervalSince(now) / 60 - Double(walkToTrain)).rounded(.down))
-            return (catchable, total, max(leave, 0), arrive)
+            let atUnionSquare = first.arrives ?? first.departs.addingTimeInterval(Commute.lRide)
+            let ready = atUnionSquare.addingTimeInterval(Commute.transfer)
+            let at23 = sixTrains.first { $0.departs >= ready }?.arrives ?? ready.addingTimeInterval(Commute.sixLeg)
+            let arrive = at23.addingTimeInterval(Double(walkFromTrain) * 60)
+            return (catchable, Int((arrive.timeIntervalSince(now) / 60).rounded(.up)), arrive)
         }
         if let eta = transitETA {
-            return ([], Int((eta / 60).rounded(.up)), nil, now.addingTimeInterval(eta))
+            return ([], Int((eta / 60).rounded(.up)), now.addingTimeInterval(eta))
         }
-        return ([], nil, nil, nil)
+        return ([], nil, nil)
     }
 }
 
 // MARK: Card
 
-/// "To work": the door-to-door minutes big, when to leave and when you'd be in, the next few
-/// L trains from 1 Av, and a small map of the way.
+/// "To work": the door-to-door minutes big, when you'd be in under it, then the next three L
+/// trains from 1 Av.
 struct CommuteTile: View {
     let store: CommuteStore
-    @Environment(\.wallCardHeight) private var height
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             let plan = store.plan(at: context.date)
-            HStack(spacing: 18) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        BrickCaps(text: "To work").foregroundStyle(BrickLook.soft)
-                        Spacer(minLength: 8)
-                        LBullet(size: 30)
-                    }
-                    .frame(height: 36)
-                    Spacer(minLength: 10)
-                    BigValue(value: plan.total.map { "\($0) min" } ?? "–", note: note(plan))
-                    Spacer(minLength: 14)
+            GlanceTile(title: "To work") {
+                HStack(spacing: 6) {
+                    LineBullet(line: "L", color: Commute.lColor)
+                    LineBullet(line: "6", color: Commute.sixColor)
+                }
+            } content: {
+                VStack(alignment: .leading, spacing: 18) {
+                    BigValue(value: plan.total.map { "\($0) min" } ?? "–", note: note(plan.arrive))
                     trainsRow(plan.catchable, now: context.date)
                 }
-                CommuteMap(home: store.home, office: store.office)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: BrickLook.cardRadius - 8, style: .continuous))
             }
-            .padding(.leading, 22)
-            .padding(.vertical, 16)
-            .padding(.trailing, 12)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .background(BrickLook.card, in: RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
-            .foregroundStyle(BrickLook.ink)
         }
         .task { await store.run() }
     }
 
-    private func note(_ plan: (catchable: [LTrain], total: Int?, leaveIn: Int?, arrive: Date?)) -> String {
-        guard let arrive = plan.arrive else { return store.loaded ? "No trip right now" : "Finding the way" }
-        let inBy = "In by \(arrive.formatted(date: .omitted, time: .shortened))"
-        guard let leave = plan.leaveIn else { return inBy }
-        return leave <= 0 ? "Leave now · \(inBy)" : "Leave in \(leave) min · \(inBy)"
+    private func note(_ arrive: Date?) -> String {
+        guard let arrive else { return store.loaded ? "No trip right now" : "Finding the way" }
+        return "In by \(arrive.formatted(date: .omitted, time: .shortened))"
     }
 
     @ViewBuilder
-    private func trainsRow(_ trains: [LTrain], now: Date) -> some View {
+    private func trainsRow(_ trains: [LegTrain], now: Date) -> some View {
         if !trains.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("1 Av")
+                Text("Next L")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(BrickLook.soft)
                 Text(trains.prefix(3).map { "\(max(Int($0.departs.timeIntervalSince(now) / 60), 0))" }.joined(separator: " · ") + " min")
@@ -244,50 +255,18 @@ struct CommuteTile: View {
     }
 }
 
-/// The L's round grey bullet.
-struct LBullet: View {
-    var size: CGFloat = 28
+/// A subway line's round bullet.
+struct LineBullet: View {
+    let line: String
+    let color: Color
+    var size: CGFloat = 30
     var body: some View {
-        Text("L")
+        Text(line)
             .font(.system(size: size * 0.6, weight: .bold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(Commute.lColor, in: .circle)
-            .accessibilityLabel("L train")
-    }
-}
-
-/// Home, the walk to 1 Av, the L along 14th Street, and the walk up to the office. Flat, quiet
-/// and not touchable: it's a picture of the way, not a map to use.
-struct CommuteMap: View {
-    let home: CLLocationCoordinate2D
-    let office: CLLocationCoordinate2D
-
-    var body: some View {
-        Map(initialPosition: .automatic, interactionModes: []) {
-            MapPolyline(coordinates: [home, Commute.board])
-                .stroke(Color.gray, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [2, 6]))
-            MapPolyline(coordinates: Commute.stations)
-                .stroke(Commute.lColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-            MapPolyline(coordinates: [Commute.alight, office])
-                .stroke(Color.gray, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [2, 6]))
-            Annotation("", coordinate: home) { dot(.house) }
-            Annotation("", coordinate: office) { dot(.office) }
-        }
-        .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll, showsTraffic: false))
-        .allowsHitTesting(false)
-        .id("\(home.latitude),\(office.latitude)") // re-fit once the addresses are geocoded
-    }
-
-    private enum Pin { case house, office }
-
-    private func dot(_ pin: Pin) -> some View {
-        Image(systemName: pin == .house ? "house.fill" : "building.2.fill")
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 26, height: 26)
-            .background(BrickLook.ink, in: .circle)
-            .overlay(Circle().strokeBorder(.white, lineWidth: 2))
+            .background(color, in: .circle)
+            .accessibilityLabel("\(line) train")
     }
 }
 

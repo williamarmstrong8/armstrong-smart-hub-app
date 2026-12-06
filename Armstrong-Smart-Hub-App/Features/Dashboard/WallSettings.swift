@@ -41,7 +41,7 @@ struct WallSettingsSheet<Demo: View>: View {
                 } header: {
                     Text("Commute")
                 } footer: {
-                    Text("Weekdays from 7 to 9 AM the commute takes the lights' place. A free key from api.mta.info adds live L times from 1 Av; without one the card shows Apple Maps' transit time.")
+                    Text("Weekdays from 7 to 9 AM the commute takes the lights' place. A free key from api.mta.info adds live L and 6 times; without one the card shows Apple Maps' transit time.")
                 }
 
                 Section {
