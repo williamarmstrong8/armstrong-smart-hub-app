@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The weekday-morning commute on the wall: walk to the L at 1 Av, ride to 14 St–Union Sq,
 /// change to the uptown 6 for one stop to 23 St, walk to the office. Live times come from the
-/// MTA's realtime feeds (they need a free key, kept in the Keychain from the wall's settings);
-/// the door-to-door time falls back to Apple Maps' transit estimate when there's no key or feed.
+/// MTA's realtime feeds (open, no key); the door-to-door time falls back to Apple Maps' transit
+/// estimate when the feed can't be reached.
 ///
 /// The two addresses never go in the repo (it's public): they come from the wall's settings, or
 /// from Commute.txt beside this file (gitignored; home on the first line, the office on the second).
@@ -48,10 +48,9 @@ enum Commute {
         return (7..<9).contains(hour) && !cal.isDateInWeekend(date)
     }
 
-    static let lFeed = URL(string: "https://api-endpoint.mta.info/Dataservices/mtagtfsfeeds/nyct%2Fgtfs-l")!
+    static let lFeed = URL(string: "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-l")!
     /// The numbered lines (1–6, S), for the 6.
-    static let sixFeed = URL(string: "https://api-endpoint.mta.info/Dataservices/mtagtfsfeeds/nyct%2Fgtfs")!
-    static let keyAccount = "commute.mtaKey"
+    static let sixFeed = URL(string: "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs")!
     /// The lines' colors.
     static let lColor = Color(red: 0.655, green: 0.663, blue: 0.675)
     static let sixColor = Color(red: 0.0, green: 0.576, blue: 0.235)
@@ -84,7 +83,6 @@ final class CommuteStore {
     private(set) var office = Commute.exit
     private(set) var loaded = false
     private(set) var feedError: String?
-    var hasKey: Bool { !(Keychain.read(Commute.keyAccount) ?? "").isEmpty }
 
     /// The addresses last geocoded; looked up again when they change in settings.
     private var geocoded: (String, String)?
@@ -138,14 +136,8 @@ final class CommuteStore {
     }
 
     private func loadTrains() async {
-        guard let key = Keychain.read(Commute.keyAccount), !key.isEmpty else {
-            lTrains = []
-            sixTrains = []
-            feedError = nil
-            return
-        }
-        async let l = Self.leg(Commute.lFeed, key: key, from: Commute.lBoard, to: Commute.lAlight, needsArrival: false)
-        async let six = Self.leg(Commute.sixFeed, key: key, from: Commute.sixBoard, to: Commute.sixAlight, needsArrival: true)
+        async let l = Self.leg(Commute.lFeed, from: Commute.lBoard, to: Commute.lAlight, needsArrival: false)
+        async let six = Self.leg(Commute.sixFeed, from: Commute.sixBoard, to: Commute.sixAlight, needsArrival: true)
         let (lResult, sixResult) = await (l, six)
         switch lResult {
         case .success(let trains): lTrains = trains; feedError = nil
@@ -160,13 +152,12 @@ final class CommuteStore {
 
     private struct FeedError: Error { let message: String }
 
-    private static func leg(_ url: URL, key: String, from: String, to: String, needsArrival: Bool) async -> Result<[LegTrain], Error> {
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue(key, forHTTPHeaderField: "x-api-key")
+    private static func leg(_ url: URL, from: String, to: String, needsArrival: Bool) async -> Result<[LegTrain], Error> {
+        let request = URLRequest(url: url, timeoutInterval: 15)
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                throw FeedError(message: http.statusCode == 403 ? "The MTA turned down the key" : "MTA feed error \(http.statusCode)")
+                throw FeedError(message: "MTA feed error \(http.statusCode)")
             }
             let now = Date.now
             let trains = GTFSRealtime.trips(data)
@@ -246,7 +237,7 @@ struct CommuteTile: View {
                     .minimumScaleFactor(0.7)
             }
         } else {
-            Text(store.hasKey ? (store.feedError ?? "No L trains listed") : "Add an MTA key for live L times")
+            Text(store.feedError ?? (store.loaded ? "No L trains listed" : "Checking the L"))
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(BrickLook.soft)
                 .lineLimit(1)

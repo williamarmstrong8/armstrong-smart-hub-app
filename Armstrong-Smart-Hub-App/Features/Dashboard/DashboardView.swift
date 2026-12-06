@@ -284,7 +284,7 @@ struct DashboardView: View {
         .sheet(item: $remote) { e in RemoteSheet(entity: home.entity(e.id) ?? e) }
         // Holding the weather card: the wall's settings, the card demo and the account.
         .sheet(isPresented: $settings) {
-            WallSettingsSheet(onKeyChange: { Task { await commute.load() } }) {
+            WallSettingsSheet(onAddressChange: { Task { await commute.load() } }) {
                 WallCardDemo(home: home, weather: weather, fitness: fitness, music: music, commute: commute,
                              calendar: calendar) { e in
                     Task { await home.toggle(e, api: session.api, toast: toast) }

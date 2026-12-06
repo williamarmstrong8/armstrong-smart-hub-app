@@ -1,14 +1,13 @@
 import SwiftUI
 
-/// The wall's own settings, from holding the weather card: the card demo, the commute's MTA key,
+/// The wall's own settings, from holding the weather card: the card demo, the commute's addresses,
 /// and the account (sign out).
 struct WallSettingsSheet<Demo: View>: View {
-    /// The addresses or the key changed: reload the commute.
-    let onKeyChange: () -> Void
+    /// The addresses changed: reload the commute.
+    let onAddressChange: () -> Void
     @ViewBuilder let demo: () -> Demo
 
     @Environment(\.dismiss) private var dismiss
-    @State private var key = Keychain.read(Commute.keyAccount) ?? ""
     @State private var home = Commute.homeAddress
     @State private var office = Commute.officeAddress
     @State private var showingDemo = false
@@ -34,14 +33,10 @@ struct WallSettingsSheet<Demo: View>: View {
                     TextField("Office address", text: $office)
                         .textContentType(.fullStreetAddress)
                         .onSubmit(save)
-                    SecureField("MTA API key", text: $key)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onSubmit(save)
                 } header: {
                     Text("Commute")
                 } footer: {
-                    Text("Weekdays from 7 to 9 AM the commute takes the lights' place. A free key from api.mta.info adds live L and 6 times; without one the card shows Apple Maps' transit time.")
+                    Text("Weekdays from 7 to 9 AM the commute takes the lights' place. Live L and 6 times come from the MTA's open feeds.")
                 }
 
                 Section {
@@ -74,13 +69,7 @@ struct WallSettingsSheet<Demo: View>: View {
                 changed = true
             }
         }
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed != (Keychain.read(Commute.keyAccount) ?? "") else {
-            if changed { onKeyChange() }
-            return
-        }
-        if trimmed.isEmpty { Keychain.delete(Commute.keyAccount) } else { Keychain.write(trimmed, for: Commute.keyAccount) }
-        onKeyChange()
+        if changed { onAddressChange() }
     }
 }
 
