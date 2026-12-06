@@ -340,6 +340,8 @@ struct DashboardView: View {
                 if music.showsCard {
                     NowPlayingTile(store: music) { action in
                         Task { await music.control(action, api: session.api, toast: toast) }
+                    } onReconnect: {
+                        Task { await music.connect(api: session.api, toast: toast) }
                     }
                     .frame(maxWidth: 300)
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))

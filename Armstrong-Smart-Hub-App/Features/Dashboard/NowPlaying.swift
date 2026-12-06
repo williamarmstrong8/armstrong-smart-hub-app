@@ -151,27 +151,39 @@ final class NowPlayingStore {
 // MARK: The card
 
 /// Stands in for the fitness card while music plays: just the album cover, filling the card.
-/// Tap to pause or play.
+/// Tap to pause or play; hold for Reconnect Spotify.
+///
+/// The card's plain background sets its size and the cover only fills it (as an overlay):
+/// a scaled-to-fill image would otherwise make the card at least as wide as it is tall,
+/// wider than the fitness card's slot, and spill over the weather card beside it.
 struct NowPlayingTile: View {
     let store: NowPlayingStore
     let onControl: (String) -> Void
+    let onReconnect: () -> Void
     @Environment(\.wallCardHeight) private var height
 
     var body: some View {
         if let p = store.playing {
-            AsyncImage(url: p.image.flatMap(URL.init(string:))) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                BrickLook.card.overlay { Image(systemName: "music.note").font(.system(size: 40)).foregroundStyle(BrickLook.soft) }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .clipShape(RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
-            .opacity(p.isPlaying ? 1 : 0.55)
-            .animation(.easeOut(duration: 0.3), value: p.isPlaying)
-            .contentShape(RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
-            .onTapGesture { onControl(p.isPlaying ? "pause" : "play") }
-            .accessibilityLabel("\(p.title) by \(p.subtitle)")
+            let shape = RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous)
+            BrickLook.card
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .overlay {
+                    AsyncImage(url: p.image.flatMap(URL.init(string:))) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Image(systemName: "music.note").font(.system(size: 40)).foregroundStyle(BrickLook.soft)
+                    }
+                }
+                .clipShape(shape)
+                .opacity(p.isPlaying ? 1 : 0.55)
+                .animation(.easeOut(duration: 0.3), value: p.isPlaying)
+                .contentShape(shape)
+                .onTapGesture { onControl(p.isPlaying ? "pause" : "play") }
+                .contextMenu {
+                    Button("Reconnect Spotify", systemImage: "arrow.triangle.2.circlepath", action: onReconnect)
+                }
+                .accessibilityLabel("\(p.title) by \(p.subtitle)")
         }
     }
 }
