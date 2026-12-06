@@ -194,6 +194,10 @@ struct PiStatus: Decodable, Equatable, Sendable {
     let available: Bool
     let reason: String?
     let host: String?
+    /// "Pi 5 · Server", "Pi 4 · Stereo".
+    let name: String?
+    /// "Raspberry Pi 5 Model B Rev 1.0".
+    let model: String?
     let temperature: Double?
     let load: [Double]?
     let cores: Int?
@@ -206,9 +210,12 @@ struct PiStatus: Decodable, Equatable, Sendable {
     let dockerError: String?
     /// Uptime Kuma's monitors; nil when the hub can't read Kuma.
     let services: [PiService]?
+    /// The Pi 4 stereo box, on the Pi 5's status. Kept in an array so the struct can hold itself.
+    private let audioBox: [PiStatus]
+    var audio: PiStatus? { audioBox.first }
 
     private enum Keys: String, CodingKey {
-        case available, reason, host, temperature, load, cores, memory, swap, disk, uptimeSeconds, hubUptimeSeconds, containers, dockerError, services
+        case available, reason, host, name, model, temperature, load, cores, memory, swap, disk, uptimeSeconds, hubUptimeSeconds, containers, dockerError, services, audio
     }
     private struct MB: Decodable { let usedMB: Double; let totalMB: Double }
     private struct GB: Decodable { let usedGB: Double; let totalGB: Double }
@@ -218,6 +225,8 @@ struct PiStatus: Decodable, Equatable, Sendable {
         available = try c.decode(Bool.self, forKey: .available)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         host = try c.decodeIfPresent(String.self, forKey: .host)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
         temperature = try c.decodeIfPresent(Double.self, forKey: .temperature)
         load = try c.decodeIfPresent([Double].self, forKey: .load)
         cores = try c.decodeIfPresent(Int.self, forKey: .cores)
@@ -229,6 +238,20 @@ struct PiStatus: Decodable, Equatable, Sendable {
         containers = try c.decodeIfPresent([PiContainer].self, forKey: .containers)
         dockerError = try c.decodeIfPresent(String.self, forKey: .dockerError)
         services = try c.decodeIfPresent([PiService].self, forKey: .services)
+        if let a = try? c.decodeIfPresent(PiStatus.self, forKey: .audio) { audioBox = [a] } else { audioBox = [] }
+    }
+
+    /// Pi 4 (stereo) or Pi 5 (server), from the model, else the name.
+    var isPi4: Bool { (model ?? name ?? "").contains("Pi 4") || (host ?? "").hasSuffix("pi-4") }
+    var boardImage: String { isPi4 ? "Pi4Board" : "Pi5Board" }
+    var title: String { name ?? (isPi4 ? "Pi 4 · Stereo" : "Pi 5 · Server") }
+    /// What's wrong on the stereo Pi, for Home's one line; nil when it's fine or not reported.
+    var audioProblem: String? {
+        guard let a = audio else { return nil }
+        if !a.available { return "Can't reach the Pi 4" }
+        let down = (a.services ?? []).filter { !$0.up }
+        if let s = down.first { return down.count == 1 ? "\(s.name) is down on the Pi 4" : "\(down.count) services down on the Pi 4" }
+        return nil
     }
 
     var running: Int { containers?.filter(\.running).count ?? 0 }

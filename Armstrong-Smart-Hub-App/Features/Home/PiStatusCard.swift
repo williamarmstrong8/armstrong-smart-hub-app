@@ -29,12 +29,14 @@ struct PiStatusCard: View {
     }
 
     private var downServices: [PiService] { (status.services ?? []).filter { !$0.up } }
-    private var healthy: Bool { !unreachable && downServices.isEmpty && status.troubled.isEmpty }
+    private var healthy: Bool { !unreachable && downServices.isEmpty && status.troubled.isEmpty && status.audioProblem == nil }
 
     private var headline: String {
         if unreachable { return "Can't reach the Pi" }
         if let s = downServices.first { return downServices.count == 1 ? "\(s.name) is down" : "\(downServices.count) services down" }
         if let c = status.troubled.first { return status.troubled.count == 1 ? "\(c.name) needs a look" : "\(status.troubled.count) containers need a look" }
+        if let p = status.audioProblem { return p }
+        if status.audio?.available == true { return "Both Pis · all good" }
         if let n = status.services?.count, n > 0 { return "Raspberry Pi · all \(n) services up" }
         return "Raspberry Pi"
     }

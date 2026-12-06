@@ -422,6 +422,7 @@ struct PiPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             if let s = store.status, s.available {
+                PiHeading(pi: s)
                 PiStats(pi: s)
                 if let error = s.dockerError { ErrorBanner(message: "Docker: \(error)") }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
@@ -433,6 +434,27 @@ struct PiPanel: View {
                 }
                 Text("Rebooting the Pi itself needs sudo, so it isn't offered here.")
                     .font(.footnote).foregroundStyle(BrickLook.soft)
+                if let a = s.audio {
+                    Divider().padding(.vertical, 4)
+                    PiHeading(pi: a)
+                    if a.available {
+                        PiStats(pi: a)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
+                            ForEach(a.services ?? []) { v in
+                                HStack(spacing: 12) {
+                                    Circle().fill(v.up ? Color.green : Color.red).frame(width: 10, height: 10)
+                                    Text(v.name).font(.system(size: 17, weight: .medium)).lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    Text(v.up ? "Running" : "Stopped").font(.system(size: 13)).foregroundStyle(BrickLook.soft)
+                                }
+                                .padding(16)
+                                .background(BrickLook.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            }
+                        }
+                    } else {
+                        Text(a.reason ?? "Can't reach the Pi 4.").font(.callout).foregroundStyle(BrickLook.soft)
+                    }
+                }
             } else if let s = store.status {
                 MessageView(title: "Can't see the Pi", systemImage: "server.rack", message: s.reason)
             } else if let error = store.error {
@@ -456,6 +478,21 @@ struct PiPanel: View {
             if pending?.action == .stop { Text("It stays off until you start it again.") }
         }
         .toast(toast)
+    }
+}
+
+/// The board's picture beside its name ("Pi 5 · Server") and model.
+struct PiHeading: View {
+    let pi: PiStatus
+
+    var body: some View {
+        HStack(spacing: 20) {
+            Image(pi.boardImage).resizable().scaledToFit().frame(width: 150).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(pi.title).font(.system(size: 28, weight: .light))
+                if let m = pi.model ?? pi.host { Text(m).font(.footnote).foregroundStyle(.secondary) }
+            }
+        }
     }
 }
 

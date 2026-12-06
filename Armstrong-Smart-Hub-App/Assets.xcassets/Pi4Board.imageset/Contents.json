@@ -1,0 +1,13 @@
+{
+  "images": [
+    {
+      "filename": "pi4-board.png",
+      "idiom": "universal",
+      "scale": "3x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

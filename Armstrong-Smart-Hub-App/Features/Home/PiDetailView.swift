@@ -5,6 +5,8 @@ import SwiftUI
 struct PiDetailView: View {
     let pi: PiStore
     @Environment(AppSession.self) private var session
+    /// false: the Pi 5 server; true: the Pi 4 stereo.
+    @State private var showAudio = false
 
     var body: some View {
         ScrollView {
@@ -12,13 +14,26 @@ struct PiDetailView: View {
                 // The numbers the phone kept would look current, so they stay hidden.
                 MessageView(title: "Can't reach the Pi", systemImage: "wifi.exclamationmark",
                             message: unreachableMessage)
-            } else if let s = pi.status, s.available {
+            } else if let main = pi.status, main.available {
                 VStack(alignment: .leading, spacing: HubLayout.sectionGap) {
-                    header(s)
-                    rings(s)
-                    bars(s)
-                    containers(s)
-                    services(s)
+                    if main.audio != nil {
+                        Picker("Pi", selection: $showAudio) {
+                            Text("Pi 5 · Server").tag(false)
+                            Text("Pi 4 · Stereo").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    if showAudio, let a = main.audio {
+                        if a.available {
+                            page(a)
+                        } else {
+                            header(a)
+                            MessageView(title: "Can't reach the Pi 4", systemImage: "hifispeaker",
+                                        message: a.reason ?? "The hub on the Pi 5 can't reach the stereo Pi.")
+                        }
+                    } else {
+                        page(main)
+                    }
                 }
                 .padding(.horizontal, HubLayout.gutter)
                 .padding(.vertical, 12)
@@ -42,12 +57,22 @@ struct PiDetailView: View {
             + "Check that Tailscale is connected on this phone and on the Pi."
     }
 
+    @ViewBuilder
+    private func page(_ s: PiStatus) -> some View {
+        header(s)
+        rings(s)
+        bars(s)
+        containers(s)
+        services(s)
+    }
+
     private func header(_ s: PiStatus) -> some View {
         VStack(spacing: 6) {
-            Text(s.host ?? "Raspberry Pi").font(.system(size: 34, weight: .light))
-            if let up = s.uptimeSeconds {
-                Text("Up \(PiStatusCard.duration(up))").font(.subheadline).foregroundStyle(BrickLook.soft)
-            }
+            Image(s.boardImage).resizable().scaledToFit().frame(maxWidth: 300)
+                .padding(.bottom, 6).accessibilityHidden(true)
+            Text(s.title).font(.system(size: 34, weight: .light))
+            Text([s.host, s.uptimeSeconds.map { "up \(PiStatusCard.duration($0))" }].compactMap { $0 }.joined(separator: " · "))
+                .font(.subheadline).foregroundStyle(BrickLook.soft)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 8)
