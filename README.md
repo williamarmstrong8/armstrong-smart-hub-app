@@ -65,7 +65,15 @@ FF and REW, or tap the window to play or pause; the round buttons under it do th
 The hub holds the Spotify link (`/api/mobile/spotify`, `/now`, `/control`, `/connect`, and the sign-in callback at
 `/api/spotify/callback`); the phone never sees a Spotify token. Spotify has no podcast history, so the hub logs an
 episode whenever the app sees it playing, and the mix counts those plus recently-played tracks. Controls need
-Spotify Premium and a device with Spotify open.
+Spotify Premium.
+
+With no Spotify app open anywhere, "play X" (or Play) still works: the audio Pi runs its own Spotify client,
+Spotify's Web Playback SDK in headless Chromium (`stereo-pi/spotify-player`, service `spotify-stereo` on :8094).
+When the hub can't see the "Stereo" speaker it pushes that player an access token, waits for "Stereo" to appear,
+and plays there; it also pushes each refreshed token so the player stays signed in. The hub and the Pi share
+`STEREO_PLAYER_SECRET` (hub `.env`, Pi `/etc/spotify-stereo.env`). Spotify must be connected with the
+`streaming` scope (connect it again on the iPad if it was connected before that scope was added). librespot was
+tried first and dropped: Spotify kept refusing its audio keys.
 
 The Walkman is a Sony WM-41, photo by Dillan Payne,
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), via

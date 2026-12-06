@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Stereo</title></head>
+<body>
+<pre id="log"></pre>
+<script>
+// The "Stereo" Spotify Connect speaker: Spotify's own Web Playback SDK running in
+// headless Chromium on the audio Pi. The hub pushes access tokens to server.py;
+// this page reads the newest one from it and tells it when Spotify is ready.
+const log = (m) => {
+  const line = new Date().toISOString() + " " + m;
+  document.getElementById("log").textContent = line + "\n" + document.getElementById("log").textContent.slice(0, 4000);
+  fetch("/event", { method: "POST", body: JSON.stringify({ log: m }) }).catch(() => {});
+};
+
+/** Waits for a token the hub pushed that's good for at least another minute. */
+async function freshToken() {
+  for (;;) {
+    try {
+      const r = await fetch("/token", { cache: "no-store" });
+      if (r.ok) {
+        const t = await r.json();
+        if (t.token && t.expiresAt - Date.now() > 60_000) return t.token;
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
+window.onSpotifyWebPlaybackSDKReady = async () => {
+  await freshToken();
+  const player = new Spotify.Player({
+    name: "Stereo",
+    getOAuthToken: (cb) => { freshToken().then(cb); },
+    volume: 1.0,
+  });
+  const report = (body) => fetch("/device", { method: "POST", body: JSON.stringify(body) }).catch(() => {});
+  player.addListener("ready", ({ device_id }) => { log("ready " + device_id); report({ deviceId: device_id }); });
+  player.addListener("not_ready", ({ device_id }) => { log("not ready " + device_id); report({ deviceId: null }); });
+  player.addListener("initialization_error", ({ message }) => log("init error: " + message));
+  player.addListener("authentication_error", ({ message }) => { log("auth error: " + message); report({ deviceId: null, error: message }); });
+  player.addListener("account_error", ({ message }) => { log("account error: " + message); report({ deviceId: null, error: message }); });
+  player.addListener("playback_error", ({ message }) => log("playback error: " + message));
+  player.addListener("autoplay_failed", () => log("autoplay failed"));
+  const ok = await player.connect();
+  log("connect " + ok);
+  // If Spotify drops us (auth expired with no new token yet, network blip), start over.
+  player.addListener("not_ready", () => setTimeout(() => location.reload(), 5000));
+  player.addListener("authentication_error", () => setTimeout(() => location.reload(), 5000));
+};
+</script>
+<script src="https://sdk.scdn.co/spotify-player.js"></script>
+</body>
+</html>
