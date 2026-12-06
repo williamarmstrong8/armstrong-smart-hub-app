@@ -338,7 +338,7 @@ struct DashboardView: View {
                     NowPlayingTile(store: music) { action in
                         Task { await music.control(action, api: session.api, toast: toast) }
                     }
-                    .frame(maxWidth: 520)
+                    .frame(maxWidth: 300)
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 } else if night {
                     DayEndTile(store: fitness).frame(maxWidth: 300)

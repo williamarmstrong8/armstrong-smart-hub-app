@@ -150,8 +150,8 @@ final class NowPlayingStore {
 
 // MARK: The card
 
-/// Stands in for the fitness card while music plays: the album cover, the song, a progress
-/// line and back / play-pause / next.
+/// Stands in for the fitness card while music plays: just the album cover, filling the card.
+/// Tap to pause or play.
 struct NowPlayingTile: View {
     let store: NowPlayingStore
     let onControl: (String) -> Void
@@ -159,58 +159,20 @@ struct NowPlayingTile: View {
 
     var body: some View {
         if let p = store.playing {
-            HStack(spacing: 20) {
-                AlbumArt(url: p.image, size: height - 40)
-                VStack(alignment: .leading, spacing: 0) {
-                    BrickCaps(text: p.isPlaying ? "Now playing" : "Paused")
-                        .foregroundStyle(BrickLook.soft)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(p.title)
-                        .font(.system(size: 30, weight: .regular))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.6)
-                    Text(p.subtitle)
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(BrickLook.soft)
-                        .lineLimit(1)
-                    Spacer(minLength: 10)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Capsule().fill(BrickLook.track)
-                            .frame(height: 4)
-                            .overlay(alignment: .leading) {
-                                GeometryReader { g in
-                                    Capsule().fill(BrickLook.ink).frame(width: g.size.width * p.progress(at: context.date))
-                                }
-                            }
-                    }
-                    .frame(height: 4)
-                    Spacer(minLength: 10)
-                    HStack(spacing: 34) {
-                        button("backward.fill", size: 22) { onControl("previous") }
-                        button(p.isPlaying ? "pause.fill" : "play.fill", size: 30) { onControl(p.isPlaying ? "pause" : "play") }
-                        button("forward.fill", size: 22) { onControl("next") }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
+            AsyncImage(url: p.image.flatMap(URL.init(string:))) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                BrickLook.card.overlay { Image(systemName: "music.note").font(.system(size: 40)).foregroundStyle(BrickLook.soft) }
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background(BrickLook.card, in: RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
-            .foregroundStyle(BrickLook.ink)
+            .clipShape(RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
+            .opacity(p.isPlaying ? 1 : 0.55)
+            .animation(.easeOut(duration: 0.3), value: p.isPlaying)
+            .contentShape(RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
+            .onTapGesture { onControl(p.isPlaying ? "pause" : "play") }
+            .accessibilityLabel("\(p.title) by \(p.subtitle)")
         }
-    }
-
-    private func button(_ icon: String, size: CGFloat, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: size))
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 52, height: 44)
-                .contentShape(.rect)
-        }
-        .buttonStyle(CardPressStyle())
     }
 }
 
