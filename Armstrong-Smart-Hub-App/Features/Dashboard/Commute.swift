@@ -38,8 +38,9 @@ enum Commute {
     /// Minutes on foot from home to the L at 1 Av, and from 23 St to the office.
     static let walkToTrain = 4
     static let walkFromTrain = 4
-    /// Minutes from the L platform to the uptown 6 platform at Union Square.
-    static let transfer: TimeInterval = 4 * 60
+    /// The walk from the L platform to the uptown 6 platform at Union Square. The wait for the
+    /// next 6 comes on top, from its live times.
+    static let transfer: TimeInterval = 3 * 60
     /// When there's no live time for a leg: the L's ride, and the 6's wait plus its one stop.
     static let lRide: TimeInterval = 4 * 60
     static let sixLeg: TimeInterval = 6 * 60
