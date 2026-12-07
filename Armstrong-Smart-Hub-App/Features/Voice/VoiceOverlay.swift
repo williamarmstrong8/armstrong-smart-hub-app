@@ -186,7 +186,7 @@ private struct Captions: View {
 }
 
 /// While Jev has guessed the screen but the data is still coming.
-private struct PlaceholderCard: View {
+struct PlaceholderCard: View {
     let kind: VoiceView.Kind
     @State private var shimmer = false
 
@@ -284,7 +284,7 @@ struct CardHeader: View {
     }
 }
 
-private struct NoticePill: View {
+struct NoticePill: View {
     let text: String
 
     var body: some View {

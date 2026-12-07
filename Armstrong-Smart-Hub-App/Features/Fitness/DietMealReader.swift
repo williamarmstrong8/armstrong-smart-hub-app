@@ -92,9 +92,12 @@ final class MealListener {
         guard await AVAudioApplication.requestRecordPermission() else { return "Turn on the Microphone for the app in Settings to say a meal." }
         mic.onLevel = { [weak self] value in Task { @MainActor in self?.level = value } }
         mic.onText = { [weak self] value in Task { @MainActor in self?.text = value } }
+        // Jarvis's wake word holds the same audio session: it lets go while a meal is said.
+        PhoneJarvis.shared.paused = true
         do {
             try mic.start()
         } catch {
+            PhoneJarvis.shared.paused = false
             return "Couldn't start listening. Try again in a moment."
         }
         listening = true
@@ -104,7 +107,10 @@ final class MealListener {
     /// Stops and gives back what was heard.
     @discardableResult
     func stop() -> String {
-        if listening { mic.stop() }
+        if listening {
+            mic.stop()
+            PhoneJarvis.shared.paused = false
+        }
         listening = false
         level = 0
         return text.trimmingCharacters(in: .whitespacesAndNewlines)

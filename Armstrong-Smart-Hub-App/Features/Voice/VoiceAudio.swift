@@ -24,6 +24,9 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     /// When set and connected, Jarvis's reply plays on the stereo (the audio Pi) instead
     /// of this device's speaker. Set on the iPad only.
     var stereo: StereoSpeaker?
+    /// The iPhone: listen for the wake word alongside the phone's own audio (music, podcasts)
+    /// instead of interrupting it, and never switch AirPods into call mode. Set before start().
+    var mixable = false
     /// The stereo's echo isn't cancelled by voice processing (it's not our speaker), so
     /// talking over Jarvis needs a louder voice, and the reply ends a little later
     /// (network + the Pi's buffer).
@@ -94,7 +97,11 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     func start() throws {
         let session = AVAudioSession.sharedInstance()
         // voiceChat is the mode Apple's echo cancellation expects; it can't run in a mixable session.
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        if mixable {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+        } else {
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        }
         try session.setPreferredIOBufferDuration(0.02)
         try session.setActive(true)
 

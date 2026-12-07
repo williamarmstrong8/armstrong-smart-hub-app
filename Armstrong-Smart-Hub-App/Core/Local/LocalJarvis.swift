@@ -20,7 +20,10 @@ nonisolated enum LocalJarvis {
 
     static func registerMaybe(_ r: inout [String: LocalHub.MaybeHandler]) {
         r["POST /api/mobile/voice/tool"] = { req in
-            guard let name = req.object["name"] as? String, localTools.contains(name) else { return nil }
+            guard let name = req.object["name"] as? String else { return nil }
+            // On the iPhone, Jarvis also has the phone's data tools and the Pi's device tools.
+            let phoneTool = !LocalHub.isWall && !localTools.contains(name)
+            guard localTools.contains(name) || phoneTool else { return nil }
             var args: Any = req.object["arguments"] ?? [String: Any]()
             if let text = args as? String {
                 guard let parsed = text.trimmingCharacters(in: .whitespaces).isEmpty ? [String: Any]() : try? JSONSerialization.jsonObject(with: Data(text.utf8)) else {
@@ -28,11 +31,17 @@ nonisolated enum LocalJarvis {
                 }
                 args = parsed
             }
+            if phoneTool { return await PhoneVoiceTools.run(name, args as? [String: Any] ?? [:], template: req.original).map { LocalHub.Reply.ok($0) } }
             return .ok(await run(name, args as? [String: Any] ?? [:]))
         }
         r["POST /api/mobile/voice/session"] = { req in
             let habits = LocalHabits.habits().map { ["id": $0["id"] ?? "", "name": $0["name"] ?? ""] }
-            return await LocalHub.forwardJSON(req.original, body: ["habits": habits, "memory": memoryInstructions()], timeout: 30)
+            let reply = await LocalHub.forwardJSON(req.original, body: ["habits": habits, "memory": memoryInstructions()], timeout: 30)
+            // The iPhone's Jarvis: the wall's session plus everything the phone knows and can do.
+            guard !LocalHub.isWall, reply.status == 200, var body = reply.body as? [String: Any],
+                  let config = body["config"] as? [String: Any] else { return reply }
+            body["config"] = await PhoneVoiceTools.augment(config, template: req.original)
+            return .ok(body)
         }
         r["POST /api/mobile/voice/intent"] = { req in
             var reply = await LocalHub.forwardJSON(req.original, timeout: 10)

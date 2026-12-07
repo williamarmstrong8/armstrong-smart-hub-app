@@ -557,7 +557,7 @@
 				INFOPLIST_KEY_NFCReaderUsageDescription = "Reads your Brick tag to start and stop app blocking.";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Connects to your Garmin watch to read heart rate, steps, activities and sleep, instead of Garmin Connect.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Keeps your journal and investments locked until you look at your phone.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listens on the iPad for \"Hey Jarvis\" so you can control the hub by voice, and hears a meal you say for the diet log. Audio only leaves the device after the wake word.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listens for \"Hey Jarvis\" on the iPad, and on the iPhone while the app is open, so you can ask about your data and control the hub by voice, and hears a meal you say for the diet log. Audio only leaves the device after the wake word.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -602,7 +602,7 @@
 				INFOPLIST_KEY_NFCReaderUsageDescription = "Reads your Brick tag to start and stop app blocking.";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Connects to your Garmin watch to read heart rate, steps, activities and sleep, instead of Garmin Connect.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Keeps your journal and investments locked until you look at your phone.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listens on the iPad for \"Hey Jarvis\" so you can control the hub by voice, and hears a meal you say for the diet log. Audio only leaves the device after the wake word.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listens for \"Hey Jarvis\" on the iPad, and on the iPhone while the app is open, so you can ask about your data and control the hub by voice, and hears a meal you say for the diet log. Audio only leaves the device after the wake word.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;

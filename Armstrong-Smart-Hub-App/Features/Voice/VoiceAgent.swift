@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// "Hey Jarvis": the iPad's hands-free agent.
+/// "Hey Jarvis": the hands-free agent, on the wall iPad and (PhoneJarvis) the iPhone.
 ///
 /// The wake word runs on-device. When it fires, the app opens a realtime
 /// WebSocket straight to the AI Gateway (with a secret the hub minted ahead of
@@ -29,7 +29,8 @@ final class VoiceAgent {
     /// change, so Jarvis stays a small orb in the corner for them.
     var hasCard: Bool {
         guard let kind = view?.kind ?? hint else { return false }
-        return kind != .lights
+        // The phone has no light tiles of its own, so it shows the lights card.
+        return kind != .lights || UIDevice.current.userInterfaceIdiom == .phone
     }
     /// Jarvis has a card to show, so it takes the screen. Until then it's a small orb in the corner.
     var takingOver: Bool { presented && hasCard }
@@ -126,18 +127,23 @@ final class VoiceAgent {
         self.api = api
         guard !started else { return }
         started = true
+        setupError = nil
 
         guard await AVAudioApplication.requestRecordPermission() else {
             setupError = "Microphone access is off. Turn it on in Settings to use Hey Jarvis."
             return
         }
 
-        do {
-            let detector = try WakeWordDetector()
-            detector.onWake = { [weak self] _ in self?.activate() }
-            self.detector = detector
-        } catch {
-            setupError = error.localizedDescription
+        // The phone stops and starts this with the app going to the background and back: the
+        // wake word's models load once.
+        if detector == nil {
+            do {
+                let detector = try WakeWordDetector()
+                detector.onWake = { [weak self] _ in self?.activate() }
+                self.detector = detector
+            } catch {
+                setupError = error.localizedDescription
+            }
         }
 
         await startAudio()
@@ -179,6 +185,7 @@ final class VoiceAgent {
             StereoSpeaker.shared.start()
             fresh.stereo = StereoSpeaker.shared
         }
+        fresh.mixable = UIDevice.current.userInterfaceIdiom == .phone
         let detector = detector
         let pipe = pipe
         fresh.onWakeAudio = { samples in detector?.process(samples) }
