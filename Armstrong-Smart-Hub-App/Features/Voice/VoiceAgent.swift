@@ -67,6 +67,8 @@ final class VoiceAgent {
 
     /// "Open the record player" (true) / "close the player" (false): the wall's full-screen player.
     var onPlayer: ((Bool) -> Void)?
+    /// A plain light command: the wall changes the lights itself, with no model and no answer.
+    var onLights: ((LightCommand) -> Void)?
 
     /// Tools that run here on the iPad instead of on the hub (the wake-up alarm lives in
     /// AlarmKit on this device). Returns nil for a tool it doesn't handle.
@@ -390,6 +392,15 @@ final class VoiceAgent {
         case "input-transcription-completed":
             let text = (event.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
+            // Plain light commands: done by the wall, silently, with no model in the loop.
+            if UIDevice.current.userInterfaceIdiom == .pad, let lights = LightCommand.parse(text), let onLights {
+                gate?.dropCurrent()
+                audio.flushPlayback()
+                client?.cancelResponse()
+                end()
+                onLights(lights)
+                return
+            }
             // Plain music commands run right here: no model, no answer, the overlay just closes.
             if UIDevice.current.userInterfaceIdiom == .pad, let command = MusicCommand.parse(text) {
                 gate?.dropCurrent()
@@ -447,7 +458,7 @@ final class VoiceAgent {
         }
     }
 
-    private static let musicTools: Set<String> = ["controlMusic", "setMusicVolume"]
+    private static let musicTools: Set<String> = ["controlMusic", "setMusicVolume", "setLights"]
 
     /// A plain music command, done straight away on the iPad: Spotify through the Pi's hub,
     /// the level through the stereo's socket.

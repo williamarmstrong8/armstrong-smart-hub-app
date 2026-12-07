@@ -136,6 +136,7 @@ struct DashboardTab: View {
                 }
                 // "Open the record player": the wall becomes the song until told to close.
                 voice.onPlayer = { shown in music.setPlayer(shown) }
+                voice.onLights = { command in Task { await lights(command) } }
                 // "Wake me at 6:30": the alarm is this iPad's, so Jarvis sets it here.
                 voice.localTool = { name, arguments in
                     switch name {
@@ -212,6 +213,29 @@ struct DashboardTab: View {
         // The alarm is set even if the lamp couldn't be scheduled; say so.
         if toast.isError, let message = toast.message { output["note"] = message }
         return (output, .alarm(AlarmCardData(time: date, secondAlarm: wake.followUpScheduled)))
+    }
+
+    /// A plain light command from Jarvis's ear: done here, with no model and nothing said.
+    private func lights(_ command: LightCommand) async {
+        let api = session.api
+        let toast = Toast()
+        func named(_ word: String) -> HAEntity? { home.entities.first { $0.name.lowercased().contains(word) } }
+        let lamp = home.entity(WakeAlarm.lampEntity)
+        let living = home.entity("light.living_room") ?? named("living room")
+        let copper = named("copper")
+        let targets: [HAEntity] = command.room == .williams ? [lamp].compactMap { $0 } : [copper, living].compactMap { $0 }
+        for e in targets {
+            switch command.action {
+            case .off: if e.isOn { await home.toggle(e, api: api, toast: toast) }
+            case .on: if !e.isOn { await home.toggle(e, api: api, toast: toast) }
+            case .down, .up:
+                // Only real lights dim; the Copper Lights plug has no brightness.
+                guard e.control == .light else { continue }
+                let now = e.isOn ? Int(((e.brightness ?? 255) / 255 * 100).rounded()) : 0
+                let next = min(max(now + (command.action == .up ? 25 : -25), 5), 100)
+                await home.setLight(e, .init(on: true, brightnessPct: next), api: api, toast: toast)
+            }
+        }
     }
 
     /// "It's bedtime": William's room lamp off, then the wall sleeps once Jarvis says goodnight.
