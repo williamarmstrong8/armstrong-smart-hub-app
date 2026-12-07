@@ -1,4 +1,5 @@
 import Charts
+import PhotosUI
 import SwiftUI
 
 // MARK: Fitness card
@@ -412,13 +413,14 @@ struct DietPage: View {
     @State private var store = DietStore.shared
     @State private var sheet: DietSheet?
     @State private var changingStart = false
-    @State private var importing = false
+    @State private var importing: ReceiptStart?
+    @State private var pickingPhotos = false
+    @State private var picked: [PhotosPickerItem] = []
 
     var body: some View {
         let insights = DietInsights(store: store)
         FitPage(title: "Diet") {
             plan
-            IdeasSection(store: store, sheet: $sheet)
             FitSection(title: "Today", trailing: Date.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())) {
                 DietDayLog(store: store, day: localDay(), sheet: $sheet)
             }
@@ -437,7 +439,13 @@ struct DietPage: View {
         }
         .sheet(item: $sheet) { $0.view }
         .sheet(isPresented: $changingStart) { PhaseStartSheet() }
-        .sheet(isPresented: $importing) { ReceiptImportSheet() }
+        .photosPicker(isPresented: $pickingPhotos, selection: $picked, maxSelectionCount: 10, matching: .images)
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            importing = ReceiptStart(items: items)
+            picked = []
+        }
+        .sheet(item: $importing) { ReceiptImportSheet(photos: $0.items) }
     }
 
     // MARK: Kitchen
@@ -464,7 +472,7 @@ struct DietPage: View {
                 }
             }
             HStack(spacing: 10) {
-                DietCardButton(title: "Import receipt", symbol: "doc.text.viewfinder", primary: fresh.isEmpty) { importing = true }
+                DietCardButton(title: "Import receipt", symbol: "doc.text.viewfinder", primary: fresh.isEmpty) { pickingPhotos = true }
                 if !store.pantry.isEmpty {
                     NavigationLink { PantryPage() } label: {
                         Label("Kitchen", systemImage: "refrigerator")
@@ -513,12 +521,6 @@ struct DietPage: View {
                     .frame(minHeight: HubLayout.minHitTarget)
                 }
                 .accessibilityHint("Changes the diet phase")
-            }
-            Text(store.phase.guidance).font(.subheadline).foregroundStyle(BrickLook.soft)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                DietCardButton(title: "Log a meal", symbol: "fork.knife", primary: true) { sheet = .meal(nil) }
-                DietCardButton(title: "How I feel", symbol: "heart.text.square", primary: false) { sheet = .feeling(mealID: nil, check: nil) }
             }
         }
         .padding(.top, 16).padding(.bottom, 28)
@@ -841,4 +843,10 @@ struct FoodGuidePage: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
+}
+
+/// Photos picked on the Diet page, handed to the receipt reader.
+struct ReceiptStart: Identifiable {
+    let id = UUID()
+    var items: [PhotosPickerItem]
 }

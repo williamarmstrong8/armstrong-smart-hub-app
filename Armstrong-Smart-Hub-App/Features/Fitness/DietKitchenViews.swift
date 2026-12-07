@@ -11,7 +11,7 @@ import VisionKit
 struct ReceiptImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var store = DietStore.shared
-    @State private var stage: Stage = .choose
+    @State private var stage: Stage
     @State private var read: ReceiptRead?
     @State private var scanning = false
     @State private var photos: [PhotosPickerItem] = []
@@ -22,6 +22,14 @@ struct ReceiptImportSheet: View {
     @State private var showSkipped = false
 
     private enum Stage: Equatable { case choose, reading, review, failed(String) }
+
+    /// Photos already picked start being read straight away.
+    private let initialPhotos: [PhotosPickerItem]
+
+    init(photos: [PhotosPickerItem] = []) {
+        initialPhotos = photos
+        _stage = State(initialValue: photos.isEmpty ? .choose : .reading)
+    }
 
     var body: some View {
         NavigationStack {
@@ -37,6 +45,7 @@ struct ReceiptImportSheet: View {
             .navigationTitle("Import a receipt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .task { if !initialPhotos.isEmpty, read == nil { readPhotos(initialPhotos) } }
             .fullScreenCover(isPresented: $scanning) {
                 DocumentScanner { images in
                     scanning = false
