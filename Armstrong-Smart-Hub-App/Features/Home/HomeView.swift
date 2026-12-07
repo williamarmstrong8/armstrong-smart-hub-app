@@ -103,9 +103,9 @@ struct HomeView: View {
                 LightSheet(entityID: e.id, store: store, toast: toast)
                     .presentationDetents([.medium, .large])
             }
-            .sheet(item: $remote) { e in
-                RemoteSheet(entity: store.entity(e.id) ?? e)
-                    .presentationDetents([.large])
+            // The remote is a full page, pushed like the other detail pages.
+            .navigationDestination(isPresented: Binding(get: { remote != nil }, set: { if !$0 { remote = nil } })) {
+                if let e = remote { RemoteSheet(entity: store.entity(e.id) ?? e) }
             }
             .sheet(isPresented: $managing) {
                 ManageDevicesView(entities: store.entities, visible: store.state?.visible) {

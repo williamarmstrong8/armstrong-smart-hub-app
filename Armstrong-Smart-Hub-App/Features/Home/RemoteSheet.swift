@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The Fire TV remote, laid out like the Apple TV Remote on iPhone: touch surface, Back / TV,
-/// Play-Pause / Mute and a volume rocker, in the app's glass.
+/// The Fire TV remote as a full page, laid out like the Apple TV Remote on iPhone, in the app's glass.
 struct RemoteSheet: View {
     let entity: HAEntity
 
@@ -15,64 +14,63 @@ struct RemoteSheet: View {
     @State private var swiped = false
     @State private var padPressed = false
 
-    private let pad = RoundedRectangle(cornerRadius: 36, style: .continuous)
+    private let pad = RoundedRectangle(cornerRadius: 44, style: .continuous)
 
-    /// The layout of the Apple TV Remote on iPhone: a title bar, the big touch surface,
-    /// then Back / TV, Play-Pause / Mute beside the tall volume rocker.
+    /// The Apple TV Remote's layout as a full page: mute, a wide pill and power across the top,
+    /// the touch surface filling the middle, then Play-Pause, a big Back and Home along the bottom.
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
-                topBar
-                touchSurface
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(spacing: 16) {
-                        HStack(spacing: 16) {
-                            round(.back, "Back", "chevron.left")
-                            round(.home, "Home", "tv")
-                        }
-                        HStack(spacing: 16) {
-                            round(.playPause, "Play or pause", "playpause.fill")
-                            round(.mute, "Mute", "speaker.slash.fill")
-                        }
-                    }
-                    volumeRocker
-                }
-                .frame(maxWidth: .infinity)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 16)
-            .toolbar(.hidden, for: .navigationBar)
-            .hubPageStyle()
-            .sensoryFeedback(.impact(weight: .light), trigger: taps)
-            .toast(toast)
-            .task { await sendPresses() }
-            .task { await keepWarm() }
+        VStack(spacing: 22) {
+            topBar
+            touchSurface
+            bottomBar
         }
+        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .hubPageStyle()
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .sensoryFeedback(.impact(weight: .light), trigger: taps)
+        .toast(toast)
+        .task { await sendPresses() }
+        .task { await keepWarm() }
     }
 
     // MARK: Pieces
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            key(.power, "Power", size: 48) { Image(systemName: "power").foregroundStyle(.red) }
-            Spacer()
-            VStack(spacing: 1) {
-                Text(entity.name).font(.headline)
-                Text(entity.state.capitalized).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
+        HStack(spacing: 14) {
+            key(.mute, "Mute", size: 56) { Image(systemName: "speaker.slash.fill").font(.system(size: 20, weight: .semibold)) }
             Button { press(.openJellyfin) } label: {
                 ZStack {
-                    Color.clear.glassGlare(.regular.interactive(), in: Circle())
-                    if sending == .openJellyfin { ProgressView() } else { Image(systemName: "play.rectangle.fill") }
+                    Color.clear.glassGlare(.regular.interactive(), in: .capsule)
+                    if sending == .openJellyfin {
+                        ProgressView()
+                    } else {
+                        Label("Open Jellyfin", systemImage: "play.rectangle.fill")
+                            .font(.headline)
+                    }
                 }
-                .frame(width: 48, height: 48)
-                .contentShape(Circle())
+                .frame(maxWidth: .infinity)
+                .frame(height: 56)
+                .contentShape(.capsule)
             }
             .buttonStyle(.plain)
+            .foregroundStyle(.primary)
             .disabled(entity.remoteTarget(.openJellyfin) == nil || sending == .openJellyfin)
             .opacity(entity.remoteTarget(.openJellyfin) == nil ? 0.35 : 1)
             .accessibilityLabel("Open Jellyfin")
+            key(.power, "Power", size: 56) { Image(systemName: "power").font(.system(size: 20, weight: .semibold)).foregroundStyle(.red) }
+        }
+    }
+
+    private var bottomBar: some View {
+        HStack {
+            key(.playPause, "Play or pause", size: 84) { Image(systemName: "playpause").font(.system(size: 26, weight: .semibold)) }
+            Spacer()
+            key(.back, "Back", size: 112) { Image(systemName: "chevron.left").font(.system(size: 34, weight: .semibold)) }
+            Spacer()
+            key(.home, "Home", size: 84) { Image(systemName: "house").font(.system(size: 26, weight: .semibold)) }
         }
     }
 
@@ -96,8 +94,7 @@ struct RemoteSheet: View {
         .font(.system(size: 30, weight: .semibold))
         .foregroundStyle(Color.secondary.opacity(0.7))
         .padding(10)
-        .frame(maxWidth: .infinity)
-        .aspectRatio(1, contentMode: .fit)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(pad)
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -131,33 +128,6 @@ struct RemoteSheet: View {
         .accessibilityAction(named: "Down") { press(.down) }
         .accessibilityAction(named: "Left") { press(.left) }
         .accessibilityAction(named: "Right") { press(.right) }
-    }
-
-    private func round(_ command: RemoteCommand, _ title: String, _ symbol: String) -> some View {
-        key(command, title, size: 78) { Image(systemName: symbol).font(.system(size: 24, weight: .semibold)) }
-    }
-
-    /// The tall + / − pill.
-    private var volumeRocker: some View {
-        VStack(spacing: 0) {
-            rockerHalf(.volumeUp, "Volume up", "plus")
-            rockerHalf(.volumeDown, "Volume down", "minus")
-        }
-        .frame(width: 78, height: 172)
-        .glassGlare(.regular, in: Capsule())
-    }
-
-    private func rockerHalf(_ command: RemoteCommand, _ title: String, _ symbol: String) -> some View {
-        Button { press(command) } label: {
-            Image(systemName: symbol).font(.system(size: 24, weight: .semibold))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .disabled(entity.remoteTarget(command) == nil)
-        .opacity(entity.remoteTarget(command) == nil ? 0.35 : 1)
-        .accessibilityLabel(title)
     }
 
     private func key<Label: View>(
