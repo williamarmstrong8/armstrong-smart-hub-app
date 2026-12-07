@@ -65,6 +65,9 @@ final class VoiceAgent {
     /// Called after a tool changed something, so the dashboard can refresh that section.
     var onAction: ((VoiceView.Kind) -> Void)?
 
+    /// "Open the record player" (true) / "close the player" (false): the wall's full-screen player.
+    var onPlayer: ((Bool) -> Void)?
+
     /// Tools that run here on the iPad instead of on the hub (the wake-up alarm lives in
     /// AlarmKit on this device). Returns nil for a tool it doesn't handle.
     var localTool: ((_ name: String, _ arguments: String) async -> (output: [String: Any], view: VoiceView?)?)?
@@ -466,6 +469,8 @@ final class VoiceAgent {
         case .volumeUp: await level("music+15")
         case .volumeDown: await level("music-15")
         case .volume(let n): await level("music=\(n)")
+        case .showPlayer: onPlayer?(true)
+        case .hidePlayer: onPlayer?(false)
         }
     }
 

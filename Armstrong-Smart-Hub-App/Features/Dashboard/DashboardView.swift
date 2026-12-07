@@ -96,6 +96,8 @@ struct DashboardTab: View {
                     case .finance, .weather, .fitness, .alarm, .todos, .appChange: break
                     }
                 }
+                // "Open the record player": the wall becomes the song until told to close.
+                voice.onPlayer = { shown in music.setPlayer(shown) }
                 // "Wake me at 6:30": the alarm is this iPad's, so Jarvis sets it here.
                 voice.localTool = { name, arguments in
                     switch name {
@@ -253,6 +255,14 @@ struct DashboardView: View {
         .overlay {
             if let song = music.popup {
                 NowPlayingPopup(song: song) { music.dismissPopup() }
+            }
+        }
+        // The full-screen player, over the whole wall (Jarvis still comes up on top of it).
+        .overlay {
+            if music.playerShown {
+                MusicPlayerView(store: music) { action in
+                    Task { await music.control(action, api: session.api, toast: toast) }
+                } onClose: { music.setPlayer(false) }
             }
         }
         // Jarvis takes the stage once it has a card: the dashboard softens and steps back. While

@@ -37,6 +37,8 @@ final class NowPlayingStore {
     /// The song the pop-up is showing, while it's up.
     private(set) var popup: SpotifyPlaying?
     private(set) var pausedAt: Date?
+    /// The wall's full-screen player is up ("Jarvis, open the record player").
+    private(set) var playerShown = false
 
     private var seenFirst = false
     private var lastURI: String?
@@ -67,7 +69,8 @@ final class NowPlayingStore {
     }
 
     private func apply(_ next: SpotifyPlaying?) {
-        if let next, next.isPlaying, next.uri != lastURI, seenFirst {
+        // The full-screen player already shows the new song; no pop-up over it.
+        if let next, next.isPlaying, next.uri != lastURI, seenFirst, !playerShown {
             showPopup(next)
         }
         if let next {
@@ -86,6 +89,11 @@ final class NowPlayingStore {
             guard !Task.isCancelled else { return }
             withAnimation(.smooth(duration: 0.6)) { popup = nil }
         }
+    }
+
+    func setPlayer(_ shown: Bool) {
+        if shown { popupTask?.cancel(); popup = nil }
+        withAnimation(.smooth(duration: 0.7)) { playerShown = shown }
     }
 
     func dismissPopup() {

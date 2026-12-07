@@ -1,12 +1,14 @@
 import Foundation
 
 /// Plain music commands the iPad handles itself, with no model and no spoken answer:
-/// "pause", "resume", "skip", "go back", "turn it up/down", "volume to 30". Anything else,
+/// "pause", "resume", "skip", "go back", "turn it up/down", "volume to 30", and "open the
+/// record player" / "close the player" for the wall's full-screen player. Anything else,
 /// including "play <something>", is left to Jarvis.
 nonisolated enum MusicCommand: Equatable, Sendable {
     case pause, play, next, previous
     case volumeUp, volumeDown
     case volume(Int)
+    case showPlayer, hidePlayer
 
     static func parse(_ transcript: String) -> MusicCommand? {
         var t = transcript.lowercased()
@@ -28,6 +30,19 @@ nonisolated enum MusicCommand: Equatable, Sendable {
         }
         let music = "(the |this |that )?(music|song|track|it|this|that)"
         let bit = "( (a )?(bit|little|little bit|touch|notch|some))?"
+
+        // The full-screen player: "open the music player", "show the record player", "bring up
+        // spotify", "now playing", "show me the album". Checked first so "start the record player"
+        // isn't taken as "play".
+        // None of the openers is "start" or "put on", so "start the music" stays play.
+        let surface = "(music|record|vinyl|turntable|jukebox|spotify|now playing|what s (playing|on)|album|player|song)"
+        let opener = "(open|show|show me|bring up|pull up|put up|launch|go to|switch to|display|full ?screen)"
+        let closer = "(close|hide|exit|dismiss|get rid of|put away|minimi[sz]e|back out of)"
+        if any(["\(opener)( up)?( the| my| a)? .*\(surface).*", "start (the )?(record player|turntable|jukebox)",
+                "(the )?(record|music) player", "now playing", "album (art|view|mode)"]) { return .showPlayer }
+        if any(["\(closer)( the| my)? .*(player|view|screen|mode|album|now playing|spotify|record|vinyl|music|turntable|jukebox).*",
+                "close( it| that| this)?", "exit", "go home", "(go )?back to (the )?(wall|dashboard|home( screen)?)",
+                "show (me )?(the )?(wall|dashboard|home( screen)?)"]) { return .hidePlayer }
 
         if any(["pause", "pause \(music)", "stop \(music)", "stop playing", "hold on pause"]) { return .pause }
         if any(["play", "resume", "unpause", "keep playing", "play \(music)", "resume \(music)", "unpause \(music)", "start \(music)( again)?"]) { return .play }
