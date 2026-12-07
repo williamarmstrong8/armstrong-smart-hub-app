@@ -16,8 +16,8 @@ struct RemoteSheet: View {
 
     private let pad = RoundedRectangle(cornerRadius: 44, style: .continuous)
 
-    /// The Apple TV Remote's layout as a full page: mute, a wide pill and power across the top,
-    /// the touch surface filling the middle, then Play-Pause, a big Back and Home along the bottom.
+    /// The Apple TV Remote's layout as a full page: back, a wide pill and power across the top,
+    /// the touch surface filling the middle, then Play-Pause and Home along the bottom.
     var body: some View {
         VStack(spacing: 22) {
             topBar
@@ -40,7 +40,7 @@ struct RemoteSheet: View {
 
     private var topBar: some View {
         HStack(spacing: 14) {
-            key(.mute, "Mute", size: 56) { Image(systemName: "speaker.slash.fill").font(.system(size: 20, weight: .semibold)) }
+            key(.back, "Back", size: 56) { Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)) }
             Button { press(.openJellyfin) } label: {
                 ZStack {
                     Color.clear.glassGlare(.regular.interactive(), in: .capsule)
@@ -68,8 +68,6 @@ struct RemoteSheet: View {
         HStack {
             key(.playPause, "Play or pause", size: 84) { Image(systemName: "playpause").font(.system(size: 26, weight: .semibold)) }
             Spacer()
-            key(.back, "Back", size: 112) { Image(systemName: "chevron.left").font(.system(size: 34, weight: .semibold)) }
-            Spacer()
             key(.home, "Home", size: 84) { Image(systemName: "house").font(.system(size: 26, weight: .semibold)) }
         }
     }
@@ -79,20 +77,7 @@ struct RemoteSheet: View {
         ZStack {
             Color.clear.glassGlare(.regular, in: pad)
             Color.white.opacity(padPressed ? 0.10 : 0).clipShape(pad)
-            // Edge hints, the way the Apple TV remote marks its pad.
-            VStack {
-                Image(systemName: "chevron.compact.up")
-                Spacer()
-                Image(systemName: "chevron.compact.down")
-            }
-            HStack {
-                Image(systemName: "chevron.compact.left")
-                Spacer()
-                Image(systemName: "chevron.compact.right")
-            }
         }
-        .font(.system(size: 30, weight: .semibold))
-        .foregroundStyle(Color.secondary.opacity(0.7))
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(pad)
