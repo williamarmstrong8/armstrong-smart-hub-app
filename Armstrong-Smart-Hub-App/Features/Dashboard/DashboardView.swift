@@ -638,7 +638,7 @@ struct HabitButton: View {
     let saving: Bool
     /// 0 to 1 for a habit done more than once a day: brushed once of twice fills half the circle.
     var progress: Double = 0
-    /// "Morning done" under a part-full morning/night circle.
+    /// "Morning done" for a part-full morning/night circle: read aloud, not shown under it.
     var detail: String? = nil
     var size: CGFloat = 110
     /// Off for the wall header's small circles, where the emoji says which habit it is.
@@ -699,12 +699,6 @@ struct HabitButton: View {
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
-                    if let detail {
-                        Text(detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .contentTransition(.opacity)
-                    }
                 }
             }
             .frame(maxWidth: .infinity)
