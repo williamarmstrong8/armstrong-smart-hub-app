@@ -338,10 +338,10 @@ struct FitnessView: View {
         .frame(maxWidth: .infinity)
         .background {
             Color.clear
-                .glassGlare(.regular, in: HeroSheetShape(), openEdges: [.top, .leading, .trailing])
+                .glassGlare(.regular, in: HeroSheetShape(), openEdges: [.top, .leading, .trailing], openInset: HeroSheetShape.overhang)
                 .padding(.top, -600)
                 // Past the side walls too, so the glass's own edge highlight stays off screen.
-                .padding(.horizontal, -4)
+                .padding(.horizontal, -HeroSheetShape.overhang)
         }
     }
 

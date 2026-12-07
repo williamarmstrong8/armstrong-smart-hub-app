@@ -12,7 +12,7 @@ extension View {
     ///
     /// `openEdges` are edges that run into the walls of the screen, like the sides and top of a
     /// wall-to-wall hero: the rim is left off them, since there it reads as a stray white line.
-    func glassGlare<S: Shape>(_ glass: Glass = .regular, in shape: S, openEdges: Edge.Set = []) -> some View {
+    func glassGlare<S: Shape>(_ glass: Glass = .regular, in shape: S, openEdges: Edge.Set = [], openInset: CGFloat = 0) -> some View {
         glassEffect(glass, in: shape)
             .overlay {
                 // A conic gradient round the card's centre, turned to face the light, then cut down
@@ -35,7 +35,7 @@ extension View {
                         shape.stroke(lineWidth: 1.4)
                             // Room for the stroke's outer half on closed edges; a thin strip cut
                             // off along open ones.
-                            .mask { Rectangle().padding(Edge.Set.all.subtracting(openEdges), -2).padding(openEdges, 1.5) }
+                            .mask { Rectangle().padding(Edge.Set.all.subtracting(openEdges), -2).padding(openEdges, 1.5 + openInset) }
                     }
                     .allowsHitTesting(false)
             }
@@ -102,7 +102,8 @@ nonisolated enum GlassLight {
 /// at the screen edge and then run straight to the overhang.
 struct HeroSheetShape: Shape {
     var radius: CGFloat = BrickLook.sheetRadius
-    var overhang: CGFloat = 4
+    static let overhang: CGFloat = 8
+    var overhang: CGFloat = HeroSheetShape.overhang
 
     func path(in rect: CGRect) -> Path {
         // One outline with no overlapping pieces, so the rim stroke and the glass fill have
