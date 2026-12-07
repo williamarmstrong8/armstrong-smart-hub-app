@@ -22,9 +22,10 @@ struct DietCard: View {
     @State private var listener = MealListener()
     @State private var reading: Task<Void, Never>?
     @State private var saved = 0
+    @FocusState private var typing: Bool
 
     private enum Mode: Equatable {
-        case idle, feeling, listening
+        case idle, feeling, choosing, listening
         case reading
         case confirm(MealRead)
         case failed(String)
@@ -68,6 +69,7 @@ struct DietCard: View {
         switch mode {
         case .idle: idle
         case .feeling: feeling
+        case .choosing: choosing
         case .listening: listening
         case .reading: readingView
         case let .confirm(read): confirm(read)
@@ -83,7 +85,7 @@ struct DietCard: View {
 
     private var idle: some View {
         HStack(spacing: 10) {
-            DietCardButton(title: "Log a meal", symbol: "fork.knife", primary: true) { startListening() }
+            DietCardButton(title: "Log a meal", symbol: "fork.knife", primary: true) { go(.choosing) }
                 .matchedGeometryEffect(id: "primary", in: morph)
             DietCardButton(title: "How I feel", symbol: "heart.text.square", primary: false) {
                 openFeeling(mealID: store.awaitingCheck()?.id)
@@ -154,6 +156,26 @@ struct DietCard: View {
 
     // MARK: Log a meal
 
+    /// Log a meal morphs into the two ways to say it.
+    private var choosing: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            stepTitle("Log a meal", subtitle: "Type it or say it") { go(.idle) }
+            HStack(spacing: 10) {
+                DietCardButton(title: "Type", symbol: "keyboard", primary: false) { startTyping() }
+                    .matchedGeometryEffect(id: "primary", in: morph)
+                DietCardButton(title: "Record", symbol: "mic.fill", primary: true) { startListening() }
+                    .matchedGeometryEffect(id: "secondary", in: morph)
+            }
+        }
+    }
+
+    private func startTyping() {
+        listener.stop()
+        listener.text = ""
+        go(.listening)
+        typing = true
+    }
+
     // MARK: Speak
 
     private func startListening() {
@@ -165,25 +187,30 @@ struct DietCard: View {
 
     private var listening: some View {
         VStack(alignment: .leading, spacing: 12) {
-            stepTitle("What did you have?", subtitle: listener.listening ? "Listening…" : "Starting the mic…") { cancel() }
-            MealWaveform(level: listener.level)
-                .frame(height: 96)
-                .frame(maxWidth: .infinity)
-                .transition(.opacity.combined(with: .scale(scale: 0.6)))
-            Text(listener.text.isEmpty ? "“Chicken, rice and some spinach for lunch”" : listener.text)
-                .font(.body).foregroundStyle(listener.text.isEmpty ? BrickLook.soft : BrickLook.ink)
-                .italic(listener.text.isEmpty)
+            stepTitle("What did you have?", subtitle: listener.listening ? "Listening… tap the text to type instead" : (typing ? "Type what you had" : "Starting the mic…")) { cancel() }
+            if listener.listening {
+                MealWaveform(level: listener.level)
+                    .frame(height: 96)
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            }
+            // What's heard lands here as text, and tapping it stops the mic so it can be edited or typed.
+            TextField("Chicken, rice and some spinach for lunch", text: $listener.text, axis: .vertical)
+                .font(.body).foregroundStyle(BrickLook.ink)
+                .focused($typing)
+                .submitLabel(.done)
+                .onSubmit { if !listener.text.trimmingCharacters(in: .whitespaces).isEmpty { finishListening() } }
+                .lineLimit(1...5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .contentTransition(.opacity)
-                .animation(HubMotion.standard, value: listener.text)
-            DietCardButton(title: "Done", symbol: "stop.fill", primary: true, tint: Fit.positive) { finishListening() }
+                .onChange(of: typing) { _, on in if on, listener.listening { listener.stop() } }
+            DietCardButton(title: "Done", symbol: listener.listening ? "stop.fill" : "checkmark", primary: true, tint: Fit.positive) { finishListening() }
                 .matchedGeometryEffect(id: "primary", in: morph)
-                .disabled(!listener.listening)
+                .disabled(!listener.listening && listener.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 
     private func finishListening() {
+        typing = false
         let said = listener.stop()
         guard !said.isEmpty else { go(.failed("Didn't catch anything. Try again a little closer to the phone.")); return }
         go(.reading)
@@ -304,7 +331,7 @@ struct DietCard: View {
         VStack(alignment: .leading, spacing: 12) {
             stepTitle("That didn't work", subtitle: message) { cancel() }
             HStack(spacing: 10) {
-                DietCardButton(title: "Type it", symbol: "keyboard", primary: false) { sheet = .meal(nil); cancel() }
+                DietCardButton(title: "Type it", symbol: "keyboard", primary: false) { startTyping() }
                     .matchedGeometryEffect(id: "primary", in: morph)
                 DietCardButton(title: "Try again", symbol: "arrow.clockwise", primary: true) { startListening() }
                     .matchedGeometryEffect(id: "secondary", in: morph)

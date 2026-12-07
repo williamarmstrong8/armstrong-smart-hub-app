@@ -76,7 +76,7 @@ enum DietMealReader {
 @Observable
 final class MealListener {
     private(set) var level: Float = 0
-    private(set) var text = ""
+    var text = ""
     private(set) var listening = false
 
     private let mic = MealMic()
