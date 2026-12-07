@@ -104,7 +104,7 @@ struct DashboardTab: View {
 
     var body: some View {
         DashboardView(home: home, habits: habits, weather: weather, pi: pi, fitness: fitness,
-                      calendar: calendar, wake: wake, voice: voice, sleep: sleep, music: music, commute: commute) { await refreshSlow() }
+                      calendar: calendar, wake: wake, schedule: schedule, voice: voice, sleep: sleep, music: music, commute: commute) { await refreshSlow() }
             // Bedtime: once Jarvis has said goodnight, the wall goes dark. Jarvis waking up (or
             // the iPad being unlocked in the morning) brings it back.
             .onChange(of: voice.presented) { _, up in
@@ -307,6 +307,8 @@ struct DashboardView: View {
     let fitness: FitnessStore
     let calendar: CalendarResponse?
     let wake: WakeAlarm
+    /// Jarvis's timers and reminders, for the strip under the next event.
+    let schedule: JarvisSchedule
     let voice: VoiceAgent
     let sleep: WallSleep
     let music: NowPlayingStore
