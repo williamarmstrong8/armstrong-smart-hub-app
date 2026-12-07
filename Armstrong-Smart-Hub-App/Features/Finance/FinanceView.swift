@@ -313,7 +313,7 @@ private struct MonthBars: View {
                     let over = row.budget.map { row.amount > $0 } ?? false
                     let fill: Double = row.kind == .income || (row.budget == nil && (row.category == "Rent" || row.category == "Bills & Utilities"))
                         ? 1 : row.budget.map { row.amount / $0 } ?? row.amount / Self.income
-                    let color: Color = row.kind == .income ? .positive : over ? .negative : .accentColor
+                    let color: Color = row.kind == .invest ? Fit.action : over ? Fit.attention : CategoryStyle.color(row.category)
                     VStack(spacing: 9) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(row.category).font(.body.weight(.medium)).lineLimit(1)
@@ -327,10 +327,13 @@ private struct MonthBars: View {
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
                                 Capsule().fill(HubDesign.track)
-                                Capsule().fill(color).frame(width: geo.size.width * min(max(fill, 0.02), 1))
+                                // The same tinted Liquid Glass as the fitness rings' arcs.
+                                Color.clear
+                                    .glassEffect(.regular.tint(color), in: .capsule)
+                                    .frame(width: geo.size.width * min(max(fill, 0.02), 1))
                             }
                         }
-                        .frame(height: 7)
+                        .frame(height: 10)
                     }
                 }
             }

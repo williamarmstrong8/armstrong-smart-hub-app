@@ -136,20 +136,21 @@ enum CategoryStyle {
         }
     }
 
+    /// The fitness rings' colors: green, yellow, orange, violet, purple and red.
     static func color(_ category: String) -> Color {
         switch category {
-        case "Income": return .green
-        case "Transfers": return .gray
-        case "Rent": return .red
-        case "Groceries": return .mint
-        case "Food & Drinks": return .orange
-        case "Transport": return .blue
-        case "Lifestyle": return .pink
-        case "Bills & Utilities": return .yellow
-        case "Subscriptions & Fees": return .purple
-        case "Travel": return .cyan
-        case "Uncategorized": return .secondary
-        default: return .indigo
+        case "Income": return Fit.readiness
+        case "Transfers": return Fit.muted
+        case "Rent": return Fit.heart
+        case "Groceries": return Fit.energy
+        case "Food & Drinks": return Fit.activity
+        case "Transport": return Fit.sleep
+        case "Lifestyle": return Fit.health
+        case "Bills & Utilities": return Fit.readiness
+        case "Subscriptions & Fees": return Fit.sleep
+        case "Travel": return Fit.health
+        case "Uncategorized": return Fit.muted
+        default: return Fit.activity
         }
     }
 }
