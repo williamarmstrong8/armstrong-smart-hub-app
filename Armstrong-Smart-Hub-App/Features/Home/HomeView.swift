@@ -212,18 +212,16 @@ struct HomeView: View {
                 remoteBadge
                 jarvisButton
             }
-            .animation(HubMotion.standard, value: TVActivityController.shared.isPlaying)
             .padding(.top, 18)
         }
         .frame(maxWidth: .infinity)
         .frame(height: HubLayout.heroHeight)
     }
 
-    /// While something plays on the TV: a badge that opens its remote.
+    /// A badge that opens the TV remote.
     @ViewBuilder
     private var remoteBadge: some View {
-        if TVActivityController.shared.isPlaying,
-           let tv = store.entities.first(where: { $0.control == .remote && !$0.isUnavailable })
+        if let tv = store.entities.first(where: { $0.control == .remote && !$0.isUnavailable })
                 ?? store.entities.first(where: { $0.isTV && !$0.isUnavailable }) {
             Button { remote = tv } label: {
                 Label("Remote", systemImage: "appletvremote.gen4.fill")
@@ -235,7 +233,7 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("TV remote")
-            .accessibilityHint("Opens the remote while something is playing")
+            .accessibilityHint("Opens the remote")
             .transition(.scale.combined(with: .opacity))
         }
     }
