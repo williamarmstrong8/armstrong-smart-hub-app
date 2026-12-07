@@ -355,8 +355,9 @@ struct NextEventTile: View {
         TimelineView(.everyMinute) { context in
             let next = next(after: context.date)
             GlanceTile(title: next.map { live($0, context.date) ? "Now" : "Next" } ?? "Calendar") {
-                HStack(spacing: 14) {
+                if let alarm {
                     alarm
+                } else {
                     Image(systemName: "calendar")
                         .font(.system(size: 26))
                         .foregroundStyle(next.map { Color(hexForWhiteText: $0.color) } ?? BrickLook.soft)

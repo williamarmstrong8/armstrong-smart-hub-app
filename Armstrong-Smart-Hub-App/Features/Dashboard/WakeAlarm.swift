@@ -191,13 +191,14 @@ struct WakeControl: View {
         TimelineView(.everyMinute) { context in
             Group {
                 if let date = alarm.scheduled {
-                    HStack(spacing: 6) {
-                        Image(systemName: "alarm.fill")
+                    HStack(spacing: 8) {
+                        Image(systemName: "alarm.fill").font(.system(size: 24))
                         Text(date.formatted(date: .omitted, time: .shortened)).monospacedDigit()
-                        if alarm.followUpScheduled { Text("+\(WakeAlarm.followUpMinutes)").foregroundStyle(.tertiary) }
+                        if alarm.followUpScheduled { Text("+\(WakeAlarm.followUpMinutes)").font(.system(size: 20)).foregroundStyle(.tertiary) }
                     }
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(BrickLook.soft)
+                    .font(.system(size: 32, weight: .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(BrickLook.ink)
                     .contentShape(.rect)
                     .onTapGesture { editing = true }
                 }
