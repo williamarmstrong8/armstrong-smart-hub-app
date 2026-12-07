@@ -103,8 +103,9 @@ struct HomeView: View {
                 LightSheet(entityID: e.id, store: store, toast: toast)
                     .presentationDetents([.medium, .large])
             }
-            // The remote is a full page, pushed like the other detail pages.
-            .navigationDestination(isPresented: Binding(get: { remote != nil }, set: { if !$0 { remote = nil } })) {
+            // The remote is a full page over everything, tab bar included. Covering (not pushing)
+            // leaves the tab bar alone underneath, so closing it doesn't glitch the bar or background.
+            .fullScreenCover(isPresented: Binding(get: { remote != nil }, set: { if !$0 { remote = nil } })) {
                 if let e = remote { RemoteSheet(entity: store.entity(e.id) ?? e) }
             }
             .sheet(isPresented: $managing) {
