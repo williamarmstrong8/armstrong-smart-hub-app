@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 /// The chosen background (the orange and teal grain wave by default) scaled to fill the screen, blurred by
 /// the amount set in Home > More > Background. Live Photos and clips loop and can shift with tilt.
@@ -23,8 +24,17 @@ struct AmbientBackdrop: View {
                     .drawingGroup(opaque: true)
             }
         }
+        // Pinned to the full screen from the top, so the keyboard shrinking the page never
+        // squeezes, scales or shifts the picture; the page just covers it.
+        .frame(width: Self.screen.width, height: Self.screen.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
         .accessibilityHidden(true)
+    }
+
+    private static var screen: CGSize {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.screen.bounds.size ?? UIScreen.main.bounds.size
     }
 
     @ViewBuilder
