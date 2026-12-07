@@ -94,7 +94,7 @@ struct RemoteSheet: View {
             }
         }
         .font(.system(size: 30, weight: .semibold))
-        .foregroundStyle(.secondary.opacity(0.7))
+        .foregroundStyle(Color.secondary.opacity(0.7))
         .padding(10)
         .frame(maxWidth: .infinity)
         .aspectRatio(1, contentMode: .fit)
@@ -109,7 +109,10 @@ struct RemoteSheet: View {
                     guard max(abs(dx), abs(dy)) > 46 else { return }
                     swiped = true
                     anchor = value.location
-                    press(abs(dx) > abs(dy) ? (dx > 0 ? .right : .left) : (dy > 0 ? .down : .up))
+                    let command: RemoteCommand
+                    if abs(dx) > abs(dy) { command = dx > 0 ? RemoteCommand.right : RemoteCommand.left }
+                    else { command = dy > 0 ? RemoteCommand.down : RemoteCommand.up }
+                    press(command)
                 }
                 .onEnded { _ in
                     if !swiped { press(.select) }
