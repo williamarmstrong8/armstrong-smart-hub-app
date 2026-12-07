@@ -36,7 +36,12 @@ struct DietCard: View {
             VStack(alignment: .leading, spacing: 16) {
                 NavigationLink(value: FitnessPage.diet) { header }
                     .buttonStyle(.plain)
+                // The old step fades out fast and the new one fades in just after, so the two
+                // never show on top of each other while the buttons slide to their new places.
                 content
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.14)),
+                        removal: .opacity.animation(.easeOut(duration: 0.12))))
             }
         }
         .sheet(item: $sheet) { $0.view }
