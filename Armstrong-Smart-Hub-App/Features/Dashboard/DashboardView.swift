@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The wall at night: screen black and at zero brightness, and the idle timer back on so the
-/// iPad locks itself after its Auto-Lock time. Waking puts the brightness back and keeps the
-/// screen on again. (An app can't switch the iPad off; this is the nearest thing.)
+/// The wall at night: screen black and at zero brightness. It wakes by itself 10 minutes before
+/// the alarm (7 AM with no alarm), or on a tap or "Hey Jarvis"; waking puts the brightness back.
+/// (An app can't switch the iPad off; this is the nearest thing.)
 @MainActor
 @Observable
 final class WallSleep {
@@ -10,12 +10,23 @@ final class WallSleep {
     /// Sleep as soon as the conversation that asked for it ends.
     var pending = false
     private var brightness: CGFloat = 0.5
+    /// The timer that brings the wall back by itself. The screen stays "on" (black, brightness 0)
+    /// until then, because a locked iPad suspends the app and the timer would never fire.
+    private var wakeTask: Task<Void, Never>?
+    private var holding = false
 
     private var screen: UIScreen? {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
     }
 
-    func sleep() {
+    /// Where the night ends: 10 minutes before the alarm, or 7 AM when there isn't one.
+    static func morning(alarm: Date?, now: Date = .now) -> Date {
+        if let alarm, alarm > now { return max(alarm.addingTimeInterval(-600), now) }
+        let cal = Calendar.current
+        return cal.nextDate(after: now, matching: DateComponents(hour: 7, minute: 0), matchingPolicy: .nextTime) ?? now.addingTimeInterval(8 * 3600)
+    }
+
+    func sleep(until wakeAt: Date? = nil) {
         pending = false
         guard !asleep else { return }
         asleep = true
@@ -23,15 +34,28 @@ final class WallSleep {
             brightness = screen.brightness
             screen.brightness = 0
         }
-        KeepAwake.release()
+        wakeTask?.cancel()
+        if let wakeAt {
+            // Stay awake (dark) so the timer can run; wake() lets go.
+            holding = true
+            wakeTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(wakeAt.timeIntervalSinceNow, 1)))
+                guard !Task.isCancelled else { return }
+                self?.wake()
+            }
+        } else {
+            KeepAwake.release()
+        }
     }
 
     func wake() {
         pending = false
+        wakeTask?.cancel()
+        wakeTask = nil
         guard asleep else { return }
         asleep = false
         screen?.brightness = max(brightness, 0.2)
-        KeepAwake.hold()
+        if holding { holding = false } else { KeepAwake.hold() }
     }
 }
 
@@ -71,7 +95,7 @@ struct DashboardTab: View {
             // Bedtime: once Jarvis has said goodnight, the wall goes dark. Jarvis waking up (or
             // the iPad being unlocked in the morning) brings it back.
             .onChange(of: voice.presented) { _, up in
-                if up { sleep.wake() } else if sleep.pending { sleep.sleep() }
+                if up { sleep.wake() } else if sleep.pending { sleep.sleep(until: WallSleep.morning(alarm: wake.scheduled)) }
             }
             .onChange(of: scenePhase) { _, phase in if phase == .active { sleep.wake() } }
             // Home polls on its own; restarted whenever the app comes back to the front.
