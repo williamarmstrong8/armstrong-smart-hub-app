@@ -95,6 +95,7 @@ struct DashboardTab: View {
     @State private var fitness = FitnessStore()
     @State private var calendar: CalendarResponse? = DiskCache.read(calendarCacheName)
     @State private var wake = WakeAlarm()
+    @State private var schedule = JarvisSchedule()
     @State private var voice = VoiceAgent()
     @State private var link = HubLink.shared
     @State private var sleep = WallSleep()
@@ -137,6 +138,10 @@ struct DashboardTab: View {
                 // "Open the record player": the wall becomes the song until told to close.
                 voice.onPlayer = { shown in music.setPlayer(shown) }
                 voice.onLights = { command in Task { await lights(command) } }
+                // A timer, reminder or plan set or cancelled: show it, and set its alarm here.
+                voice.onToolRan = { name in
+                    if JarvisSchedule.tools.contains(name) { Task { await schedule.load(api: session.api) } }
+                }
                 // "Wake me at 6:30": the alarm is this iPad's, so Jarvis sets it here.
                 voice.localTool = { name, arguments in
                     switch name {
@@ -167,6 +172,15 @@ struct DashboardTab: View {
                 while !Task.isCancelled {
                     await refreshSlow()
                     await link.wait(300)
+                }
+            }
+            .task(id: scenePhase) {
+                // Jarvis's timers and reminders, including ones set from the phone, so their
+                // alarms are on this iPad in time.
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    await schedule.load(api: session.api)
+                    try? await Task.sleep(for: .seconds(60))
                 }
             }
             .task(id: scenePhase) {
@@ -525,8 +539,11 @@ struct DashboardView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
-            NextEventTile(calendar: calendar, alarm: wake.scheduled == nil ? nil
-                          : AnyView(WakeControl(alarm: wake, home: home, toast: toast))) {
+            NextEventTile(calendar: calendar, alarm: wake.scheduled == nil && schedule.items.isEmpty ? nil
+                          : AnyView(HStack(spacing: 22) {
+                              if wake.scheduled != nil { WakeControl(alarm: wake, home: home, toast: toast) }
+                              ScheduleStrip(schedule: schedule, api: session.api)
+                          })) {
                 Task {
                     do {
                         _ = try await GoogleSignIn.connect(api: session.api)

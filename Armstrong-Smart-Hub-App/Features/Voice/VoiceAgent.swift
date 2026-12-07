@@ -65,6 +65,8 @@ final class VoiceAgent {
 
     /// Called after a tool changed something, so the dashboard can refresh that section.
     var onAction: ((VoiceView.Kind) -> Void)?
+    /// Every tool the hub ran for Jarvis, by name, once it answered.
+    var onToolRan: ((String) -> Void)?
 
     /// "Open the record player" (true) / "close the player" (false): the wall's full-screen player.
     var onPlayer: ((Bool) -> Void)?
@@ -545,6 +547,7 @@ final class VoiceAgent {
                         }
                     }
                     output = result.output.jsonString
+                    onToolRan?(name)
                 } catch {
                     output = JSONObject(["error": error.localizedDescription]).jsonString
                 }
