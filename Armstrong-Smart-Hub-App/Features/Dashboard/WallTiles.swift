@@ -344,10 +344,10 @@ struct DayEndTile: View {
 /// color. Timed events first; an all-day one only when nothing timed is left.
 struct NextEventTile: View {
     let calendar: CalendarResponse?
-    /// Opens Google's sign-in when the calendar isn't connected on this device.
-    var onConnect: (() -> Void)?
     /// The wake-up alarm, when one is set: sits beside the calendar icon in the card's corner.
     var alarm: AnyView?
+    /// Opens Google's sign-in when the calendar isn't connected on this device.
+    var onConnect: (() -> Void)?
 
     private var needsConnect: Bool { calendar != nil && calendar?.status != "connected" }
 
