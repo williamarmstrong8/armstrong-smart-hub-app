@@ -142,6 +142,7 @@ nonisolated enum ReceiptReader {
         if let end = rows.firstIndex(where: { $0.range(of: #"\bSUB\s?TOTAL\b"#, options: [.regularExpression, .caseInsensitive]) != nil }) {
             rows = Array(rows[..<end])
         }
+        if let ordered = orderItems(rows) { rows = ordered }
         return rows.compactMap { row in
             var line = row
             // A trailing price and tax flag: "3.99 F", "$12.49", "-1.00 T".
@@ -150,7 +151,7 @@ nonisolated enum ReceiptReader {
             line = line.replacingOccurrences(of: #"^(\d{4,14}\s+|\d+\s*[X@]\s+)"#, with: "", options: [.regularExpression, .caseInsensitive])
             line = line.trimmingCharacters(in: CharacterSet(charactersIn: " -*•.:#"))
             let letters = line.filter(\.isLetter).count
-            guard letters >= 3, line.count <= 90 else { return nil }
+            guard letters >= 3, line.count <= 160 else { return nil }
             // A weight line under a produce item: "1.23 lb @ 0.79 /lb".
             if line.range(of: #"\d\s*(lb|lbs|oz|kg|g)\b.*@"#, options: [.regularExpression, .caseInsensitive]) != nil { return nil }
             if line.range(of: #"@\s*\$?\d"#, options: .regularExpression) != nil, letters < 6 { return nil }
@@ -165,6 +166,33 @@ nonisolated enum ReceiptReader {
                letters < 12 { return nil }
             return line
         }
+    }
+
+    /// The Amazon / Whole Foods app's order page ("Items in your order"): each item's
+    /// name wraps over a few rows, the first carrying its price, and a "Qty: 1 @ $4.99
+    /// each" row (sometimes then "Tare Weight: 0 lb") closes it. Joins each name back
+    /// into one line. Nil when the rows aren't laid out that way.
+    static func orderItems(_ rows: [String]) -> [String]? {
+        let isQty = { (row: String) in row.range(of: #"^\s*Qty\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil }
+        guard rows.filter(isQty).count >= 2 else { return nil }
+        let price = #"\s*-?\$\d{1,4}[.,]\d{2}\s*$"#
+        var items: [String] = []
+        var name: [String] = []
+        for row in rows {
+            if isQty(row) {
+                if !name.isEmpty { items.append(name.joined(separator: " ")) }
+                name = []
+                continue
+            }
+            if row.range(of: #"^\s*Tare\s+Weight"#, options: [.regularExpression, .caseInsensitive]) != nil { continue }
+            // The price sits on an item's first row, so anything gathered before it
+            // (a heading, a stray row) wasn't part of this name.
+            if row.range(of: price, options: .regularExpression) != nil { name = [] }
+            let text = row.replacingOccurrences(of: price, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if !text.isEmpty { name.append(text) }
+        }
+        return items
     }
 
     /// Words that mark a row as something other than an item.
