@@ -264,10 +264,17 @@ struct DashboardView: View {
                 } onClose: { music.setPlayer(false) }
             }
         }
-        // Jarvis takes the stage once it has a card: the dashboard softens and steps back. While
-        // it's only the corner orb, the wall stays as it is.
-        .blur(radius: voice.takingOver ? 24 : 0)
-        .scaleEffect(voice.takingOver ? 0.97 : 1)
+        // Jarvis takes the stage once it has a card: frosted glass comes down over the wall. While
+        // it's only the corner orb, the wall stays as it is. (Not .blur/.scaleEffect on the wall
+        // itself: the wall draws past the safe area, and blurring it rendered it in a layer offset
+        // by those insets, so the grid shifted and snapped back as the blur went away.)
+        .overlay {
+            if voice.takingOver {
+                Rectangle().fill(.thinMaterial)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+            }
+        }
         .allowsHitTesting(!voice.takingOver)
         .animation(.smooth(duration: 0.5), value: voice.takingOver)
         .background(BrickLook.page.ignoresSafeArea())
