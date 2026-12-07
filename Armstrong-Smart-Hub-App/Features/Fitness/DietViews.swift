@@ -78,7 +78,7 @@ struct DietCard: View {
     }
 
     private func go(_ next: Mode) {
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { mode = next }
+        withAnimation(.spring(response: 0.52, dampingFraction: 0.9)) { mode = next }
     }
 
     // MARK: Idle
@@ -210,8 +210,8 @@ struct DietCard: View {
     }
 
     private func finishListening() {
-        typing = false
         let said = listener.stop()
+        typing = false
         guard !said.isEmpty else { go(.failed("Didn't catch anything. Try again a little closer to the phone.")); return }
         go(.reading)
         reading = Task {
@@ -228,7 +228,14 @@ struct DietCard: View {
         listener.stop()
         reading?.cancel()
         reading = nil
-        go(.idle)
+        guard typing else { go(.idle); return }
+        // Let the keyboard start sliding away first, then fold the card, so the two
+        // don't fight each other and jump.
+        typing = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(180))
+            go(.idle)
+        }
     }
 
     private var readingView: some View {
