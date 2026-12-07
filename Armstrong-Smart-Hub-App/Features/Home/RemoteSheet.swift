@@ -5,6 +5,7 @@ struct RemoteSheet: View {
     let entity: HAEntity
 
     @Environment(AppSession.self) private var session
+    @Environment(\.dismiss) private var dismiss
     @State private var sending: RemoteCommand?
     @State private var toast = Toast()
     @State private var taps = 0
@@ -27,8 +28,7 @@ struct RemoteSheet: View {
         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hubPageStyle()
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .sensoryFeedback(.impact(weight: .light), trigger: taps)
         .toast(toast)
@@ -40,15 +40,25 @@ struct RemoteSheet: View {
 
     private var topBar: some View {
         HStack(spacing: 14) {
-            key(.back, "Back", size: 56) { Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)) }
+            // Leaves this page (not a TV command; Back for the TV is the big button below).
+            Button { dismiss() } label: {
+                ZStack {
+                    Color.clear.glassGlare(.regular.interactive(), in: Circle())
+                    Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold))
+                }
+                .frame(width: 56, height: 56)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Close remote")
             Button { press(.openJellyfin) } label: {
                 ZStack {
                     Color.clear.glassGlare(.regular.interactive(), in: .capsule)
                     if sending == .openJellyfin {
                         ProgressView()
                     } else {
-                        Label("Open Jellyfin", systemImage: "play.rectangle.fill")
-                            .font(.headline)
+                        Text("Open Jellyfin").font(.headline)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -67,6 +77,8 @@ struct RemoteSheet: View {
     private var bottomBar: some View {
         HStack {
             key(.playPause, "Play or pause", size: 84) { Image(systemName: "playpause").font(.system(size: 26, weight: .semibold)) }
+            Spacer()
+            key(.back, "Back", size: 112) { Image(systemName: "chevron.left").font(.system(size: 34, weight: .semibold)) }
             Spacer()
             key(.home, "Home", size: 84) { Image(systemName: "house").font(.system(size: 26, weight: .semibold)) }
         }
