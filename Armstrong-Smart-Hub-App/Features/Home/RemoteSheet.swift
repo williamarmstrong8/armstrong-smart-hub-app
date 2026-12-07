@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The Fire TV remote as a full page, laid out like the Apple TV Remote on iPhone, in the app's glass.
 struct RemoteSheet: View {
@@ -10,9 +11,8 @@ struct RemoteSheet: View {
     @State private var toast = Toast()
     @State private var taps = 0
     @State private var presses = RemotePresses()
-    @State private var typing = false
-    @State private var typed = ""
-    @FocusState private var typeFocused: Bool
+    /// True while a text field on the TV has its on-screen keyboard up; the phone's keyboard follows it.
+    @State private var tvKeyboard = false
 
     @State private var anchor: CGPoint?
     @State private var swiped = false
@@ -26,10 +26,9 @@ struct RemoteSheet: View {
         VStack(spacing: 22) {
             topBar
             touchSurface
-            if typing { typeBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
             bottomBar
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.9), value: typing)
+        .background { TVKeyboardInput(active: tvKeyboard, onText: typeOnTV) }
         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hubPageStyle()
@@ -38,6 +37,7 @@ struct RemoteSheet: View {
         .toast(toast)
         .task { await sendPresses() }
         .task { await keepWarm() }
+        .task { await followTVKeyboard() }
     }
 
     // MARK: Pieces
@@ -57,20 +57,6 @@ struct RemoteSheet: View {
             .foregroundStyle(.primary)
             .accessibilityLabel("Close remote")
             volumeRocker
-            Button {
-                typing.toggle()
-                if typing { typeFocused = true } else { typeFocused = false }
-            } label: {
-                ZStack {
-                    Color.clear.glassGlare(.regular.interactive(), in: Circle())
-                    Image(systemName: "keyboard").font(.system(size: 20, weight: .semibold))
-                }
-                .frame(width: 56, height: 56)
-                .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .accessibilityLabel("Type on the TV")
             key(.power, "Power", size: 56) { Image(systemName: "power").font(.system(size: 20, weight: .semibold)) }
         }
     }
@@ -101,40 +87,6 @@ struct RemoteSheet: View {
         .clipShape(.capsule)
         .disabled(!canAdjust)
         .opacity(canAdjust ? 1 : 0.35)
-    }
-
-    /// A glass field that sends what's typed to the TV's text box (search, sign-in).
-    private var typeBar: some View {
-        HStack(spacing: 10) {
-            TextField("Type on the TV", text: $typed)
-                .focused($typeFocused)
-                .submitLabel(.send)
-                .onSubmit { sendTyped() }
-                .padding(.horizontal, 18).frame(height: 52)
-                .glassGlare(.regular.interactive(), in: .capsule)
-            Button { sendTyped() } label: {
-                Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold))
-                    .frame(width: 52, height: 52)
-                    .glassGlare(.regular.interactive(), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(typed.isEmpty)
-            .accessibilityLabel("Send text")
-        }
-    }
-
-    private func sendTyped() {
-        let text = typed
-        guard !text.isEmpty, let target = entity.remoteTarget(.select) else { return }
-        taps += 1
-        typed = ""
-        Task {
-            do {
-                let _: Empty? = try await session.api.run("remote", [.string(target), .string("text"), .string(text)])
-            } catch {
-                toast.error(error)
-            }
-        }
     }
 
     private var bottomBar: some View {
@@ -227,8 +179,47 @@ struct RemoteSheet: View {
     }
 
     private func sendPresses() async {
-        for await (target, command) in presses.stream {
-            await send(target, command)
+        for await _ in presses.wakes {
+            while let (target, op) = presses.take() {
+                switch op {
+                case .press(let command): await send(target, command)
+                case .text(let text): await sendText(target, text)
+                }
+            }
+        }
+    }
+
+    /// What the phone's keyboard typed: letters as they come, "\u{8}" for Backspace, "\n" for Return.
+    private func typeOnTV(_ text: String) {
+        guard let target = entity.remoteTarget(.select) else { return }
+        presses.type(target, text)
+    }
+
+    private func sendText(_ target: String, _ text: String) async {
+        struct Reply: Decodable { let lastError: String? }
+        do {
+            let reply: Reply? = try await session.api.run("remote", [.string(target), .string("text"), .string(text)])
+            if let message = reply?.lastError { toast.show(message, error: true) }
+        } catch {
+            toast.error(error)
+        }
+    }
+
+    /// Asks the Pi to wait for the TV's on-screen keyboard to open or close (it answers on a change,
+    /// or after ~20 s), so opening a search on the TV brings up the phone's keyboard by itself.
+    private func followTVKeyboard() async {
+        guard let target = entity.remoteTarget(.select) else { return }
+        struct State: Decodable { let open: Bool; let supported: Bool }
+        while !Task.isCancelled {
+            do {
+                let state: State? = try await session.api.run("remoteKeyboard", [.string(target), .bool(tvKeyboard)], timeout: 40)
+                guard let state, state.supported else { return }
+                if state.open != tvKeyboard { tvKeyboard = state.open }
+            } catch is CancellationError {
+                return
+            } catch {
+                try? await Task.sleep(for: .seconds(5))
+            }
         }
     }
 
@@ -257,19 +248,71 @@ struct RemoteSheet: View {
     }
 }
 
-/// The remote's presses, in the order they were made.
+/// The remote's presses and typing, in the order they were made. Letters typed while an earlier
+/// request is still out go together in the next one.
 @MainActor
 final class RemotePresses {
-    let stream: AsyncStream<(String, RemoteCommand)>
-    private let continuation: AsyncStream<(String, RemoteCommand)>.Continuation
+    enum Op { case press(RemoteCommand), text(String) }
+
+    let wakes: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+    private var queue: [(String, Op)] = []
 
     init() {
-        (stream, continuation) = AsyncStream.makeStream(of: (String, RemoteCommand).self)
+        (wakes, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     }
 
     func add(_ target: String, _ command: RemoteCommand) {
-        continuation.yield((target, command))
+        queue.append((target, .press(command)))
+        continuation.yield()
+    }
+
+    func type(_ target: String, _ text: String) {
+        if let last = queue.last, last.0 == target, case .text(let earlier) = last.1 {
+            queue[queue.count - 1].1 = .text(earlier + text)
+        } else {
+            queue.append((target, .text(text)))
+        }
+        continuation.yield()
+    }
+
+    func take() -> (String, Op)? {
+        queue.isEmpty ? nil : queue.removeFirst()
     }
 
     deinit { continuation.finish() }
+}
+
+/// An invisible view that holds the iPhone keyboard while `active`, and hands every key to `onText`
+/// (Backspace as "\u{8}", Return as "\n"). Plain key input: no autocorrect or smart punctuation,
+/// so what's typed is exactly what reaches the TV.
+struct TVKeyboardInput: UIViewRepresentable {
+    let active: Bool
+    let onText: (String) -> Void
+
+    func makeUIView(context: Context) -> KeyView { KeyView() }
+
+    func updateUIView(_ view: KeyView, context: Context) {
+        view.onText = onText
+        if active, !view.isFirstResponder {
+            DispatchQueue.main.async { view.becomeFirstResponder() }
+        } else if !active, view.isFirstResponder {
+            view.resignFirstResponder()
+        }
+    }
+
+    final class KeyView: UIView, UIKeyInput {
+        var onText: (String) -> Void = { _ in }
+        var autocorrectionType: UITextAutocorrectionType = .no
+        var autocapitalizationType: UITextAutocapitalizationType = .none
+        var spellCheckingType: UITextSpellCheckingType = .no
+        var smartQuotesType: UITextSmartQuotesType = .no
+        var smartDashesType: UITextSmartDashesType = .no
+        var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
+        var returnKeyType: UIReturnKeyType = .search
+        override var canBecomeFirstResponder: Bool { true }
+        var hasText: Bool { true }  // so Backspace still reaches the TV with nothing typed here
+        func insertText(_ text: String) { onText(text) }
+        func deleteBackward() { onText("\u{8}") }
+    }
 }
