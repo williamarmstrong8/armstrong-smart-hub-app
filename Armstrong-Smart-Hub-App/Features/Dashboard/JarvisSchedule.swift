@@ -3,10 +3,10 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// Jarvis's timers, reminders and scheduled actions. The Pi keeps the list and fires them
-/// (actions run there, the phone gets a notification); the wall copies the timers and
-/// reminders of the next day into its own AlarmKit alarms, so they ring here even while
-/// the wall is asleep, and shows what's running next to the clock.
+/// Jarvis's timers, reminders and scheduled actions. The Pi keeps the list and fires them:
+/// actions run there, reminders are said out loud on the stereo and sent to the phone. The
+/// wall copies timers into its own AlarmKit alarms, so they ring here even while it's
+/// asleep, and shows what's running next to the clock.
 @MainActor
 @Observable
 final class JarvisSchedule {
@@ -18,7 +18,8 @@ final class JarvisSchedule {
         let repeats: String?
 
         var date: Date? { JarvisSchedule.parse(at) }
-        var rings: Bool { kind == "timer" || kind == "reminder" }
+        /// Only timers ring here; reminders are announced on the stereo by the Pi.
+        var rings: Bool { kind == "timer" }
     }
 
     private(set) var items: [Item] = []
@@ -50,7 +51,8 @@ final class JarvisSchedule {
         set { defaults.set(Array(newValue), forKey: "schedule.alarmIDs") }
     }
 
-    /// Every timer and reminder of the next day has an alarm here, and nothing else does.
+    /// Every timer of the next day has an alarm here, and nothing else does (alarms made for
+    /// reminders before they were announced instead are cancelled too).
     private func syncAlarms() async {
         let manager = AlarmManager.shared
         let horizon = Date.now.addingTimeInterval(24 * 3600)
