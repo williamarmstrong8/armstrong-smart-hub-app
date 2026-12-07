@@ -170,7 +170,7 @@ struct DietCard: View {
     /// Log a meal morphs into the ways to give it: from the kitchen (when there's
     /// anything in it), or typed or said.
     private var choosing: some View {
-        let hasKitchen = !store.freshPantry.isEmpty
+        let hasKitchen = !store.pantry.isEmpty
         return VStack(alignment: .leading, spacing: 12) {
             stepTitle("Log a meal", subtitle: hasKitchen ? "Pick from your kitchen, or type or say it" : "Type it or say it") { go(.idle) }
             if hasKitchen {
@@ -192,7 +192,7 @@ struct DietCard: View {
 
     /// What's in his kitchen as chips: tap what went into the meal.
     private var kitchen: some View {
-        let items = store.freshPantry.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let items = store.pantry.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         return VStack(alignment: .leading, spacing: 14) {
             stepTitle("What went in?", subtitle: picked.isEmpty ? "Tap what you used" : "\(picked.count) picked") { go(.idle) }
             FlowLayout(spacing: 8) {
@@ -493,6 +493,8 @@ struct DietPage: View {
     @State private var importing: ReceiptStart?
     @State private var pickingPhotos = false
     @State private var picked: [PhotosPickerItem] = []
+    @State private var addingFood = false
+    @State private var changingFood: PantryItem?
 
     var body: some View {
         let insights = DietInsights(store: store)
@@ -527,39 +529,53 @@ struct DietPage: View {
 
     // MARK: Kitchen
 
-    /// What he has: a few foods, the last receipt, and the way to import one.
+    /// What he has, as a plain list: tap a food to say what it really is, X when it's
+    /// run out. Import a receipt or add a food by hand underneath.
     private var kitchen: some View {
-        let fresh = store.freshPantry
-        let low = fresh.filter { item in item.foodID.flatMap(store.food)?.level == .low }.count
-        let trailing = store.receipts.first.map { "Last: \($0.title)" }
-        return FitSection(title: "Your kitchen", trailing: trailing) {
-            if fresh.isEmpty {
+        let items = store.pantry.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return FitSection(title: "Your kitchen") {
+            if items.isEmpty {
                 Takeaway(text: "Import a grocery receipt (a scan, a screenshot of your Whole Foods order, a PDF or the email's text) and the meal ideas use what you have.")
             } else {
-                Text("\(fresh.count) foods, \(low) of them low FODMAP").font(.subheadline).foregroundStyle(BrickLook.ink)
-                FlowLayout(spacing: 6) {
-                    ForEach(fresh.prefix(12)) { item in
-                        HStack(spacing: 5) {
-                            FodmapDot(level: item.foodID.flatMap(store.food)?.level ?? .unknown, size: 7)
-                            Text(item.name).font(.caption.weight(.medium)).foregroundStyle(BrickLook.ink).lineLimit(1)
+                VStack(spacing: 0) {
+                    ForEach(items) { item in
+                        HStack(spacing: 12) {
+                            Button { changingFood = item } label: {
+                                HStack(spacing: 12) {
+                                    FodmapDot(level: item.foodID.flatMap(store.food)?.level ?? .unknown)
+                                    Text(item.name).font(.body).foregroundStyle(BrickLook.ink).lineLimit(1)
+                                    Spacer(minLength: 4)
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Changes which food this is")
+                            Button {
+                                withAnimation(HubMotion.standard) { store.markGone(item) }
+                            } label: {
+                                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(BrickLook.soft)
+                                    .frame(width: HubLayout.minHitTarget, height: HubLayout.minHitTarget)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Ran out of \(item.name)")
                         }
-                        .padding(.horizontal, 10).frame(minHeight: 28)
-                        .glassGlare(.regular, in: .capsule)
+                        .frame(minHeight: 46)
+                        .transition(.opacity)
+                        if item.id != items.last?.id { BrickDivider() }
                     }
                 }
             }
             HStack(spacing: 10) {
-                DietCardButton(title: "Import receipt", symbol: "doc.text.viewfinder", primary: fresh.isEmpty) { pickingPhotos = true }
-                if !store.pantry.isEmpty {
-                    NavigationLink { PantryPage() } label: {
-                        Label("Kitchen", systemImage: "refrigerator")
-                            .font(.body.weight(.semibold)).foregroundStyle(BrickLook.ink)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            .glassGlare(.regular.interactive(), in: .capsule)
-                    }
-                    .buttonStyle(.plain)
-                }
+                DietCardButton(title: "Import receipt", symbol: "doc.text.viewfinder", primary: items.isEmpty) { pickingPhotos = true }
+                DietCardButton(title: "Add a food", symbol: "plus", primary: false) { addingFood = true }
             }
+        }
+        .sheet(isPresented: $addingFood) {
+            FoodPickerSheet(title: "Add to your kitchen") { store.addToPantry($0) }
+        }
+        .sheet(item: $changingFood) { item in
+            FoodPickerSheet(title: "What is “\(item.name)”?") { food in store.setFood(item, food) }
         }
     }
 
