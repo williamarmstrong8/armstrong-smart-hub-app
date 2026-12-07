@@ -60,7 +60,7 @@ struct RemoteSheet: View {
             .disabled(entity.remoteTarget(.openJellyfin) == nil || sending == .openJellyfin)
             .opacity(entity.remoteTarget(.openJellyfin) == nil ? 0.35 : 1)
             .accessibilityLabel("Open Jellyfin")
-            key(.power, "Power", size: 56) { Image(systemName: "power").font(.system(size: 20, weight: .semibold)).foregroundStyle(.red) }
+            key(.power, "Power", size: 56) { Image(systemName: "power").font(.system(size: 20, weight: .semibold)) }
         }
     }
 
