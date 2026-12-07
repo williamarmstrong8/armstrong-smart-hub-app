@@ -28,7 +28,7 @@ final class WallSleep {
 
     func sleep(until wakeAt: Date? = nil) {
         pending = false
-        guard !asleep else { return }
+        guard !asleep else { dim(); return }
         asleep = true
         if let screen {
             brightness = screen.brightness
@@ -46,6 +46,18 @@ final class WallSleep {
         } else {
             KeepAwake.release()
         }
+    }
+
+    /// "Hey Jarvis" in the night: the screen stays black, but bright enough to see Jarvis on it.
+    func summon() {
+        guard asleep else { return }
+        screen?.brightness = max(brightness, 0.2)
+    }
+
+    /// Jarvis is done: back to a dark screen.
+    func dim() {
+        guard asleep else { return }
+        screen?.brightness = 0
     }
 
     func wake() {
@@ -95,7 +107,9 @@ struct DashboardTab: View {
             // Bedtime: once Jarvis has said goodnight, the wall goes dark. Jarvis waking up (or
             // the iPad being unlocked in the morning) brings it back.
             .onChange(of: voice.presented) { _, up in
-                if up { sleep.wake() } else if sleep.pending { sleep.sleep(until: WallSleep.morning(alarm: wake.scheduled)) }
+                if up { sleep.summon() }
+                else if sleep.pending { sleep.sleep(until: WallSleep.morning(alarm: wake.scheduled)) }
+                else { sleep.dim() }
             }
             .onChange(of: scenePhase) { _, phase in if phase == .active { sleep.wake() } }
             // Home polls on its own; restarted whenever the app comes back to the front.
@@ -304,8 +318,7 @@ struct DashboardView: View {
         .background(BrickLook.page.ignoresSafeArea())
         .foregroundStyle(BrickLook.ink)
         .tint(BrickLook.ink)
-        .overlay { VoiceOverlay(agent: voice) }
-        // Asleep for the night: black, over everything. A tap wakes it.
+        // Asleep for the night: black, over the wall. A tap wakes it.
         .overlay {
             if sleep.asleep {
                 Color.black.ignoresSafeArea()
@@ -314,6 +327,8 @@ struct DashboardView: View {
                     .transition(.opacity)
             }
         }
+        // Jarvis sits above the black, so "Hey Jarvis" at night shows the big orb and nothing else.
+        .overlay { VoiceOverlay(agent: voice, asleep: sleep.asleep) }
         .animation(.easeInOut(duration: 1.2), value: sleep.asleep)
         .persistentSystemOverlays(.hidden)
         .onAppear { KeepAwake.hold() }

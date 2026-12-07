@@ -5,13 +5,30 @@ import SwiftUI
 /// to show, Jarvis takes the screen: the orb moves into a header and the card takes the stage.
 struct VoiceOverlay: View {
     let agent: VoiceAgent
+    /// The wall is in bedtime mode: no dashboard behind, so Jarvis is just the big orb, centred
+    /// on black, with what's said under it.
+    var asleep = false
 
     @Namespace private var space
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         ZStack {
-            if agent.presented, !hasStage {
+            if agent.presented, !hasStage, asleep {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    VStack(spacing: 28) {
+                        orb.frame(width: 300, height: 300)
+                        Captions(agent: agent, compact: false)
+                            .frame(maxWidth: 560)
+                        if let notice = agent.notice { NoticePill(text: notice) }
+                    }
+                }
+                .contentShape(.rect)
+                .onTapGesture { agent.end() }
+                .environment(\.colorScheme, .dark)
+                .transition(.opacity)
+            } else if agent.presented, !hasStage {
                 // Listening or thinking: just the orb, small, in the corner. Tap it to cancel.
                 VStack(alignment: .trailing, spacing: 12) {
                     if let notice = agent.notice { NoticePill(text: notice) }
