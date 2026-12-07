@@ -29,7 +29,6 @@ struct RemoteSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hubPageStyle()
         .toolbar(.hidden, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
         .sensoryFeedback(.impact(weight: .light), trigger: taps)
         .toast(toast)
         .task { await sendPresses() }
