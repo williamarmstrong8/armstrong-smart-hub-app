@@ -534,8 +534,7 @@ struct BrickEmergencyPage: View {
                 Text("Emergency Unbrick")
                     .font(.system(size: 18, weight: .medium))
                     .frame(maxWidth: .infinity).padding(.vertical, 22)
-                    .background(BrickLook.pill, in: Capsule())
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 4)
+                    .glassGlare(.regular.interactive(), in: .capsule)
             }
             .buttonStyle(.plain)
             .disabled(!store.isBlocking || store.emergencyLeft == 0)
