@@ -49,6 +49,10 @@ nonisolated enum ReceiptReader {
         struct Piece { var text: String; var minX: CGFloat; var midY: CGFloat; var height: CGFloat }
         let pieces: [Piece] = (request.results ?? []).compactMap { obs in
             guard let top = obs.topCandidates(1).first, top.confidence >= 0.25 else { return nil }
+            // The order page's grey "No image available" box where a product photo would be.
+            if top.string.range(of: #"^\s*(no\s+image(\s+available)?|available)\s*$"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                return nil
+            }
             let b = obs.boundingBox
             return Piece(text: top.string, minX: b.minX, midY: b.midY, height: b.height)
         }
@@ -189,6 +193,9 @@ nonisolated enum ReceiptReader {
             // (a heading, a stray row) wasn't part of this name.
             if row.range(of: price, options: .regularExpression) != nil { name = [] }
             let text = row.replacingOccurrences(of: price, with: "", options: .regularExpression)
+                // The placeholder where a product photo would be, if it was read with the name.
+                .replacingOccurrences(of: #"\bno\s+image(\s+available)?\b"#, with: "", options: [.regularExpression, .caseInsensitive])
+                .replacingOccurrences(of: #"^\s*available\s*$"#, with: "", options: [.regularExpression, .caseInsensitive])
                 .trimmingCharacters(in: .whitespaces)
             if !text.isEmpty { name.append(text) }
         }
