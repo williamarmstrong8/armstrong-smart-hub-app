@@ -589,6 +589,10 @@ nonisolated enum LocalJarvis {
         - "Remember that…", or a lasting preference, interest or fact about their life → remember. "Forget that…" → forget.
         - "What did I ask you…", "what was that movie I wanted", anything older than the list above → recall.
         - Facts are learned from conversations automatically too, so only call remember when asked or for something clearly worth keeping.
+
+        Lights:
+        - "Turn my lights down/up/off/on", "dim the lights", "brighter" with no room named means William's room lamp only, never the other lights.
+        - After any light change, say nothing at all: no confirmation, no "done", no acknowledgement. Just make the change and stay silent.
         """
     }
 
