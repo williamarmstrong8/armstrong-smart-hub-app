@@ -209,12 +209,35 @@ struct HomeView: View {
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 piBadge
+                remoteBadge
                 jarvisButton
             }
+            .animation(HubMotion.standard, value: TVActivityController.shared.isPlaying)
             .padding(.top, 18)
         }
         .frame(maxWidth: .infinity)
         .frame(height: HubLayout.heroHeight)
+    }
+
+    /// While something plays on the TV: a badge that opens its remote.
+    @ViewBuilder
+    private var remoteBadge: some View {
+        if TVActivityController.shared.isPlaying,
+           let tv = store.entities.first(where: { $0.control == .remote && !$0.isUnavailable })
+                ?? store.entities.first(where: { $0.isTV && !$0.isUnavailable }) {
+            Button { remote = tv } label: {
+                Label("Remote", systemImage: "appletvremote.gen4.fill")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(HubDesign.ink)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .glassGlare(.regular.interactive(), in: .capsule)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("TV remote")
+            .accessibilityHint("Opens the remote while something is playing")
+            .transition(.scale.combined(with: .opacity))
+        }
     }
 
     /// A badge like the Pi's, beside it.

@@ -1,5 +1,6 @@
 import ActivityKit
 import Foundation
+import Observation
 import UIKit
 
 /// What the hub says the TV's Jellyfin is playing (nowPlaying).
@@ -23,6 +24,7 @@ struct NowPlaying: Decodable, Equatable {
 /// the hub's answer. It ends when the TV stops, or is marked stale when the
 /// title should have finished.
 @MainActor
+@Observable
 final class TVActivityController {
     static let shared = TVActivityController()
 
@@ -30,6 +32,8 @@ final class TVActivityController {
     var api: APIClient?
     /// The TV for the volume buttons, from Home's last poll.
     var tv: HAEntity?
+    /// Something is playing on the TV right now (Home shows a remote badge while it is).
+    private(set) var isPlaying = false
 
     private var activity: Activity<TVActivityAttributes>? { Activity<TVActivityAttributes>.activities.first }
     private var state: TVActivityState? { activity?.content.state }
@@ -90,6 +94,7 @@ final class TVActivityController {
     }
 
     private func apply(_ now: NowPlaying) async {
+        isPlaying = now.playing && now.title != nil
         guard now.playing, let title = now.title else {
             await endAll()
             return
@@ -117,6 +122,7 @@ final class TVActivityController {
     }
 
     func endAll() async {
+        isPlaying = false
         for a in Activity<TVActivityAttributes>.activities {
             await a.end(nil, dismissalPolicy: .immediate)
         }
