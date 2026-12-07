@@ -137,7 +137,7 @@ struct MusicPlayerView: View {
     private func arrive() {
         guard let direction = leaving else { return }
         leaving = nil
-        var jump = Transaction()
+        var jump = SwiftUI.Transaction()
         jump.disablesAnimations = true
         withTransaction(jump) { artX = -direction * width }
         withAnimation(.spring(duration: 0.5, bounce: 0.15)) { artX = 0 }
