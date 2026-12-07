@@ -55,11 +55,7 @@ struct RemoteSheet: View {
             Button { press(.openJellyfin) } label: {
                 ZStack {
                     Color.clear.glassGlare(.regular.interactive(), in: .capsule)
-                    if sending == .openJellyfin {
-                        ProgressView()
-                    } else {
-                        Text("Open Jellyfin").font(.headline)
-                    }
+                    Text("Open Jellyfin").font(.headline)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 56)
@@ -67,7 +63,9 @@ struct RemoteSheet: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
-            .disabled(entity.remoteTarget(.openJellyfin) == nil || sending == .openJellyfin)
+            .disabled(entity.remoteTarget(.openJellyfin) == nil)
+            // A second tap while the first is still going out is ignored, with no change to how it looks.
+            .allowsHitTesting(sending != .openJellyfin)
             .opacity(entity.remoteTarget(.openJellyfin) == nil ? 0.35 : 1)
             .accessibilityLabel("Open Jellyfin")
             key(.power, "Power", size: 56) { Image(systemName: "power").font(.system(size: 20, weight: .semibold)) }
@@ -135,14 +133,15 @@ struct RemoteSheet: View {
         } label: {
             ZStack {
                 Color.clear.glassGlare(.regular.interactive(), in: Circle())
-                if sending == command { ProgressView() } else { label() }
+                label()
             }
             .frame(width: size, height: size)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
-        .disabled(entity.remoteTarget(command) == nil || sending == command)
+        .disabled(entity.remoteTarget(command) == nil)
+        .allowsHitTesting(sending != command)
         .opacity(entity.remoteTarget(command) == nil ? 0.35 : 1)
         .accessibilityLabel(title)
     }
