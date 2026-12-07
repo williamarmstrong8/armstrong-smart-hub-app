@@ -42,6 +42,10 @@ final class VoiceAgent {
     private(set) var hint: VoiceView.Kind?
     private(set) var heard = ""
     private(set) var reply = ""
+    /// The reply has finished arriving (the phone shows it whole, not word by word).
+    private(set) var replyDone = false
+    /// Extra seconds to stay up after a reply, to read it (the phone with its volume down).
+    var lingerAfterReply: ((_ reply: String) -> Double)?
     private(set) var notice: String?
     /// The wake word is loaded and the mic is delivering audio to it.
     private(set) var wakeReady = false
@@ -141,7 +145,7 @@ final class VoiceAgent {
         if detector == nil {
             do {
                 let detector = try WakeWordDetector()
-                detector.onWake = { [weak self] _ in self?.activate() }
+                detector.onWake = { [weak self] score in self?.woke(score) }
                 self.detector = detector
             } catch {
                 setupError = error.localizedDescription
@@ -284,7 +288,49 @@ final class VoiceAgent {
 
     // MARK: Conversation
 
-    func activate() {
+    /// The wake word fired. The wall and the phone can both hear it: each asks the Pi, and only
+    /// the one that heard it best answers. Mic audio starts buffering straight away, so nothing
+    /// said after "Jarvis" is lost while they settle it.
+    private var deciding = false
+
+    private func woke(_ score: Float) {
+        guard phase == .idle, !deciding else { return }
+        guard let api else { return activate() }
+        deciding = true
+        detector?.setEnabled(false)
+        pipe.reset()
+        audio.beginStreaming()
+        let loudness = audio.recentPeak()
+        Task {
+            let go = await Self.answers(api: api, score: score, loudness: loudness)
+            deciding = false
+            if go {
+                activate(streaming: true)
+            } else {
+                audio.endStreaming()
+                pipe.reset()
+                detector?.setEnabled(true)
+            }
+        }
+    }
+
+    /// Whether this device answers. If the Pi can't say (or is an older hub), it does.
+    private static func answers(api: APIClient, score: Float, loudness: Float) async -> Bool {
+        struct Body: Encodable { let device: String; let score: Float; let loudness: Float }
+        struct Reply: Decodable { let go: Bool }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "wall" : "phone"
+        do {
+            let reply: Reply = try await api.send(
+                api.request("/api/mobile/voice/wake", method: "POST", body: Body(device: device, score: score, loudness: loudness), timeout: 1.5)
+            )
+            return reply.go
+        } catch {
+            return true
+        }
+    }
+
+    /// `streaming`: the mic is already going up (the wake word started it).
+    func activate(streaming: Bool = false) {
         guard phase == .idle else { return }
         followUp?.cancel()
         followUp = nil
@@ -304,6 +350,7 @@ final class VoiceAgent {
         }
         heard = ""
         reply = ""
+        replyDone = false
         hint = nil
         withAnimation(.spring(duration: 0.5, bounce: 0.2)) {
             presented = true
@@ -312,8 +359,10 @@ final class VoiceAgent {
         }
         detector?.setEnabled(false)
         // Mic audio (from just before the wake word) buffers until the socket opens.
-        pipe.reset()
-        audio.beginStreaming()
+        if !streaming {
+            pipe.reset()
+            audio.beginStreaming()
+        }
         beginTurn()
 
         Task {
@@ -431,6 +480,7 @@ final class VoiceAgent {
             responseHadCalls = false
             responseFinished = false
             reply = ""
+            replyDone = false
 
         case "audio-delta", "audio-chunk":
             // Already queued for playback on the socket's queue.
@@ -452,6 +502,7 @@ final class VoiceAgent {
                 responseFinished = true
                 if pendingCalls == 0 { client?.createResponse() }
             } else {
+                replyDone = true
                 remember(heard: heard, reply: reply)
                 scheduleFollowUp()
             }
@@ -601,6 +652,7 @@ final class VoiceAgent {
         userSpeaking = true
         beginTurn()
         reply = ""
+        replyDone = false
         withAnimation(.easeOut(duration: 0.25)) { phase = .listening }
     }
 
@@ -626,7 +678,7 @@ final class VoiceAgent {
             if Task.isCancelled { return }
             if endAfterReply { return end() }
             withAnimation(.easeOut(duration: 0.3)) { phase = .listening }
-            try? await Task.sleep(for: .seconds(Self.followUpSeconds))
+            try? await Task.sleep(for: .seconds(max(Self.followUpSeconds, lingerAfterReply?(reply) ?? 0)))
             if Task.isCancelled { return }
             end()
         }

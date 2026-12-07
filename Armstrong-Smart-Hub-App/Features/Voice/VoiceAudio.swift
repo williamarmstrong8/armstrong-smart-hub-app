@@ -282,6 +282,11 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         lock.withLock { (micLevel, outputLevel) }
     }
 
+    private var peakLevel: Float = 0
+    /// How loud the last second or so was here, 0...1: the wall and the phone compare it to
+    /// decide which of them was closer to "Hey Jarvis".
+    func recentPeak() -> Float { lock.withLock { peakLevel } }
+
     enum AudioError: LocalizedError {
         case noMicrophone
         var errorDescription: String? { "No microphone is available." }
@@ -297,6 +302,8 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         let level = Self.level(buffer)
         lock.withLock {
             micLevel = micLevel * 0.6 + level * 0.4
+            // Falls by half in about a second: still holds "Hey Jarvis" when the wake word fires.
+            peakLevel = max(level, peakLevel * 0.985)
             lastMicAt = CFAbsoluteTimeGetCurrent()
         }
 

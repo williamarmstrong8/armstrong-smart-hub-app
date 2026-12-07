@@ -1,21 +1,30 @@
 import SwiftUI
 
-/// Jarvis on the iPhone: it grows out of the Dynamic Island. Listening, it's a black panel
-/// across the top with the orb and what's being said, and the app stays usable underneath.
-/// With a card to show, the panel drops further and holds the wall's card, drawn at the wall's
-/// proportions and scaled to the phone, over a dimmed app. A tap on it (or the dim) ends it.
+/// Jarvis on the iPhone: it grows out of the Dynamic Island. The panel wraps around the island
+/// and everything in it sits below the island's line, so a Live Activity there never covers it.
+/// Listening, it's just the orb and what you said; the app stays usable underneath. With a card
+/// to show, it drops further and holds the wall's card, drawn at the wall's proportions and
+/// scaled to the phone, over a dimmed app. Jarvis's words are spoken, not shown, unless the
+/// volume is down: then the reply appears whole once it's finished. A tap on it ends it.
 struct JarvisIsland: View {
-    let agent: VoiceAgent
+    let jarvis: PhoneJarvis
     /// The panel's frame on screen, for the window's hit testing.
     let onPanel: (CGRect) -> Void
 
+    private var agent: VoiceAgent { jarvis.agent }
+
     @State private var open = false
     @State private var cardHeight: CGFloat = 0
+    @State private var replyHeight: CGFloat = 0
 
-    /// The Dynamic Island's size and place (iPhone 14 Pro and later).
+    /// The Dynamic Island's size and place (iPhone 14 Pro and later). A Live Activity widens it
+    /// but keeps its height.
     private static let island = CGSize(width: 126, height: 37)
     private static let islandTop: CGFloat = 11
     private static let corner: CGFloat = 44
+
+    /// Shown only when the phone can't be heard.
+    private var showsReply: Bool { jarvis.quiet && agent.replyDone && !agent.reply.isEmpty }
 
     var body: some View {
         GeometryReader { geo in
@@ -35,7 +44,7 @@ struct JarvisIsland: View {
                         .transition(.opacity)
                 }
 
-                panel(width: width, maxStage: full.height * 0.6)
+                panel(width: width, maxStage: full.height * 0.6, below: hasIsland ? Self.island.height + 6 : 0)
                     .frame(width: open ? width : Self.island.width, height: open ? nil : Self.island.height, alignment: .top)
                     .background(.black, in: shape)
                     .clipShape(shape)
@@ -54,6 +63,7 @@ struct JarvisIsland: View {
         .sensoryFeedback(.impact(weight: .light), trigger: open) { _, now in now }
         .animation(.spring(duration: 0.5, bounce: 0.18), value: agent.hasCard)
         .animation(.spring(duration: 0.45, bounce: 0.12), value: cardHeight)
+        .animation(.spring(duration: 0.45, bounce: 0.15), value: showsReply)
         .animation(.easeOut(duration: 0.25), value: agent.notice)
         .onChange(of: agent.presented, initial: true) { _, up in
             // A beat later, so the window is on screen before the panel grows out of the island.
@@ -64,13 +74,13 @@ struct JarvisIsland: View {
     }
 
     /// Laid out at full width from the start, so nothing reflows as it grows; the island's
-    /// shape crops it on the way out and in.
-    private func panel(width: CGFloat, maxStage: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+    /// shape crops it on the way out and in. `below`: the island's band at the top, kept empty.
+    private func panel(width: CGFloat, maxStage: CGFloat, below: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Orb(phase: agent.phase, levels: agent.levels)
-                    .frame(width: 46, height: 46)
-                IslandCaptions(agent: agent)
+                    .frame(width: 40, height: 40)
+                IslandStatus(agent: agent)
             }
             if let notice = agent.notice {
                 Label(notice, systemImage: "exclamationmark.circle.fill")
@@ -78,13 +88,28 @@ struct JarvisIsland: View {
                     .foregroundStyle(.secondary)
                     .transition(.opacity)
             }
+            if showsReply {
+                ScrollView {
+                    Text(agent.reply)
+                        .font(.body)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { replyHeight = $0 }
+                }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(max(replyHeight, 1), agent.hasCard ? 120 : 260))
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
             if agent.hasCard {
                 stage(width: width - 32)
                     .frame(height: min(max(cardHeight, 1), maxStage))
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.top, 12 + below)
+        .padding(.bottom, 14)
         .frame(width: width, alignment: .topLeading)
         .opacity(open ? 1 : 0)
         .scaleEffect(open ? 1 : 0.55, anchor: .top)
@@ -151,44 +176,28 @@ private struct ScaledCard<Content: View>: View {
     }
 }
 
-/// What you said, and what Jarvis is saying, beside the orb.
-private struct IslandCaptions: View {
+/// Beside the orb: what you said (one line), or what Jarvis is doing. Its reply is spoken.
+private struct IslandStatus: View {
     let agent: VoiceAgent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if !agent.heard.isEmpty {
-                Text(agent.heard)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .transition(.opacity)
-            }
-            if !agent.reply.isEmpty {
-                Text(agent.reply)
-                    .font(.headline)
-                    .lineLimit(agent.hasCard ? 3 : 6)
-                    .transition(.opacity)
-            } else if agent.heard.isEmpty || agent.phase == .thinking {
-                Text(status)
-                    .font(.headline)
-                    .contentTransition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .foregroundStyle(.white)
-        .animation(.easeOut(duration: 0.25), value: agent.heard)
-        .animation(.easeOut(duration: 0.2), value: agent.reply)
-        .animation(.easeOut(duration: 0.25), value: agent.phase)
+        Text(line)
+            .font(agent.heard.isEmpty ? .headline : .subheadline)
+            .foregroundStyle(agent.heard.isEmpty ? .white : .secondary)
+            .lineLimit(1)
+            .truncationMode(.head)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentTransition(.opacity)
+            .animation(.easeOut(duration: 0.25), value: line)
     }
 
-    private var status: String {
+    private var line: String {
+        if !agent.heard.isEmpty { return agent.heard }
         switch agent.phase {
-        case .idle: ""
-        case .connecting: "Hey"
-        case .listening: "Listening…"
-        case .thinking: "One sec…"
-        case .speaking: ""
+        case .idle, .speaking: return ""
+        case .connecting: return "Hey"
+        case .listening: return "Listening…"
+        case .thinking: return "One sec…"
         }
     }
 }

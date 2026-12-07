@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -27,6 +28,12 @@ final class PhoneJarvis {
         didSet { if paused != oldValue { apply() } }
     }
 
+    /// The phone's volume is all the way down (or nearly): Jarvis can't be heard, so its reply
+    /// is shown in the panel instead, and stays up long enough to read.
+    private(set) var quiet = false
+    private static let quietVolume: Float = 0.07
+    @ObservationIgnored private var volumeWatch: NSKeyValueObservation?
+
     @ObservationIgnored private var api: APIClient?
     @ObservationIgnored private var active = false
     @ObservationIgnored private var window: JarvisWindow?
@@ -36,6 +43,16 @@ final class PhoneJarvis {
 
     private init() {
         agent.localTool = { [weak self] name, arguments in await self?.runTool(name, arguments) }
+        agent.lingerAfterReply = { [weak self] reply in
+            guard self?.quiet == true else { return 0 }
+            // About a reading pace, a couple of seconds at least and never more than twelve.
+            return min(12, 2 + Double(reply.split(separator: " ").count) / 3.5)
+        }
+        let threshold = Self.quietVolume
+        volumeWatch = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.initial, .new]) { [weak self] session, _ in
+            let quiet = session.outputVolume < threshold
+            Task { @MainActor in self?.quiet = quiet }
+        }
         watchPresented()
     }
 
@@ -78,7 +95,7 @@ final class PhoneJarvis {
             guard let self, self.agent.presented else { return false }
             return self.agent.hasCard || self.panel.contains(point)
         }
-        let host = UIHostingController(rootView: JarvisIsland(agent: agent) { [weak self] rect in self?.panel = rect })
+        let host = UIHostingController(rootView: JarvisIsland(jarvis: self) { [weak self] rect in self?.panel = rect })
         host.view.backgroundColor = .clear
         window.rootViewController = host
         // Never key: the keyboard and focus stay with the app.
