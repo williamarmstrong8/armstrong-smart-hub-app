@@ -116,6 +116,8 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
 
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+        // Jarvis's voice was too loud on the speaker; this is its level (1 = full).
+        player.volume = 0.65
         installMicTap()
 
         // Turning echo cancellation on (or a route change) reconfigures the engine,
