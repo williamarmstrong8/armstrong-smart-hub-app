@@ -383,7 +383,7 @@ struct DashboardView: View {
     // MARK: Clock and status
 
     /// One gap between every card and row on the wall, and one margin at the screen's edges.
-    static let spacing: CGFloat = 16
+    static let spacing: CGFloat = 20
     private static let edge: CGFloat = 24
     private static let pillRow: CGFloat = 44
 
