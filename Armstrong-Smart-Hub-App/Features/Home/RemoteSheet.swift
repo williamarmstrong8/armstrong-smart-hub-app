@@ -10,6 +10,9 @@ struct RemoteSheet: View {
     @State private var toast = Toast()
     @State private var taps = 0
     @State private var presses = RemotePresses()
+    @State private var typing = false
+    @State private var typed = ""
+    @FocusState private var typeFocused: Bool
 
     @State private var anchor: CGPoint?
     @State private var swiped = false
@@ -23,8 +26,10 @@ struct RemoteSheet: View {
         VStack(spacing: 22) {
             topBar
             touchSurface
+            if typing { typeBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
             bottomBar
         }
+        .animation(.spring(response: 0.4, dampingFraction: 0.9), value: typing)
         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hubPageStyle()
@@ -51,23 +56,84 @@ struct RemoteSheet: View {
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
             .accessibilityLabel("Close remote")
-            Button { press(.openJellyfin) } label: {
+            volumeRocker
+            Button {
+                typing.toggle()
+                if typing { typeFocused = true } else { typeFocused = false }
+            } label: {
                 ZStack {
-                    Color.clear.glassGlare(.regular.interactive(), in: .capsule)
-                    Text("Open Jellyfin").font(.headline)
+                    Color.clear.glassGlare(.regular.interactive(), in: Circle())
+                    Image(systemName: "keyboard").font(.system(size: 20, weight: .semibold))
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 56)
-                .contentShape(.capsule)
+                .frame(width: 56, height: 56)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
-            .disabled(entity.remoteTarget(.openJellyfin) == nil)
-            // A second tap while the first is still going out is ignored, with no change to how it looks.
-            .allowsHitTesting(sending != .openJellyfin)
-            .opacity(entity.remoteTarget(.openJellyfin) == nil ? 0.35 : 1)
-            .accessibilityLabel("Open Jellyfin")
+            .accessibilityLabel("Type on the TV")
             key(.power, "Power", size: 56) { Image(systemName: "power").font(.system(size: 20, weight: .semibold)) }
+        }
+    }
+
+    /// Volume down and up as one glass pill: minus on the left, plus on the right.
+    private var volumeRocker: some View {
+        let canAdjust = entity.remoteTarget(.volumeUp) != nil
+        return ZStack {
+            Color.clear.glassGlare(.regular.interactive(), in: .capsule)
+            HStack(spacing: 0) {
+                Button { press(.volumeDown) } label: {
+                    Image(systemName: "minus").font(.system(size: 20, weight: .semibold))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Volume down")
+                Image(systemName: "speaker.wave.2").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                Button { press(.volumeUp) } label: {
+                    Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Volume up")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 56)
+        .clipShape(.capsule)
+        .disabled(!canAdjust)
+        .opacity(canAdjust ? 1 : 0.35)
+    }
+
+    /// A glass field that sends what's typed to the TV's text box (search, sign-in).
+    private var typeBar: some View {
+        HStack(spacing: 10) {
+            TextField("Type on the TV", text: $typed)
+                .focused($typeFocused)
+                .submitLabel(.send)
+                .onSubmit { sendTyped() }
+                .padding(.horizontal, 18).frame(height: 52)
+                .glassGlare(.regular.interactive(), in: .capsule)
+            Button { sendTyped() } label: {
+                Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold))
+                    .frame(width: 52, height: 52)
+                    .glassGlare(.regular.interactive(), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(typed.isEmpty)
+            .accessibilityLabel("Send text")
+        }
+    }
+
+    private func sendTyped() {
+        let text = typed
+        guard !text.isEmpty, let target = entity.remoteTarget(.select) else { return }
+        taps += 1
+        typed = ""
+        Task {
+            do {
+                let _: Empty? = try await session.api.run("remote", [.string(target), .string("text"), .string(text)])
+            } catch {
+                toast.error(error)
+            }
         }
     }
 
