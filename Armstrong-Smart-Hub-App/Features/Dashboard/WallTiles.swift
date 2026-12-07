@@ -346,6 +346,8 @@ struct NextEventTile: View {
     let calendar: CalendarResponse?
     /// Opens Google's sign-in when the calendar isn't connected on this device.
     var onConnect: (() -> Void)?
+    /// The wake-up alarm, when one is set: sits beside the calendar icon in the card's corner.
+    var alarm: AnyView?
 
     private var needsConnect: Bool { calendar != nil && calendar?.status != "connected" }
 
@@ -353,9 +355,12 @@ struct NextEventTile: View {
         TimelineView(.everyMinute) { context in
             let next = next(after: context.date)
             GlanceTile(title: next.map { live($0, context.date) ? "Now" : "Next" } ?? "Calendar") {
-                Image(systemName: "calendar")
-                    .font(.system(size: 26))
-                    .foregroundStyle(next.map { Color(hexForWhiteText: $0.color) } ?? BrickLook.soft)
+                HStack(spacing: 14) {
+                    alarm
+                    Image(systemName: "calendar")
+                        .font(.system(size: 26))
+                        .foregroundStyle(next.map { Color(hexForWhiteText: $0.color) } ?? BrickLook.soft)
+                }
             } content: {
                 if let next {
                     BigValue(value: next.title, note: when(next, now: context.date))

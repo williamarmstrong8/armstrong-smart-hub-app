@@ -404,6 +404,8 @@ final class VoiceAgent {
 
         case "response-created":
             // A reply is on its way: whatever countdown an earlier one started no longer applies.
+            // The mic stays guarded until it's done, even through gaps in its audio.
+            audio.setReplying(true)
             followUp?.cancel()
             followUp = nil
             responseHadCalls = false
@@ -422,6 +424,7 @@ final class VoiceAgent {
             call(name, callId: callId, arguments: event.arguments ?? "{}")
 
         case "response-done":
+            audio.setReplying(false)
             // Cut off because you talked over it. Its "done" must not start the countdown that
             // closes the conversation, or Jarvis hangs up while answering what you just said.
             if event.status == "cancelled" { return }

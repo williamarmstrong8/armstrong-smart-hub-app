@@ -240,7 +240,6 @@ struct DashboardView: View {
         // no scrolling: the two rows split the height so the margin is the same top and bottom.
         GeometryReader { geo in
             VStack(alignment: .leading, spacing: Self.spacing) {
-                header
                 glance
                 homeSection
             }
@@ -313,18 +312,6 @@ struct DashboardView: View {
 
     // MARK: Clock and status
 
-    /// Only a set alarm, as quiet text in the corner; nothing otherwise.
-    @ViewBuilder private var header: some View {
-        if wake.scheduled != nil {
-            HStack {
-                Spacer(minLength: 0)
-                WakeControl(alarm: wake, home: home, toast: toast)
-            }
-            .frame(height: Self.headerHeight)
-        }
-    }
-
-    private static let headerHeight: CGFloat = 20
     /// One gap between every card and row on the wall, and one margin at the screen's edges.
     static let spacing: CGFloat = 16
     private static let edge: CGFloat = 24
@@ -334,7 +321,6 @@ struct DashboardView: View {
     /// card's height, the next event beside them) fill the screen exactly.
     private func cardHeight(screen: CGFloat) -> CGFloat {
         var fixed: CGFloat = Self.edge * 2 + Self.spacing // padding, and the gap between the two sections
-        if wake.scheduled != nil { fixed += Self.headerHeight + Self.spacing }
         let automations = (home.state?.automations).map { $0.scenes + $0.scripts } ?? []
         if !automations.isEmpty || music.needsConnect { fixed += Self.pillRow + Self.spacing }
         let height = (screen - fixed) / 2
@@ -460,7 +446,8 @@ struct DashboardView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
-            NextEventTile(calendar: calendar) {
+            NextEventTile(calendar: calendar, alarm: wake.scheduled == nil ? nil
+                          : AnyView(WakeControl(alarm: wake, home: home, toast: toast))) {
                 Task {
                     do {
                         _ = try await GoogleSignIn.connect(api: session.api)

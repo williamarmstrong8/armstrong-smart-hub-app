@@ -27,7 +27,7 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     /// The stereo's echo isn't cancelled by voice processing (it's not our speaker), so
     /// talking over Jarvis needs a louder voice, and the reply ends a little later
     /// (network + the Pi's buffer).
-    private static let stereoBargeInLevel: Float = 0.72
+    private static let stereoBargeInLevel: Float = 0.85
     private static let stereoLead: CFAbsoluteTime = 0.2
     private var onStereo = false
 
@@ -42,10 +42,11 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     private let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: streamRate, channels: 1, interleaved: false)!
 
     private var streaming = false
-    /// The last ~300 ms of 24 kHz audio not yet sent: before the wake word, or held back while
+    /// The last ~600 ms of 24 kHz audio not yet sent: before the wake word, or held back while
     /// Jarvis talks. Whenever sending starts it goes first, so your first word isn't clipped.
     private var preroll = Data()
-    private static let prerollBytes = Int(streamRate * 0.3) * 2
+    private static let prerollBytes = Int(streamRate * 0.6) * 2
+    private static let wakePrerollBytes = Int(streamRate * 0.3) * 2
     private var queuedBuffers = 0
 
     /// When the mic last delivered a buffer.
@@ -55,7 +56,19 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     // the service took that for you talking over it. While it plays, only loud mic audio is
     // sent; the rest goes up as silence, keeping the stream's timing. The moment it stops,
     // the mic is live again: an answer said right away ("yes") is heard whole.
-    private static let bargeInLevel: Float = 0.55
+    //
+    // Talking over it takes a raised voice (about -20 dB, was -28) held for a third of a
+    // second, so a cough, a door, the TV or someone across the room doesn't cut it off. The
+    // pre-roll (0.6 s) still sends the start of what you said once it opens.
+    private static let bargeInLevel: Float = 0.75
+    private static let bargeInNeeded: CFAbsoluteTime = 0.35
+    /// How long the mic has been loud enough, while Jarvis talks. Quiet buffers drain it at
+    /// half speed, so the gaps between syllables don't reset it.
+    private var loudFor: CFAbsoluteTime = 0
+    /// A reply is under way (from the service's response-created to its response-done). The
+    /// mic stays guarded for all of it, not only while audio is queued: a gap in the stream
+    /// mid-sentence used to open the mic fully and let any faint sound cut Jarvis off.
+    private var replying = false
     private static let gateHold: CFAbsoluteTime = 0.7
     /// When the speech queued so far finishes, by the clock. Counting buffers back from their
     /// completion callbacks could stick (a route change drops buffers without calling back),
@@ -64,6 +77,13 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     /// Output latency and the player's start, on top of the queued audio's own length.
     private static let playSlack: CFAbsoluteTime = 0.25
     private var gateOpenUntil: CFAbsoluteTime = 0
+
+    func setReplying(_ on: Bool) {
+        lock.withLock {
+            replying = on
+            if !on { loudFor = 0 }
+        }
+    }
 
     var isPlaying: Bool { lock.withLock { CFAbsoluteTimeGetCurrent() < playUntil + Self.playSlack } }
     var isRunning: Bool { engine.isRunning }
@@ -165,9 +185,10 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     func beginStreaming() {
         let head: Data = lock.withLock {
             streaming = true
-            let d = preroll
+            // Only the last 0.3 s after the wake word, as before: more would carry "Jarvis" in.
+            let d = preroll.suffix(Self.wakePrerollBytes)
             preroll = Data()
-            return d
+            return Data(d)
         }
         if !head.isEmpty { onStreamAudio?(head) }
     }
@@ -225,6 +246,8 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
             // Cut off because you're talking: no echo to guard against, so let it all through.
             playUntil = 0
             gateOpenUntil = 0
+            replying = false
+            loudFor = 0
         }
         // Playing on a stopped engine (after an interruption) raises an exception.
         if engine.isRunning { player.play() }
@@ -268,9 +291,15 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         let data = Data(bytes: ch, count: Int(stream.frameLength) * 2)
         let out: Data? = lock.withLock {
             let now = CFAbsoluteTimeGetCurrent()
-            let speaking = now < playUntil + Self.playSlack
+            let speaking = replying || now < playUntil + Self.playSlack
             let bargeIn = onStereo ? Self.stereoBargeInLevel : Self.bargeInLevel
-            if streaming, speaking, level >= bargeIn { gateOpenUntil = now + Self.gateHold }
+            if streaming, speaking {
+                let length = Double(buffer.frameLength) / buffer.format.sampleRate
+                loudFor = level >= bargeIn ? loudFor + length : max(loudFor - length / 2, 0)
+                if loudFor >= Self.bargeInNeeded { gateOpenUntil = now + Self.gateHold }
+            } else {
+                loudFor = 0
+            }
             guard streaming, !speaking || now < gateOpenUntil else {
                 preroll.append(data)
                 if preroll.count > Self.prerollBytes { preroll.removeFirst(preroll.count - Self.prerollBytes) }
