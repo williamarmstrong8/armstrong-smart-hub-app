@@ -69,6 +69,8 @@ final class VoiceAgent {
 
     /// Called after a tool changed something, so the dashboard can refresh that section.
     var onAction: ((VoiceView.Kind) -> Void)?
+    /// The wall is asleep after bedtime: the wake word is ignored until it wakes in the morning.
+    var sleeping = false
     /// Every tool the hub ran for Jarvis, by name, once it answered.
     var onToolRan: ((String) -> Void)?
 
@@ -294,7 +296,7 @@ final class VoiceAgent {
     private var deciding = false
 
     private func woke(_ score: Float) {
-        guard phase == .idle, !deciding else { return }
+        guard phase == .idle, !deciding, !sleeping else { return }
         guard let api else { return activate() }
         deciding = true
         detector?.setEnabled(false)

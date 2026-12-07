@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The wall at night: screen black and at zero brightness. It wakes by itself 10 minutes before
-/// the alarm (7 AM with no alarm), or on a tap or "Hey Jarvis"; waking puts the brightness back.
+/// The wall at night: screen black and at zero brightness, and "Hey Jarvis" ignored. It wakes by
+/// itself 10 minutes before the alarm (6:50 AM with no alarm), or on a tap; waking puts the
+/// brightness back and the wake word with it.
 /// (An app can't switch the iPad off; this is the nearest thing.)
 @MainActor
 @Observable
@@ -19,11 +20,11 @@ final class WallSleep {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
     }
 
-    /// Where the night ends: 10 minutes before the alarm, or 7 AM when there isn't one.
+    /// Where the night ends: 10 minutes before the alarm, or 6:50 AM when there isn't one.
     static func morning(alarm: Date?, now: Date = .now) -> Date {
         if let alarm, alarm > now { return max(alarm.addingTimeInterval(-600), now) }
         let cal = Calendar.current
-        return cal.nextDate(after: now, matching: DateComponents(hour: 7, minute: 0), matchingPolicy: .nextTime) ?? now.addingTimeInterval(8 * 3600)
+        return cal.nextDate(after: now, matching: DateComponents(hour: 6, minute: 50), matchingPolicy: .nextTime) ?? now.addingTimeInterval(8 * 3600)
     }
 
     func sleep(until wakeAt: Date? = nil) {
@@ -113,6 +114,8 @@ struct DashboardTab: View {
                 else { sleep.dim() }
             }
             .onChange(of: scenePhase) { _, phase in if phase == .active { sleep.wake() } }
+            // Asleep after bedtime, "Hey Jarvis" does nothing until the wall wakes in the morning.
+            .onChange(of: sleep.asleep) { _, asleep in voice.sleeping = asleep }
             // Home polls on its own; restarted whenever the app comes back to the front.
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
@@ -261,9 +264,14 @@ struct DashboardTab: View {
         }
     }
 
-    /// "It's bedtime": William's room lamp off, then the wall sleeps once Jarvis says goodnight.
+    /// "It's bedtime": William's room lamp off and the music paused, then the wall sleeps once
+    /// Jarvis says goodnight.
     private func bedtime() async -> (output: [String: Any], view: VoiceView?) {
         var output: [String: Any] = ["ok": true]
+        // Spotify, wherever it's playing (the Stereo speaker, or the iPad over AirPlay).
+        struct Pause: Encodable { let op = "control"; let action = "pause" }
+        let paused: Empty? = try? await session.api.post("/api/mobile/spotify", body: Pause())
+        output["musicPaused"] = paused != nil
         if let lamp = home.entity(WakeAlarm.lampEntity) {
             if lamp.isOn { await home.toggle(lamp, api: session.api, toast: Toast()) }
             output["lampOff"] = true
