@@ -12,15 +12,30 @@ struct MusicPlayerView: View {
     let onClose: () -> Void
 
     @State private var palette = AlbumPalette.fallback
+    /// The palette before the current one. It stays underneath, fully opaque, while the new one
+    /// fades in over it, so a colour change never lets the wall show through.
+    @State private var under = AlbumPalette.fallback
     @State private var paletteFor: String?
+
+    /// How far the cover sits from the middle: follows your finger, then carries it off-screen.
+    @State private var artX: CGFloat = 0
+    /// How far the whole player has been pulled down (toward closing).
+    @State private var pullY: CGFloat = 0
+    @State private var axis: Axis?
+    /// A swipe sent the cover off this way (-1 left for next, +1 right for previous) and is
+    /// waiting for the new song to slide in from the other side.
+    @State private var leaving: CGFloat?
+    @State private var width: CGFloat = 1
 
     var body: some View {
         GeometryReader { geo in
             let art = min(geo.size.width, geo.size.height) * 0.56
             ZStack {
+                Color.black
+                DriftingGradient(palette: under)
                 DriftingGradient(palette: palette)
                     .id(paletteFor ?? "none")
-                    .transition(.opacity)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
                 // A little shade so white type reads on even the palest cover.
                 Color.black.opacity(0.18)
 
@@ -31,8 +46,9 @@ struct MusicPlayerView: View {
                             .scaleEffect(p.isPlaying ? 1 : 0.94)
                             .opacity(p.isPlaying ? 1 : 0.8)
                             .animation(.smooth(duration: 0.5), value: p.isPlaying)
+                            .rotationEffect(.degrees(Double(artX / max(width, 1)) * 8))
+                            .offset(x: artX)
                             .id(p.uri)
-                            .transition(.opacity)
                             .onTapGesture { onControl(p.isPlaying ? "pause" : "play") }
 
                         VStack(spacing: 10) {
@@ -47,6 +63,7 @@ struct MusicPlayerView: View {
                         .frame(width: art)
                         .id("text-\(p.uri)")
                         .transition(.opacity)
+                        .animation(.smooth(duration: 0.6), value: p.uri)
 
                         ProgressLine(song: p).frame(width: art)
                     } else {
@@ -60,26 +77,75 @@ struct MusicPlayerView: View {
                 }
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-                .animation(.smooth(duration: 0.8), value: store.playing?.uri)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .onAppear { width = geo.size.width }
+            .onChange(of: geo.size.width) { _, w in width = w }
         }
+        .offset(y: pullY)
         .ignoresSafeArea()
         .contentShape(.rect)
-        .gesture(
-            DragGesture(minimumDistance: 40).onEnded { drag in
-                let dx = drag.translation.width, dy = drag.translation.height
-                if dy > 120, abs(dy) > abs(dx) { onClose() }
-                else if dx < -100, abs(dx) > abs(dy) { onControl("next") }
-                else if dx > 100, abs(dx) > abs(dy) { onControl("previous") }
-            }
-        )
+        .gesture(swipe)
+        .onChange(of: store.playing?.uri) { _, _ in arrive() }
         .task(id: store.playing?.image) { await loadPalette(store.playing?.image) }
         .transition(.opacity)
     }
 
+    // MARK: Swiping
+
+    /// Sideways: the cover rides your finger, and past a third of the way (or flicked) it flies
+    /// off and the next or previous song comes in from the other side. Down: the player follows
+    /// and closes past a point.
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { drag in
+                guard leaving == nil else { return }
+                let t = drag.translation
+                if axis == nil { axis = abs(t.width) > abs(t.height) ? .horizontal : .vertical }
+                if axis == .horizontal { artX = t.width } else { pullY = max(t.height, 0) * 0.6 }
+            }
+            .onEnded { drag in
+                defer { axis = nil }
+                guard leaving == nil else { return }
+                if axis == .vertical {
+                    if drag.translation.height > 140 || drag.predictedEndTranslation.height > 400 { onClose() }
+                    withAnimation(.smooth(duration: 0.35)) { pullY = 0 }
+                    return
+                }
+                let x = drag.translation.width, flung = drag.predictedEndTranslation.width
+                let far = width / 3
+                guard store.playing != nil, abs(x) > far || abs(flung) > width * 0.6 else {
+                    withAnimation(.spring(duration: 0.4, bounce: 0.25)) { artX = 0 }
+                    return
+                }
+                let direction: CGFloat = (abs(x) > far ? x : flung) < 0 ? -1 : 1
+                leaving = direction
+                withAnimation(.easeIn(duration: 0.22)) { artX = direction * width }
+                onControl(direction < 0 ? "next" : "previous")
+                // "Previous" a few seconds into a song only restarts it, and a failed skip changes
+                // nothing: either way, bring the cover back rather than leave the wall empty.
+                let uri = store.playing?.uri
+                Task {
+                    try? await Task.sleep(for: .seconds(2.5))
+                    if leaving != nil, store.playing?.uri == uri { arrive() }
+                }
+            }
+    }
+
+    /// A new song (or a swipe that came to nothing): slide the cover in from the side opposite
+    /// to where the last one went. A song change with no swipe just appears in place.
+    private func arrive() {
+        guard let direction = leaving else { return }
+        leaving = nil
+        var jump = Transaction()
+        jump.disablesAnimations = true
+        withTransaction(jump) { artX = -direction * width }
+        withAnimation(.spring(duration: 0.5, bounce: 0.15)) { artX = 0 }
+    }
+
     private func loadPalette(_ url: String?) async {
         guard let url, url != paletteFor, let next = await AlbumPalette.load(url) else { return }
+        under = palette
         withAnimation(.easeInOut(duration: 2.5)) {
             palette = next
             paletteFor = url

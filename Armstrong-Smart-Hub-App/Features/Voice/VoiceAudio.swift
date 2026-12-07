@@ -117,7 +117,7 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
         // Jarvis's voice was too loud on the speaker; this is its level (1 = full).
-        player.volume = 0.25
+        player.volume = Self.replyVolume
         installMicTap()
 
         // Turning echo cancellation on (or a route change) reconfigures the engine,
@@ -199,6 +199,21 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         lock.withLock { streaming = false }
     }
 
+    /// How loud Jarvis speaks (1 = full), on the phone and on the Stereo.
+    private static let replyVolume: Float = 0.25
+
+    /// PCM16 with every sample scaled by `gain`.
+    private static func scaled(_ data: Data, by gain: Float) -> Data {
+        var out = Data(count: data.count)
+        out.withUnsafeMutableBytes { dst in
+            data.withUnsafeBytes { raw in
+                let src = raw.bindMemory(to: Int16.self), d = dst.bindMemory(to: Int16.self)
+                for i in 0..<src.count { d[i] = Int16(littleEndian: Int16(Float(Int16(littleEndian: src[i])) * gain)) }
+            }
+        }
+        return out
+    }
+
     /// Queues a chunk of Jarvis's reply (24 kHz PCM16).
     func play(pcm16 data: Data) {
         let frames = data.count / 2
@@ -212,7 +227,7 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         let level = Self.level(buffer)
 
         if let stereo, stereo.isConnected {
-            stereo.send(pcm16: data)
+            stereo.send(pcm16: Self.scaled(data, by: Self.replyVolume))
             lock.withLock {
                 onStereo = true
                 outputLevel = outputLevel * 0.5 + level * 0.5
