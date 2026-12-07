@@ -6,8 +6,9 @@ import SwiftUI
 
 /// Diet on the Fitness page: the header (opens the Diet page) and two buttons that
 /// turn the card into what they do, with no sheet in between. How I feel becomes the
-/// symptoms to tap; Log a meal starts listening right away (a live waveform while he
-/// talks), a small model turns what he said into foods, then a list to confirm.
+/// symptoms to tap; Log a meal offers his kitchen (tap what went in) or typing or
+/// saying it (a live waveform while he talks, then a small model turns it into foods),
+/// and either way ends on a list to confirm.
 struct DietCard: View {
     @Environment(AppSession.self) private var session
     @State private var store = DietStore.shared
@@ -24,9 +25,11 @@ struct DietCard: View {
     @State private var reading: Task<Void, Never>?
     @State private var saved = 0
     @FocusState private var typing: Bool
+    /// Kitchen foods ticked for this meal, by pantry id, in the order tapped.
+    @State private var picked: [String] = []
 
     private enum Mode: Equatable {
-        case idle, feeling, choosing, listening
+        case idle, feeling, choosing, kitchen, listening
         case reading
         case confirm(MealRead)
         case failed(String)
@@ -55,6 +58,7 @@ struct DietCard: View {
         .onDisappear { if mode == .listening { cancel() } }
         .sensoryFeedback(.success, trigger: saved)
         .sensoryFeedback(.selection, trigger: symptoms)
+        .sensoryFeedback(.selection, trigger: picked)
     }
 
     private var header: some View {
@@ -76,6 +80,7 @@ struct DietCard: View {
         case .idle: idle
         case .feeling: feeling
         case .choosing: choosing
+        case .kitchen: kitchen
         case .listening: listening
         case .reading: readingView
         case let .confirm(read): confirm(read)
@@ -162,17 +167,61 @@ struct DietCard: View {
 
     // MARK: Log a meal
 
-    /// Log a meal morphs into the two ways to say it.
+    /// Log a meal morphs into the ways to give it: from the kitchen (when there's
+    /// anything in it), or typed or said.
     private var choosing: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            stepTitle("Log a meal", subtitle: "Type it or say it") { go(.idle) }
+        let hasKitchen = !store.freshPantry.isEmpty
+        return VStack(alignment: .leading, spacing: 12) {
+            stepTitle("Log a meal", subtitle: hasKitchen ? "Pick from your kitchen, or type or say it" : "Type it or say it") { go(.idle) }
+            if hasKitchen {
+                DietCardButton(title: "From my kitchen", symbol: "refrigerator", primary: true) {
+                    picked = []
+                    go(.kitchen)
+                }
+            }
             HStack(spacing: 10) {
                 DietCardButton(title: "Type", symbol: "keyboard", primary: false) { startTyping() }
                     .matchedGeometryEffect(id: "primary", in: morph)
-                DietCardButton(title: "Record", symbol: "mic.fill", primary: true) { startListening() }
+                DietCardButton(title: "Record", symbol: "mic.fill", primary: !hasKitchen) { startListening() }
                     .matchedGeometryEffect(id: "secondary", in: morph)
             }
         }
+    }
+
+    // MARK: From the kitchen
+
+    /// What's in his kitchen as chips: tap what went into the meal.
+    private var kitchen: some View {
+        let items = store.freshPantry.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return VStack(alignment: .leading, spacing: 14) {
+            stepTitle("What went in?", subtitle: picked.isEmpty ? "Tap what you used" : "\(picked.count) picked") { go(.idle) }
+            FlowLayout(spacing: 8) {
+                ForEach(items) { item in
+                    KitchenChip(name: item.name, level: item.foodID.flatMap(store.food)?.level ?? .unknown,
+                                on: picked.contains(item.id)) {
+                        withAnimation(HubMotion.standard) {
+                            if let i = picked.firstIndex(of: item.id) { picked.remove(at: i) } else { picked.append(item.id) }
+                        }
+                    }
+                }
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            HStack(spacing: 10) {
+                DietCardButton(title: "Type instead", symbol: "keyboard", primary: false) { startTyping() }
+                    .matchedGeometryEffect(id: "primary", in: morph)
+                DietCardButton(title: "Next", symbol: "arrow.right", primary: true) { confirmKitchen(items) }
+                    .matchedGeometryEffect(id: "secondary", in: morph)
+                    .disabled(picked.isEmpty)
+            }
+        }
+    }
+
+    private func confirmKitchen(_ items: [PantryItem]) {
+        var seen = Set<String>()
+        let names = picked.compactMap { id in items.first { $0.id == id }?.name }
+            .filter { seen.insert($0.lowercased()).inserted }
+        guard !names.isEmpty else { return }
+        go(.confirm(MealRead(slot: .of(.now), at: .now, names: names)))
     }
 
     private func startTyping() {
@@ -350,6 +399,34 @@ struct DietCard: View {
                     .matchedGeometryEffect(id: "secondary", in: morph)
             }
         }
+    }
+}
+
+/// A kitchen food to tick for a meal: its rating dot and name, tinted when picked.
+private struct KitchenChip: View {
+    var name: String
+    var level: FodmapLevel
+    var on: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if on {
+                    Image(systemName: "checkmark").font(.caption.weight(.bold))
+                } else {
+                    FodmapDot(level: level, size: 8)
+                }
+                Text(name).font(.subheadline.weight(.medium)).lineLimit(1)
+            }
+            .foregroundStyle(on ? .white : BrickLook.ink)
+            .padding(.horizontal, 14)
+            .frame(minHeight: HubLayout.minHitTarget)
+            .glassGlare(on ? .regular.tint(Fit.action.opacity(0.7)).interactive() : .regular.interactive(), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
