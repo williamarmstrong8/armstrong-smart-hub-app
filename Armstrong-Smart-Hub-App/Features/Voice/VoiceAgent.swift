@@ -458,7 +458,10 @@ final class VoiceAgent {
         }
     }
 
-    private static let musicTools: Set<String> = ["controlMusic", "setMusicVolume", "setLights"]
+    /// Calls that wait for the transcript first: if it was a plain command the wall runs itself
+    /// ("open the record player", "pause"), the model's guess at it is dropped. playMusic is
+    /// here because "start the record player" otherwise reached Spotify as a search.
+    private static let musicTools: Set<String> = ["playMusic", "controlMusic", "setMusicVolume", "setLights"]
 
     /// A plain music command, done straight away on the iPad: Spotify through the Pi's hub,
     /// the level through the stereo's socket.
