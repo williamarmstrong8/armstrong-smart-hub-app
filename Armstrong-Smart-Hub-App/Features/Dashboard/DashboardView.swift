@@ -234,6 +234,15 @@ struct DashboardTab: View {
                 let now = e.isOn ? Int(((e.brightness ?? 255) / 255 * 100).rounded()) : 0
                 let next = min(max(now + (command.action == .up ? 25 : -25), 5), 100)
                 await home.setLight(e, .init(on: true, brightnessPct: next), api: api, toast: toast)
+            case .level(let pct):
+                if e.control == .light { await home.setLight(e, .init(on: true, brightnessPct: pct), api: api, toast: toast) }
+                else if !e.isOn { await home.toggle(e, api: api, toast: toast) }
+            case .color(let rgb):
+                if e.control == .light { await home.setLight(e, .init(on: true, rgb: rgb), api: api, toast: toast) }
+                else if !e.isOn { await home.toggle(e, api: api, toast: toast) }
+            case .kelvin(let k):
+                if e.control == .light { await home.setLight(e, .init(on: true, kelvin: k), api: api, toast: toast) }
+                else if !e.isOn { await home.toggle(e, api: api, toast: toast) }
             }
         }
     }

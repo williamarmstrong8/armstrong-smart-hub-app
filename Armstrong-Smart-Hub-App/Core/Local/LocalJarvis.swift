@@ -591,7 +591,7 @@ nonisolated enum LocalJarvis {
         - Facts are learned from conversations automatically too, so only call remember when asked or for something clearly worth keeping.
 
         Lights:
-        - "Turn my lights down/up/off/on", "dim the lights", "brighter" with no room named means William's room lamp only, never the other lights.
+        - Any light request with no room or lamp named ("turn my lights up", "dim the lights", "brighter", "make the lights red", "change the color", "warm white", "lights to 40%") means William's room lamp only, never the other lights. "The lights" and "my lights" are that one lamp, not all of them.
         - "Main room" (turn it off, on, down, up) means both the Copper Lights and the living room lamp together: change both, every time.
         - After any light change, say nothing at all: no confirmation, no "done", no acknowledgement. Just make the change and stay silent.
         """
