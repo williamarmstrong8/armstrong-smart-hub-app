@@ -114,8 +114,8 @@ struct RootView: View {
             }
         }
         .tint(HubDesign.action)
-        // Let scrollable content advertise its affordance, including at large text sizes.
-        .scrollIndicators(.automatic)
+        // No scroll bars anywhere; pages scroll without the indicator popping up.
+        .scrollIndicators(.hidden)
     }
 }
 
