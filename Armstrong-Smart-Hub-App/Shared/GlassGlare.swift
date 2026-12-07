@@ -95,3 +95,22 @@ nonisolated enum GlassLight {
         return .degrees(degrees)
     }
 }
+
+/// The glass sheet behind a page's hero: flat top, curved bottom corners. The sheet is drawn
+/// `overhang` wider than the screen on each side, so the glass's own edge highlight stays
+/// off screen. The corner curves sit inside the screen, so they turn fully vertical exactly
+/// at the screen edge and then run straight to the overhang.
+struct HeroSheetShape: Shape {
+    var radius: CGFloat = BrickLook.sheetRadius
+    var overhang: CGFloat = 4
+
+    func path(in rect: CGRect) -> Path {
+        let inner = rect.insetBy(dx: overhang, dy: 0)
+        var path = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
+            .path(in: inner)
+        let wallHeight = max(0, rect.height - radius)
+        path.addRect(CGRect(x: rect.minX, y: rect.minY, width: overhang + 0.5, height: wallHeight))
+        path.addRect(CGRect(x: rect.maxX - overhang - 0.5, y: rect.minY, width: overhang + 0.5, height: wallHeight))
+        return path
+    }
+}
