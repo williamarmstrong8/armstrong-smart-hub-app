@@ -192,8 +192,8 @@ struct HomeView: View {
         .padding(.top, 4)
     }
 
-    /// A Jarvis greeting, the next event as a glass card, then the Pi's health with Jarvis
-    /// beside it.
+    /// A Jarvis greeting, the next event as a glass card, then Jarvis (with a Pi badge beside it
+    /// only when the Pi has a problem).
     private var hero: some View {
         let line = HomeGreeting.line(name: session.user?.firstName ?? "")
         return VStack(spacing: 0) {
@@ -232,43 +232,33 @@ struct HomeView: View {
         .accessibilityHint("Opens the data agent")
     }
 
-    /// The last known health (from the phone's copy until the hub answers); a redacted badge
-    /// of the same size before anything is known, so nothing below it moves. Once the hub
-    /// stops answering, a red "Can't reach the Pi" instead of a stale "Pi healthy".
+    /// Only shown when something is wrong: a red "Can't reach the Pi" or what's down.
+    /// A healthy Pi (or one not yet known) shows nothing.
     @ViewBuilder
     private var piBadge: some View {
         if pi.unreachable {
             NavigationLink { PiDetailView(pi: pi) } label: { badge(problem: "Can't reach the Pi") }
                 .buttonStyle(.plain)
-        } else if let status = pi.status {
-            if status.available, let containers = status.containers, !containers.isEmpty {
-                NavigationLink { PiDetailView(pi: pi) } label: { dockerCheck(status, containers) }
-                    .buttonStyle(.plain)
-                    .opacity(pi.fresh ? 1 : 0.7)
-            }
-        } else {
-            dockerCheck(.placeholder, [])
-                .redacted(reason: .placeholder)
-                .accessibilityHidden(true)
+        } else if let status = pi.status, status.available, let containers = status.containers, !containers.isEmpty,
+                  let problem = problemText(status) {
+            NavigationLink { PiDetailView(pi: pi) } label: { badge(problem: problem) }
+                .buttonStyle(.plain)
+                .opacity(pi.fresh ? 1 : 0.7)
         }
     }
 
-    /// "Pi healthy", or a red dot and what's wrong.
-    private func dockerCheck(_ status: PiStatus, _ containers: [PiContainer]) -> some View {
+    private func problemText(_ status: PiStatus) -> String? {
         let bad = status.troubled
         let down = (status.services ?? []).filter { !$0.up }
-        let problem: String? = {
-            if let s = down.first { return down.count == 1 ? "\(s.name) is down" : "\(down.count) services down" }
-            if !bad.isEmpty { return bad.count == 1 ? "\(bad[0].name) is down" : "\(bad.count) containers down" }
-            return nil
-        }()
-        return badge(problem: problem)
+        if let s = down.first { return down.count == 1 ? "\(s.name) is down" : "\(down.count) services down" }
+        if !bad.isEmpty { return bad.count == 1 ? "\(bad[0].name) is down" : "\(bad.count) containers down" }
+        return nil
     }
 
     private func badge(problem: String?) -> some View {
         HStack(spacing: 8) {
             if problem != nil { Circle().fill(HubDesign.danger).frame(width: 8, height: 8) }
-            Text(problem ?? "Pi healthy").font(.footnote).foregroundStyle(BrickLook.soft)
+            Text(problem ?? "").font(.footnote).foregroundStyle(BrickLook.soft)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .glassGlare(.regular, in: .capsule)
