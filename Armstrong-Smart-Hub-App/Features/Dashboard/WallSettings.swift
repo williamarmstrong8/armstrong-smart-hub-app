@@ -15,8 +15,8 @@ struct WallSettingsSheet<Demo: View>: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
+            GlassForm {
+                GlassSection {
                     Button {
                         showingDemo = true
                     } label: {
@@ -26,7 +26,7 @@ struct WallSettingsSheet<Demo: View>: View {
                     Text("Every card the wall can show, live, in one scrolling grid.")
                 }
 
-                Section {
+                GlassSection {
                     TextField("Home address", text: $home)
                         .textContentType(.fullStreetAddress)
                         .onSubmit(save)
@@ -39,7 +39,7 @@ struct WallSettingsSheet<Demo: View>: View {
                     Text("Weekdays from 7 to 9 AM the commute takes the lights' place. Live L and 6 times come from the MTA's open feeds.")
                 }
 
-                Section {
+                GlassSection {
                     Button {
                         showingAccount = true
                     } label: {

@@ -19,7 +19,7 @@ struct MediaSearchBar: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassGlare(.regular.interactive(), in: .capsule)
     }
 }
 
@@ -73,7 +73,7 @@ struct MediaSearchView: View {
                         .accessibilityHidden(!typing)
                     }
                     .padding(.leading, 18).padding(.trailing, 4).padding(.vertical, 4)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .glassGlare(.regular.interactive(), in: .capsule)
                     .glassEffectID("field", in: glass)
 
                     if showClose {
@@ -82,7 +82,7 @@ struct MediaSearchView: View {
                                 .frame(width: 52, height: 52)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .glassGlare(.regular.interactive(), in: .circle)
                         .glassEffectID("close", in: glass)
                         .accessibilityLabel("Close search")
                     }

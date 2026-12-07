@@ -14,34 +14,38 @@ struct AddressSearchSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
+            GlassForm {
+                GlassSection {
                     TextField(kind == .gym ? "Gym name or address" : "Address", text: $query)
                         .textContentType(.fullStreetAddress)
                         .autocorrectionDisabled()
                         .focused($focused)
                         .submitLabel(.search)
+                    if let problem {
+                        Text(problem).font(.footnote).foregroundStyle(.red)
+                    }
                 }
-                if let problem {
-                    Text(problem).font(.footnote).foregroundStyle(.red)
-                }
-                Section {
-                    ForEach(completer.results, id: \.self) { result in
-                        Button {
-                            Task { await pick(result) }
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(result.title).foregroundStyle(.primary)
-                                    if !result.subtitle.isEmpty {
-                                        Text(result.subtitle).font(.footnote).foregroundStyle(.secondary)
+                if !completer.results.isEmpty {
+                    GlassSection("Suggestions") {
+                        ForEach(completer.results, id: \.self) { result in
+                            Button {
+                                Task { await pick(result) }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(result.title).foregroundStyle(HubDesign.ink)
+                                        if !result.subtitle.isEmpty {
+                                            Text(result.subtitle).font(.footnote).foregroundStyle(HubDesign.secondary)
+                                        }
                                     }
+                                    Spacer()
+                                    if resolving == result.title + result.subtitle { ProgressView() }
                                 }
-                                Spacer()
-                                if resolving == result.title + result.subtitle { ProgressView() }
+                                .contentShape(.rect)
                             }
+                            .buttonStyle(.plain)
+                            .disabled(resolving != nil)
                         }
-                        .disabled(resolving != nil)
                     }
                 }
             }
@@ -51,7 +55,7 @@ struct AddressSearchSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
             .onChange(of: query) { _, q in completer.search(q) }
-            .onAppear { focused = true }
+            .focusAfterPresenting($focused)
         }
     }
 
