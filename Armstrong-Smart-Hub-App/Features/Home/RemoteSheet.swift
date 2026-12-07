@@ -221,7 +221,7 @@ struct RemoteSheet: View {
         guard let target = entity.remoteTarget(.select) else { return }
         while !Task.isCancelled {
             _ = try? await session.api.run("remote", [.string(target), .string("warm")], as: Empty.self)
-            try? await Task.sleep(for: .minutes(5))
+            try? await Task.sleep(for: .seconds(300))
         }
     }
 }
