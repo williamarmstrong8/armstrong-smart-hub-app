@@ -24,9 +24,9 @@ struct AmbientBackdrop: View {
                     .drawingGroup(opaque: true)
             }
         }
-        // Pinned to the full screen from the top, so the keyboard shrinking the page never
-        // squeezes, scales or shifts the picture; the page just covers it.
-        .frame(width: Self.screen.width, height: Self.screen.height)
+        // At least the full screen, from the top, so the keyboard shrinking the page never squeezes or
+        // shifts the picture. A page taller than the screen still gets all of it covered, no bar.
+        .frame(minWidth: Self.screen.width, minHeight: Self.screen.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
         .accessibilityHidden(true)
