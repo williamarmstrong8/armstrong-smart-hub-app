@@ -9,6 +9,7 @@ struct RemoteSheet: View {
     @State private var sending: RemoteCommand?
     @State private var toast = Toast()
     @State private var taps = 0
+    @State private var presses = RemotePresses()
 
     @State private var anchor: CGPoint?
     @State private var swiped = false
@@ -44,6 +45,8 @@ struct RemoteSheet: View {
             .hubPageStyle()
             .sensoryFeedback(.impact(weight: .light), trigger: taps)
             .toast(toast)
+            .task { await sendPresses() }
+            .task { await keepWarm() }
         }
     }
 
@@ -174,19 +177,65 @@ struct RemoteSheet: View {
         .accessibilityLabel(title)
     }
 
+    // MARK: Sending
+
+    /// Taps never wait on each other: the haptic fires at once, and the press joins a line that
+    /// goes out in order (separate requests could reach the hub out of order and move the TV's
+    /// focus the wrong way). Power and Open Jellyfin wait for the TV's answer, so they skip it.
     private func press(_ command: RemoteCommand) {
         guard let target = entity.remoteTarget(command) else { return }
         taps += 1
-        Task {
-            if command.waits { sending = command }
-            defer { if command.waits { sending = nil } }
-            struct Reply: Decodable { let lastError: String? }
-            do {
-                let reply: Reply? = try await session.api.run("remote", [.string(target), .string(command.rawValue)])
-                if let message = reply?.lastError { toast.show(message, error: true) }
-            } catch {
-                toast.error(error)
-            }
+        if command.waits {
+            Task { await send(target, command) }
+        } else {
+            presses.add(target, command)
         }
     }
+
+    private func sendPresses() async {
+        for await (target, command) in presses.stream {
+            await send(target, command)
+        }
+    }
+
+    private func send(_ target: String, _ command: RemoteCommand) async {
+        if command.waits { sending = command }
+        defer { if command.waits { sending = nil } }
+        struct Reply: Decodable { let lastError: String? }
+        do {
+            let reply: Reply? = try await session.api.run("remote", [.string(target), .string(command.rawValue)])
+            if let message = reply?.lastError { toast.show(message, error: true) }
+        } catch {
+            toast.error(error)
+        }
+    }
+
+    /// The Pi keeps a key server running on the Fire TV that makes a press take ~10 ms instead of
+    /// the ~1.6 s `input keyevent` costs, but it quits after 10 idle minutes. Starting it (about a
+    /// second) as the remote opens, and nudging it while the remote stays open, keeps that cost
+    /// off the first press. This also opens the connection to the hub before the first tap.
+    private func keepWarm() async {
+        guard let target = entity.remoteTarget(.select) else { return }
+        while !Task.isCancelled {
+            _ = try? await session.api.run("remote", [.string(target), .string("warm")], as: Empty.self)
+            try? await Task.sleep(for: .minutes(5))
+        }
+    }
+}
+
+/// The remote's presses, in the order they were made.
+@MainActor
+final class RemotePresses {
+    let stream: AsyncStream<(String, RemoteCommand)>
+    private let continuation: AsyncStream<(String, RemoteCommand)>.Continuation
+
+    init() {
+        (stream, continuation) = AsyncStream.makeStream(of: (String, RemoteCommand).self)
+    }
+
+    func add(_ target: String, _ command: RemoteCommand) {
+        continuation.yield((target, command))
+    }
+
+    deinit { continuation.finish() }
 }
