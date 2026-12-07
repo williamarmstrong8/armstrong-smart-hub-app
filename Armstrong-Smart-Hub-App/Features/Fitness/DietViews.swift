@@ -760,7 +760,21 @@ private struct PhaseStartSheet: View {
 struct FoodGuidePage: View {
     @State private var store = DietStore.shared
     @State private var query = ""
-    @State private var level: FodmapLevel?
+    @State private var kind: GuideKind?
+
+    /// The filter chips: food types, since meat and fish are all fine.
+    private enum GuideKind: String, CaseIterable, Identifiable {
+        case fruit = "Fruit", veggies = "Veggies", carbs = "Carbs", other = "Other"
+        var id: String { rawValue }
+        func includes(_ c: FoodCategory?) -> Bool {
+            switch self {
+            case .fruit: c == .fruit
+            case .veggies: c == .vegetables
+            case .carbs: c == .grains
+            case .other: c != nil && ![.fruit, .vegetables, .grains, .protein].contains(c!)
+            }
+        }
+    }
 
     var body: some View {
         FitPage(title: "Food guide") {
@@ -773,7 +787,7 @@ struct FoodGuidePage: View {
                 .glassGlare(.regular, in: .capsule)
                 HStack(spacing: 8) {
                     filter(nil, "All")
-                    ForEach([FodmapLevel.low, .moderate, .high]) { filter($0, $0.short) }
+                    ForEach(GuideKind.allCases) { filter($0, $0.rawValue) }
                 }
             }
             .padding(.top, 12).padding(.bottom, 24)
@@ -816,7 +830,7 @@ struct FoodGuidePage: View {
 
     private func filtered(_ foods: [DietFood]) -> [DietFood] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        return foods.filter { (level == nil || $0.level == level) && (q.isEmpty || $0.matches(q)) }
+        return foods.filter { (kind == nil || kind!.includes($0.category)) && (q.isEmpty || $0.matches(q)) }
     }
 
     private func list(_ foods: [DietFood]) -> some View {
@@ -828,13 +842,10 @@ struct FoodGuidePage: View {
         }
     }
 
-    private func filter(_ value: FodmapLevel?, _ title: String) -> some View {
-        let selected = level == value
-        return Button { withAnimation(HubMotion.standard) { level = value } } label: {
-            HStack(spacing: 6) {
-                if let value { FodmapDot(level: value, size: 8) }
-                Text(title).lineLimit(1)
-            }
+    private func filter(_ value: GuideKind?, _ title: String) -> some View {
+        let selected = kind == value
+        return Button { withAnimation(HubMotion.standard) { kind = value } } label: {
+            Text(title).lineLimit(1).minimumScaleFactor(0.8)
             .font(.subheadline.weight(.medium))
             .foregroundStyle(selected ? .white : BrickLook.ink)
             .frame(maxWidth: .infinity, minHeight: 40)
