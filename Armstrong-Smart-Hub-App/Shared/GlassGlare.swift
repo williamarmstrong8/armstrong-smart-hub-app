@@ -105,12 +105,24 @@ struct HeroSheetShape: Shape {
     var overhang: CGFloat = 4
 
     func path(in rect: CGRect) -> Path {
-        let inner = rect.insetBy(dx: overhang, dy: 0)
-        var path = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
-            .path(in: inner)
-        let wallHeight = max(0, rect.height - radius)
-        path.addRect(CGRect(x: rect.minX, y: rect.minY, width: overhang + 0.5, height: wallHeight))
-        path.addRect(CGRect(x: rect.maxX - overhang - 0.5, y: rect.minY, width: overhang + 0.5, height: wallHeight))
-        return path
+        // One outline with no overlapping pieces, so the rim stroke and the glass fill have
+        // no seams: straight walls to the overhang, a step in off screen, then the curves.
+        let r = min(radius, rect.height, (rect.width - 2 * overhang) / 2)
+        let l = rect.minX + overhang, rt = rect.maxX - overhang
+        let top = rect.minY, bottom = rect.maxY
+        let k = r * 0.62
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: top))
+        p.addLine(to: CGPoint(x: rect.maxX, y: top))
+        p.addLine(to: CGPoint(x: rect.maxX, y: bottom - r))
+        p.addLine(to: CGPoint(x: rt, y: bottom - r))
+        p.addCurve(to: CGPoint(x: rt - r, y: bottom),
+                   control1: CGPoint(x: rt, y: bottom - r + k), control2: CGPoint(x: rt - r + k, y: bottom))
+        p.addLine(to: CGPoint(x: l + r, y: bottom))
+        p.addCurve(to: CGPoint(x: l, y: bottom - r),
+                   control1: CGPoint(x: l + r - k, y: bottom), control2: CGPoint(x: l, y: bottom - r + k))
+        p.addLine(to: CGPoint(x: rect.minX, y: bottom - r))
+        p.closeSubpath()
+        return p
     }
 }
