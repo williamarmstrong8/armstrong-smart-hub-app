@@ -309,19 +309,28 @@ nonisolated enum ReceiptReader {
     // MARK: Matching
 
     /// The guide food a plain name is: the one whose name or other name has the most
-    /// words in it, then the one named last (the head noun: "chicken broth" is broth).
+    /// words in it, then a plain food over a prepared dish (groceries are ingredients:
+    /// "baby arugula salad" is arugula, not a salad), then the one named last (the head
+    /// noun: "chicken broth" is broth).
     static func match(_ plain: String, in foods: [DietFood]) -> DietFood? {
         let words = tokens(plain)
         guard !words.isEmpty else { return nil }
-        var best: (food: DietFood, size: Int, last: Int)?
+        var best: (food: DietFood, size: Int, ingredient: Bool, last: Int)?
         for food in foods {
+            let ingredient = food.category != .meals
             for phrase in [food.name] + food.aliases {
                 let p = Array(Set(tokens(phrase)))
                 guard !p.isEmpty, p.allSatisfy(words.contains) else { continue }
                 let last = p.compactMap { words.lastIndex(of: $0) }.max() ?? 0
-                if best == nil || p.count > best!.size || (p.count == best!.size && last > best!.last) {
-                    best = (food, p.count, last)
+                let better: Bool
+                if let b = best {
+                    better = p.count != b.size ? p.count > b.size
+                        : ingredient != b.ingredient ? ingredient
+                        : last > b.last
+                } else {
+                    better = true
                 }
+                if better { best = (food, p.count, ingredient, last) }
             }
         }
         return best?.food
