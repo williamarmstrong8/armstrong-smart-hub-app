@@ -322,6 +322,8 @@ struct HomeView: View {
 
             habitsSection
 
+            TodoSection(items: $agenda.todos)
+
             if pi.unreachable {
                 NavigationLink { PiDetailView(pi: pi) } label: {
                     PiStatusCard(status: pi.status ?? .placeholder, unreachable: true, lastSeen: pi.lastSeen)

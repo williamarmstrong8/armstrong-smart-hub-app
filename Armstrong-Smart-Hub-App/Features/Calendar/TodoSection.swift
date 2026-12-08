@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The to-do list Jarvis keeps (lib/todos.ts), on the Calendar page: check boxes, open ones
-/// first, a field to add one. Long-press an item to delete it.
+/// The to-do list, on Home under the habits: plain check rows and a field to add one, no card
+/// or title. Long-press an item to delete it.
 struct TodoSection: View {
     @Environment(AppSession.self) private var session
     /// Owned by the page, so pull to refresh and coming back to the app reload it with the calendar.
@@ -13,20 +13,14 @@ struct TodoSection: View {
     @State private var inFlight = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 18) {
-                if let items {
-                    ForEach(items) { item in
-                        row(item)
-                    }
-                } else if error == nil {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
-                if let error {
-                    Text(error).font(.footnote).foregroundStyle(HubDesign.danger)
-                }
-                addField
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(items ?? []) { item in
+                row(item)
             }
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(HubDesign.danger)
+            }
+            addField
         }
     }
 
@@ -34,9 +28,10 @@ struct TodoSection: View {
         Button {
             toggle(item)
         } label: {
-            HStack(spacing: 16) {
-                Image(systemName: item.done ? "checkmark.square.fill" : "square")
-                    .font(.title2.weight(.light))
+            HStack(spacing: 12) {
+                Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                    .font(.body.weight(.light))
+                    .frame(width: 22)
                     .foregroundStyle(item.done ? HubDesign.positive : HubDesign.secondary)
                     .hubAnimation(value: item.done)
                 Text(item.text)
@@ -59,11 +54,11 @@ struct TodoSection: View {
     }
 
     private var addField: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Image(systemName: "plus")
-                .font(.title2.weight(.light))
+                .font(.body.weight(.light))
                 .foregroundStyle(HubDesign.secondary)
-                .frame(width: 30)
+                .frame(width: 22)
             TextField("Add a to-do", text: $draft)
                 .font(.body)
                 .focused($adding)
