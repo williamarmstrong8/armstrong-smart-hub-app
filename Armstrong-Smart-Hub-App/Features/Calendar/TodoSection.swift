@@ -13,7 +13,7 @@ struct TodoSection: View {
     @State private var inFlight = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(items ?? []) { item in
                 row(item)
             }
@@ -28,14 +28,24 @@ struct TodoSection: View {
         Button {
             toggle(item)
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                    .font(.body.weight(.light))
-                    .frame(width: 22)
-                    .foregroundStyle(item.done ? HubDesign.positive : HubDesign.secondary)
-                    .hubAnimation(value: item.done)
+            HStack(spacing: 14) {
+                // The habit circles' Liquid Glass, small: regular until checked, then clear glass with a tick.
+                Circle()
+                    .fill(item.done ? Color.white.opacity(0.22) : .clear)
+                    .glassGlare(item.done ? .clear.interactive() : .regular.interactive(), in: .circle)
+                    .overlay {
+                        if item.done {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.35), radius: 3)
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .animation(.spring(duration: 0.3, bounce: 0.2), value: item.done)
+                    .frame(width: 30, height: 30)
                 Text(item.text)
-                    .font(.body)
+                    .font(.title3)
                     .strikethrough(item.done, color: HubDesign.secondary)
                     .foregroundStyle(item.done ? HubDesign.secondary : HubDesign.ink)
                     .multilineTextAlignment(.leading)
@@ -54,13 +64,13 @@ struct TodoSection: View {
     }
 
     private var addField: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Image(systemName: "plus")
-                .font(.body.weight(.light))
+                .font(.title3.weight(.light))
                 .foregroundStyle(HubDesign.secondary)
-                .frame(width: 22)
+                .frame(width: 30)
             TextField("Add a to-do", text: $draft)
-                .font(.body)
+                .font(.title3)
                 .focused($adding)
                 .submitLabel(.done)
                 .onSubmit(add)
