@@ -6,9 +6,10 @@ import SwiftUI
 
 /// Diet on the Fitness page: the header (opens the Diet page) and two buttons that
 /// turn the card into what they do, with no sheet in between. How I feel becomes the
-/// symptoms to tap; Log a meal offers his kitchen (tap what went in) or typing or
+/// symptoms to tap; Log a meal offers his kitchen (tap what went in), typing or
 /// saying it (a live waveform while he talks, then a small model turns it into foods),
-/// and either way ends on a list to confirm.
+/// or a DoorDash receipt screenshot (read on the phone, then the same model), and
+/// every way ends on a list to confirm.
 struct DietCard: View {
     @Environment(AppSession.self) private var session
     @State private var store = DietStore.shared
@@ -27,6 +28,11 @@ struct DietCard: View {
     @FocusState private var typing: Bool
     /// Kitchen foods ticked for this meal, by pantry id, in the order tapped.
     @State private var picked: [String] = []
+    // A delivery receipt
+    @State private var pickingReceipt = false
+    @State private var receiptPhotos: [PhotosPickerItem] = []
+    /// Whether the meal being read came from a receipt, for the reading title and "Try again".
+    @State private var fromReceipt = false
 
     private enum Mode: Equatable {
         case idle, feeling, choosing, kitchen, listening
@@ -49,6 +55,12 @@ struct DietCard: View {
             }
         }
         .sheet(item: $sheet) { $0.view }
+        .photosPicker(isPresented: $pickingReceipt, selection: $receiptPhotos, maxSelectionCount: 3, matching: .images)
+        .onChange(of: receiptPhotos) { _, items in
+            guard !items.isEmpty else { return }
+            receiptPhotos = []
+            readReceipt(items)
+        }
         // A notification's "Something else…": ask about its meal right here.
         .onChange(of: store.askAbout, initial: true) { _, id in
             guard let id else { return }
@@ -172,7 +184,7 @@ struct DietCard: View {
     private var choosing: some View {
         let hasKitchen = !store.pantry.isEmpty
         return VStack(alignment: .leading, spacing: 12) {
-            stepTitle("Log a meal", subtitle: hasKitchen ? "Pick from your kitchen, or type or say it" : "Type it or say it") { go(.idle) }
+            stepTitle("Log a meal", subtitle: hasKitchen ? "Pick from your kitchen, type or say it, or add a receipt" : "Type or say it, or add a receipt") { go(.idle) }
             if hasKitchen {
                 DietCardButton(title: "From my kitchen", symbol: "refrigerator", primary: true) {
                     picked = []
@@ -184,6 +196,32 @@ struct DietCard: View {
                     .matchedGeometryEffect(id: "primary", in: morph)
                 DietCardButton(title: "Record", symbol: "mic.fill", primary: !hasKitchen) { startListening() }
                     .matchedGeometryEffect(id: "secondary", in: morph)
+            }
+            DietCardButton(title: "DoorDash receipt", symbol: "doc.text.viewfinder", primary: false) { pickingReceipt = true }
+        }
+    }
+
+    // MARK: From a receipt
+
+    /// Reads the order screenshots on the phone (the same text recognition as grocery
+    /// receipts), then the model picks out the dishes, what's in them and when it came.
+    private func readReceipt(_ items: [PhotosPickerItem]) {
+        fromReceipt = true
+        go(.reading)
+        reading = Task {
+            var rows: [String] = []
+            for item in items {
+                guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
+                      let cg = image.cgImage else { continue }
+                let orientation = CGImagePropertyOrientation(image.imageOrientation)
+                rows += await Task.detached(priority: .userInitiated) { ReceiptReader.rows(in: cg, orientation: orientation) }.value
+            }
+            if Task.isCancelled { return }
+            do {
+                let read = try await DietMealReader.read(receipt: rows, api: session.api)
+                if !Task.isCancelled { go(.confirm(read)) }
+            } catch {
+                if !Task.isCancelled { go(.failed(error.localizedDescription)) }
             }
         }
     }
@@ -234,6 +272,7 @@ struct DietCard: View {
     // MARK: Speak
 
     private func startListening() {
+        fromReceipt = false
         go(.listening)
         Task {
             if let problem = await listener.start() { go(.failed(problem)) }
@@ -268,6 +307,7 @@ struct DietCard: View {
         let said = listener.stop()
         typing = false
         guard !said.isEmpty else { go(.failed("Didn't catch anything. Try again a little closer to the phone.")); return }
+        fromReceipt = false
         go(.reading)
         reading = Task {
             do {
@@ -295,7 +335,7 @@ struct DietCard: View {
 
     private var readingView: some View {
         VStack(alignment: .leading, spacing: 14) {
-            stepTitle("Reading what you said…") { cancel() }
+            stepTitle(fromReceipt ? "Reading the receipt…" : "Reading what you said…") { cancel() }
             MealWaveform(level: 0.15).frame(height: 56)
         }
     }
@@ -395,7 +435,9 @@ struct DietCard: View {
             HStack(spacing: 10) {
                 DietCardButton(title: "Type it", symbol: "keyboard", primary: false) { startTyping() }
                     .matchedGeometryEffect(id: "primary", in: morph)
-                DietCardButton(title: "Try again", symbol: "arrow.clockwise", primary: true) { startListening() }
+                DietCardButton(title: "Try again", symbol: "arrow.clockwise", primary: true) {
+                    if fromReceipt { pickingReceipt = true } else { startListening() }
+                }
                     .matchedGeometryEffect(id: "secondary", in: morph)
             }
         }

@@ -17,9 +17,10 @@ enum DietMealReader {
     static let model = "google/gemma-4-31b-it"
 
     enum Failure: LocalizedError {
-        case unreachable, nothing
+        case unreachable, nothing, unreadable
         var errorDescription: String? {
             switch self {
+            case .unreadable: "Couldn't read any text on that. Try a screenshot of the whole order."
             case .unreachable: "Couldn't reach the Pi to read it. Check that you're on the tailnet."
             case .nothing: "Couldn't make out any food in that. Try again, naming what you ate."
             }
@@ -27,25 +28,77 @@ enum DietMealReader {
     }
 
     static func read(said: String, api: APIClient, at: Date = .now) async throws -> MealRead {
-        let store = DietStore.shared
-        let known = store.allFoods.map(\.name).joined(separator: ", ")
-        var prompt = """
+        let prompt = """
         You log meals for someone on a low-FODMAP diet. List the foods in what he said he ate so each can be rated on its own.
 
+        \(rules)
+        - meal: the meal only if he said which one; else "unsaid".
+        - time: always "".
+        - If there's no food at all, return an empty list.
+
+        He said: "\(said)"
+        """
+        return try await ask(prompt, api: api, at: at)
+    }
+
+    /// Reads a meal from a delivery receipt (a DoorDash order screenshot or emailed receipt),
+    /// given the text read off it on the phone. The order time, when it shows, becomes the meal's time.
+    static func read(receipt rows: [String], api: APIClient, at: Date = .now) async throws -> MealRead {
+        let text = rows.joined(separator: "\n")
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.unreadable }
+        let prompt = """
+        You log meals for someone on a low-FODMAP diet. Below is the text read off a food delivery receipt \
+        (DoorDash or similar), as rows top to bottom. List the foods he ate so each can be rated on its own.
+
+        \(rules)
+        - Only the ordered dishes and drinks count: skip the restaurant, address, prices, fees, tip, tax, totals, \
+        quantities, promos and the Dasher. Use the dish's listed options and add-ons ("Sauce: garlic aioli", \
+        "Add avocado") to say what's in it.
+        - Well-known dishes: split them into their usual main ingredients when the receipt doesn't say \
+        (a burrito bowl is rice, beans, chicken, salsa…), keeping garlic and onion only when they're typical of it.
+        - meal: "unsaid" unless the receipt says which meal; the time decides it.
+        - time: when the order was placed or delivered, as "yyyy-MM-dd HH:mm" in the receipt's local time, \
+        if a date and time are shown; a time with no date is today (\(Self.day.string(from: at))). Else "".
+        - If it isn't a food order, return an empty list.
+
+        Receipt:
+        \(text.prefix(6000))
+        """
+        return try await ask(prompt, api: api, at: at)
+    }
+
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static let stamp: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    /// How every reading names its foods, with the guide's names to pick from.
+    private static var rules: String {
+        let known = DietStore.shared.allFoods.map(\.name).joined(separator: ", ")
+        return """
         - One entry per food or ingredient that matters for FODMAPs: "Chicken", "White rice", "Broccoli", "Soy sauce". \
-        Split dishes into what's in them when he says; keep a dish whole ("Pad thai") when you can't.
-        - Name sauces, dressings, garlic, onion and drinks when he mentions them or they're clearly part of the dish; don't invent hidden ones.
+        Split dishes into what's in them when you can tell; keep a dish whole ("Pad thai") when you can't.
+        - Name sauces, dressings, garlic, onion and drinks when they're mentioned or clearly part of the dish; don't invent hidden ones.
         - Use a name from this list when one fits, spelled the same: \(known)
         - Otherwise a short, plain name with a capital first letter. At most 12 foods, no amounts.
-        - meal: the meal only if he said which one; else "unsaid".
-        - If there's no food at all, return an empty list.
         """
-        prompt += "\n\nHe said: \"\(said)\""
+    }
 
+    private static func ask(_ prompt: String, api: APIClient, at: Date) async throws -> MealRead {
         let schema: [String: Any] = [
-            "type": "object", "additionalProperties": false, "required": ["meal", "foods"],
+            "type": "object", "additionalProperties": false, "required": ["meal", "time", "foods"],
             "properties": [
                 "meal": ["type": "string", "enum": ["breakfast", "lunch", "dinner", "snack", "unsaid"]],
+                "time": ["type": "string", "description": "yyyy-MM-dd HH:mm, or empty"],
                 "foods": ["type": "array", "items": ["type": "string"], "description": "Food names, most prominent first"],
             ],
         ]
@@ -64,8 +117,14 @@ enum DietMealReader {
             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
             .prefix(12)
         guard !names.isEmpty else { throw Failure.nothing }
-        let slot = (object["meal"] as? String).flatMap(MealSlot.init(rawValue:)) ?? .of(at)
-        return MealRead(slot: slot, at: at, names: Array(names))
+        // A time from a receipt, if it's believable: not in the future and within the last two weeks.
+        var when = at
+        if let text = object["time"] as? String, let t = stamp.date(from: text.trimmingCharacters(in: .whitespaces)),
+           t <= at.addingTimeInterval(15 * 60), t > at.addingTimeInterval(-14 * 86_400) {
+            when = min(t, at)
+        }
+        let slot = (object["meal"] as? String).flatMap(MealSlot.init(rawValue:)) ?? .of(when)
+        return MealRead(slot: slot, at: when, names: Array(names))
     }
 }
 
