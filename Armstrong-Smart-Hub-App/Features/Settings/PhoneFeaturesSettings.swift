@@ -8,7 +8,6 @@ struct PhoneFeaturesSettings: View {
     @State private var places = PlaceMonitor.shared
     @State private var gymPass = GymPass.shared
     @State private var workout = TodayWorkout.shared
-    @State private var jarvis = PhoneJarvis.shared
     /// The place whose address is being typed in.
     @State private var searching: PlaceMonitor.Kind?
 
@@ -32,14 +31,6 @@ struct PhoneFeaturesSettings: View {
             } footer: {
                 Text("Adds the watch's workouts, sleep stages, overnight HRV and resting heart rate, your drinks, and each check-in as a mood. Garmin's HRV is RMSSD; Health files it as HRV (SDNN).")
             }
-        }
-
-        GlassSection {
-            Toggle("Listen for \u{201C}Hey Jarvis\u{201D}", isOn: $jarvis.listens)
-        } header: {
-            Text("Jarvis")
-        } footer: {
-            Text("While the app is open, say \u{201C}Hey Jarvis\u{201D} on any screen and Jarvis drops out of the Dynamic Island. It can answer anything from your data on this phone and control the house. The wake word is heard on the phone; the microphone is off when the app is in the background.")
         }
 
         GlassSection {

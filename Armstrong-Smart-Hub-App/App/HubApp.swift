@@ -56,8 +56,6 @@ struct HubApp: App {
                     HealthBriefing.shared.api = signedIn ? session.api : nil
                     BackgroundRefresh.shared.api = signedIn ? session.api : nil
                     LifeContext.shared.api = signedIn ? session.api : nil
-                    // "Hey Jarvis", anywhere in the app on the iPhone (the wall runs its own).
-                    PhoneJarvis.shared.setAPI(signedIn ? session.api : nil)
                     // The 8 am and 6 pm check-ins, from the last page the phone has.
                     if signedIn { Task { await CheckinReminders.shared.schedule(CheckinStore.shared) } }
                 }
@@ -71,8 +69,6 @@ struct HubApp: App {
                     if p == .background { BackgroundRefresh.shared.schedule() }
                 }
                 .onChange(of: scenePhase) { _, p in if p == .background { watch.live.save() } }
-                // Jarvis listens only while the app is open.
-                .onChange(of: scenePhase, initial: true) { _, p in PhoneJarvis.shared.scenePhaseChanged(p) }
                 // Drinks logged while the hub was out of reach.
                 .onChange(of: scenePhase) { _, p in if p == .active, session.isSignedIn { AlcoholStore.shared.sync() } }
                 // Opening the app at the gym puts the pass up, once a visit.

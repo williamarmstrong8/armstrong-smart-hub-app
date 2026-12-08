@@ -24,9 +24,6 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     /// When set and connected, Jarvis's reply plays on the stereo (the audio Pi) instead
     /// of this device's speaker. Set on the iPad only.
     var stereo: StereoSpeaker?
-    /// The iPhone: listen for the wake word alongside the phone's own audio (music, podcasts)
-    /// instead of interrupting it, and never switch AirPods into call mode. Set before start().
-    var mixable = false
     /// The stereo's echo isn't cancelled by voice processing (it's not our speaker), so
     /// talking over Jarvis needs a louder voice, and the reply ends a little later
     /// (network + the Pi's buffer).
@@ -97,11 +94,7 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     func start() throws {
         let session = AVAudioSession.sharedInstance()
         // voiceChat is the mode Apple's echo cancellation expects; it can't run in a mixable session.
-        if mixable {
-            try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
-        } else {
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
-        }
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setPreferredIOBufferDuration(0.02)
         try session.setActive(true)
 
@@ -282,11 +275,6 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         lock.withLock { (micLevel, outputLevel) }
     }
 
-    private var peakLevel: Float = 0
-    /// How loud the last second or so was here, 0...1: the wall and the phone compare it to
-    /// decide which of them was closer to "Hey Jarvis".
-    func recentPeak() -> Float { lock.withLock { peakLevel } }
-
     enum AudioError: LocalizedError {
         case noMicrophone
         var errorDescription: String? { "No microphone is available." }
@@ -302,8 +290,6 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         let level = Self.level(buffer)
         lock.withLock {
             micLevel = micLevel * 0.6 + level * 0.4
-            // Falls by half in about a second: still holds "Hey Jarvis" when the wake word fires.
-            peakLevel = max(level, peakLevel * 0.985)
             lastMicAt = CFAbsoluteTimeGetCurrent()
         }
 

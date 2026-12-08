@@ -22,8 +22,11 @@ nonisolated enum LocalFinance {
     static func register(_ r: inout [String: LocalHub.Handler]) {
         r["GET /api/mobile/finance"] = { _ in
             guard SimpleFinCredential.read() != nil else { return .ok(["configured": false]) }
-            return HubJS.finance.call("dashboard", dashboardInput()).map(LocalHub.Reply.ok)
-                ?? .error("Couldn't work out the finance page.", 500)
+            guard var page = HubJS.finance.call("dashboard", dashboardInput()) as? [String: Any] else {
+                return .error("Couldn't work out the finance page.", 500)
+            }
+            page["budgets"] = budgets()
+            return .ok(page)
         }
         r["GET /api/mobile/finance/holdings"] = { _ in
             guard SimpleFinCredential.read() != nil else { return .ok(["configured": false]) }
@@ -114,11 +117,88 @@ nonisolated enum LocalFinance {
                    [LocalDB.json(value)])
             return LocalHub.actionOK()
         }
+        // Monthly income and per-tag budgets, as edited on the Budgets & tags page.
+        a["saveBudgets"] = { args in
+            let input = args.first as? [String: Any] ?? [:]
+            let income = LocalHub.number(input["income"])
+            if let income, !(0...10_000_000).contains(income) { return LocalHub.actionError("That income isn't valid.") }
+            var limits: [String: Double] = [:]
+            for (raw, value) in input["limits"] as? [String: Any] ?? [:] {
+                guard let amount = LocalHub.number(value) else { continue }
+                guard (0...10_000_000).contains(amount), let name = normalized(raw)?.name else {
+                    return LocalHub.actionError("That budget isn't valid.")
+                }
+                if amount > 0 { limits[name] = amount }
+            }
+            let value: [String: Any] = ["income": LocalHub.orNull(income), "limits": limits]
+            db.run("insert into app_settings (key, value) values ('budgets', ?) on conflict (key) do update set value = excluded.value",
+                   [LocalDB.json(value)])
+            return LocalHub.actionOK()
+        }
+        // A tag with no transactions yet, so it shows in the picker and can get a budget.
+        a["addCategory"] = { args in
+            guard let raw = args.first as? String, let category = normalized(raw) else { return LocalHub.actionError("Not a valid tag name.") }
+            if !category.builtIn { db.run("insert or ignore into custom_categories (name) values (?)", [category.name]) }
+            return LocalHub.actionOK(category.name)
+        }
+        // Renames one of your own tags everywhere: its transactions, its budget. Renaming onto an
+        // existing tag merges the two.
+        a["renameCategory"] = { args in
+            guard args.count >= 2, let old = args[0] as? String, let raw = args[1] as? String,
+                  let target = normalized(raw) else { return LocalHub.actionError("Not a valid tag name.") }
+            if builtInCategories.contains(old) { return LocalHub.actionError("Built-in tags can't be renamed.") }
+            db.transaction {
+                db.run("update category_overrides set category = ?, updated_at = ? where category = ?", [target.name, LocalDB.iso(Date()), old])
+                db.run("delete from custom_categories where name = ?", [old])
+                if !target.builtIn { db.run("insert or ignore into custom_categories (name) values (?)", [target.name]) }
+                var b = budgets()
+                var limits = b["limits"] as? [String: Double] ?? [:]
+                if let amount = limits.removeValue(forKey: old) { limits[target.name] = limits[target.name] ?? amount }
+                b["limits"] = limits
+                db.run("insert into app_settings (key, value) values ('budgets', ?) on conflict (key) do update set value = excluded.value",
+                       [LocalDB.json(b)])
+            }
+            return LocalHub.actionOK(target.name)
+        }
+        // Deletes one of your own tags. Its transactions go back to the app's own guess (or the Tag card).
+        a["deleteCategory"] = { args in
+            guard let name = args.first as? String, !name.isEmpty else { return LocalHub.actionError("Not a valid tag.") }
+            if builtInCategories.contains(name) { return LocalHub.actionError("Built-in tags can't be deleted.") }
+            db.transaction {
+                db.run("delete from category_overrides where category = ?", [name])
+                db.run("delete from custom_categories where name = ?", [name])
+                var b = budgets()
+                var limits = b["limits"] as? [String: Double] ?? [:]
+                limits.removeValue(forKey: name)
+                b["limits"] = limits
+                db.run("insert into app_settings (key, value) values ('budgets', ?) on conflict (key) do update set value = excluded.value",
+                       [LocalDB.json(b)])
+            }
+            return LocalHub.actionOK()
+        }
         a["ignoreRecurring"] = { args in
             guard let id = args.first as? String, !id.isEmpty, id.count <= 200 else { return LocalHub.actionError("Not a valid charge.") }
             db.run("insert or ignore into recurring_ignored (id) values (?)", [id])
             return LocalHub.actionOK()
         }
+    }
+
+    // MARK: Budgets
+
+    /// What the month's bars started with before budgets could be edited.
+    static let defaultBudgets: [String: Any] = [
+        "income": 5842.6,
+        "limits": ["Lifestyle": 300.0, "Food & Drinks": 300.0, "Groceries": 200.0, "Transport": 150.0],
+    ]
+
+    /// `{ income, limits: { tag: amount } }`, the saved copy or the defaults.
+    static func budgets() -> [String: Any] {
+        guard let saved = LocalDB.parse(db.one("select value from app_settings where key = 'budgets'")?["value"]) as? [String: Any] else {
+            return defaultBudgets
+        }
+        var limits: [String: Double] = [:]
+        for (name, value) in saved["limits"] as? [String: Any] ?? [:] { if let n = LocalHub.number(value) { limits[name] = n } }
+        return ["income": LocalHub.orNull(LocalHub.number(saved["income"])), "limits": limits]
     }
 
     // MARK: Categories
