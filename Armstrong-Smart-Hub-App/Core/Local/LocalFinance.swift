@@ -26,6 +26,7 @@ nonisolated enum LocalFinance {
                 return .error("Couldn't work out the finance page.", 500)
             }
             page["budgets"] = budgets()
+            page["expenses"] = expenses()
             return .ok(page)
         }
         r["GET /api/mobile/finance/holdings"] = { _ in
@@ -137,6 +138,33 @@ nonisolated enum LocalFinance {
                    [LocalDB.json(value)])
             return LocalHub.actionOK()
         }
+        // Stipends and expensed trips, saved whole from the Expenses page.
+        a["saveExpenses"] = { args in
+            let input = args.first as? [String: Any] ?? [:]
+            var stipends: [[String: Any]] = []
+            for case let s as [String: Any] in (input["stipends"] as? [Any] ?? []).prefix(50) {
+                guard let id = s["id"] as? String, !id.isEmpty, id.count <= 100,
+                      let name = (s["name"] as? String)?.trimmingCharacters(in: .whitespaces), !name.isEmpty, name.count <= 60,
+                      let amount = LocalHub.number(s["amount"]), (0...1_000_000).contains(amount) else {
+                    return LocalHub.actionError("That stipend isn't valid.")
+                }
+                let merchants = (s["merchants"] as? [Any] ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty && $0.count <= 80 }.prefix(30)
+                stipends.append(["id": id, "name": name, "amount": amount, "merchants": Array(merchants)])
+            }
+            var trips: [[String: Any]] = []
+            for case let t as [String: Any] in (input["trips"] as? [Any] ?? []).prefix(500) {
+                guard let id = t["id"] as? String, !id.isEmpty, id.count <= 100,
+                      let name = (t["name"] as? String)?.trimmingCharacters(in: .whitespaces), !name.isEmpty, name.count <= 80 else {
+                    return LocalHub.actionError("That trip isn't valid.")
+                }
+                let ids = (t["transactionIds"] as? [Any] ?? []).compactMap { $0 as? String }.filter { $0.count <= 300 }.prefix(1_000)
+                trips.append(["id": id, "name": name, "transactionIds": Array(ids)])
+            }
+            db.run("insert into app_settings (key, value) values ('expenses', ?) on conflict (key) do update set value = excluded.value",
+                   [LocalDB.json(["stipends": stipends, "trips": trips])])
+            return LocalHub.actionOK()
+        }
         // A tag with no transactions yet, so it shows in the picker and can get a budget.
         a["addCategory"] = { args in
             guard let raw = args.first as? String, let category = normalized(raw) else { return LocalHub.actionError("Not a valid tag name.") }
@@ -203,6 +231,19 @@ nonisolated enum LocalFinance {
         for (name, value) in saved["limits"] as? [String: Any] ?? [:] { if let n = LocalHub.number(value) { limits[name] = n } }
         return ["income": LocalHub.orNull(LocalHub.number(saved["income"])), "rent": LocalHub.orNull(LocalHub.number(saved["rent"])),
                 "limits": limits]
+    }
+
+    /// `{ stipends, trips }` as saved, or the two starting stipends (gym and Wi-Fi, no amount yet).
+    static func expenses() -> Any {
+        let saved = LocalDB.parse(db.one("select value from app_settings where key = 'expenses'")?["value"])
+        if saved is [String: Any] { return saved }
+        return [
+            "stipends": [
+                ["id": "fitness", "name": "Fitness", "amount": 0, "merchants": ["TMPL AVE A"]],
+                ["id": "wifi", "name": "Wi-Fi", "amount": 0, "merchants": ["Spectrum"]],
+            ],
+            "trips": [Any](),
+        ] as [String: Any]
     }
 
     // MARK: Categories

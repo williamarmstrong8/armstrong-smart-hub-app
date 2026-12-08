@@ -14,6 +14,35 @@ struct FinanceResponse: Decodable, Sendable {
     let quickCategories: QuickCategories?
     /// Monthly income and per-tag budgets; missing from an older hub, so the defaults stand in.
     var budgets: Budgets? = nil
+    /// Work stipends and expensed trips; missing from an older hub.
+    var expenses: Expenses? = nil
+}
+
+/// What work pays back. A stipend covers up to its monthly amount of the charges from its
+/// merchants; an expensed trip's charges don't count as spending at all.
+struct Expenses: Codable, Equatable, Sendable {
+    var stipends: [Stipend]
+    var trips: [Trip]
+
+    struct Stipend: Codable, Equatable, Identifiable, Sendable {
+        var id: String
+        var name: String
+        /// What work pays toward it each month.
+        var amount: Double
+        /// Words on the statement or in the app's merchant name, any of which puts a charge here.
+        var merchants: [String]
+    }
+
+    struct Trip: Codable, Equatable, Identifiable, Sendable {
+        var id: String
+        var name: String
+        var transactionIds: [String]
+    }
+
+    static let `default` = Expenses(stipends: [
+        Stipend(id: "fitness", name: "Fitness", amount: 0, merchants: ["TMPL AVE A"]),
+        Stipend(id: "wifi", name: "Wi-Fi", amount: 0, merchants: ["Spectrum"]),
+    ], trips: [])
 }
 
 /// What the month's bars measure against, as set on the Budgets & tags page.
@@ -162,7 +191,7 @@ struct GoalSettings: Codable, Equatable, Sendable {
 /// Built-in tags, in the web picker's order (lib/categories.ts).
 let builtInCategories = [
     "Income", "Transfers", "Rent", "Groceries", "Food & Drinks", "Transport", "Lifestyle",
-    "Bills & Utilities", "Subscriptions & Fees", "Travel",
+    "Fitness", "Wellness", "Bills & Utilities", "Subscriptions & Fees", "Travel",
 ]
 
 enum DayFormat {

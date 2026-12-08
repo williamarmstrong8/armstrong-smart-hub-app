@@ -15,6 +15,7 @@ struct FinanceView: View {
     @State private var showingInvestments = false
     /// Budgets & tags, opened from the month's bars.
     @State private var showingBudgets = false
+    @State private var showingExpenses = false
     @State private var investmentsGroup: InvestmentGroup = .brokerage
     /// Investments stay hidden behind Face ID, and lock again when the app leaves the foreground.
     @State private var investmentsLock = JournalLock(reason: "Unlock your investments")
@@ -52,6 +53,7 @@ struct FinanceView: View {
             }
             .navigationDestination(isPresented: $showingAll) { TransactionsView(store: store, toast: toast) }
             .navigationDestination(isPresented: $showingBudgets) { BudgetsView(store: store, toast: toast) }
+            .navigationDestination(isPresented: $showingExpenses) { ExpensesView(store: store, toast: toast) }
             .navigationDestination(isPresented: $showingInvestments) { InvestmentsView(store: holdings, finance: store, toast: toast, initialGroup: investmentsGroup) }
             #if DEBUG
             .onAppear {
@@ -112,13 +114,21 @@ struct FinanceView: View {
         "\(t.payee) \(t.description) \(t.memo ?? "")".contains(investingPayee)
     }
 
+    /// Counts toward "Spent in": not rent, transfers or money moved to a brokerage.
+    private static func countsAsSpending(_ t: Transaction) -> Bool {
+        t.category != "Rent" && t.category != "Transfers" && !isInvesting(t)
+    }
+
     private func hero(_ d: Dashboard) -> some View {
         let month = Date.now.formatted(.dateTime.month(.wide))
-        let spent = d.transactions
-            .filter { $0.netEffect < 0 && !$0.hold && $0.category != "Rent" && $0.category != "Transfers"
-                && !Self.isInvesting($0)
+        // Expensed trips don't count, and stipends take off what work pays back.
+        let expenses = store.expenses
+        let tripped = expenses.tripTransactionIds
+        let covered = expenses.month(d.transactions, counted: Self.countsAsSpending).covered
+        let spent = max(d.transactions
+            .filter { $0.netEffect < 0 && !$0.hold && Self.countsAsSpending($0) && !tripped.contains($0.id)
                 && Calendar.current.isDate($0.date, equalTo: .now, toGranularity: .month) }
-            .reduce(0) { $0 + abs($1.netEffect) }
+            .reduce(0) { $0 + abs($1.netEffect) } - covered, 0)
         let owed = d.accounts.filter(\.isLiability).reduce(0) { $0 + $1.magnitude }
         return VStack(spacing: 0) {
             BrickCaps(text: "Spent in \(month)").foregroundStyle(BrickLook.soft)
@@ -156,7 +166,9 @@ struct FinanceView: View {
             }
         }
 
-        MonthBars(items: d.monthSpending.byCategory, currency: d.currency, budgets: store.budgets) { showingBudgets = true }
+        let expensed = store.expenses.month(d.transactions)
+        MonthBars(items: d.monthSpending.byCategory, currency: d.currency, budgets: store.budgets,
+                  trips: expensed.tripsByCategory, covered: expensed.covered) { showingBudgets = true }
 
         AccountsCard(accounts: d.accounts, live: holdings.liveBalances, hideInvestments: investmentsLock.isLocked)
 
@@ -174,6 +186,23 @@ struct FinanceView: View {
                 }
             }
         }
+
+        Button { showingExpenses = true } label: {
+            HStack {
+                Text("Expenses").font(.subheadline.weight(.medium))
+                Spacer()
+                if expensed.total > 0 {
+                    Text("−" + Fmt.compact(expensed.total, d.currency) + " this month")
+                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, HubLayout.cardPadding)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .glassGlare(.regular.interactive(), in: .rect(cornerRadius: HubLayout.cardRadius))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
 
         Button { showingAll = true } label: {
             HStack {
@@ -286,6 +315,10 @@ private struct MonthBars: View {
     let currency: String
     /// Monthly income and per-tag limits, edited on the Budgets & tags page.
     let budgets: Budgets
+    /// Expensed-trip charges this month by tag: they come off each tag's bar.
+    var trips: [String: Double] = [:]
+    /// What stipends pay back this month: it comes off what's spent before what's left to invest.
+    var covered: Double = 0
     /// Opens Budgets & tags, on a long press anywhere on the card.
     let onEdit: () -> Void
     @State private var pressed = false
@@ -305,13 +338,14 @@ private struct MonthBars: View {
         // Income is the fixed figure too: whatever actually came in (bonuses, extra pay) never shows here.
         let tagged = items.filter { $0.category != "Uncategorized" && $0.category != "Income"
             && !(budgets.rent != nil && $0.category == "Rent") }
-            .map { Row(category: $0.category, amount: $0.amount, budget: budgets.limits[$0.category]) }
+            .map { Row(category: $0.category, amount: max($0.amount - (trips[$0.category] ?? 0), 0), budget: budgets.limits[$0.category]) }
+            .filter { $0.amount >= 0.5 }
         let rows = (budgets.rent.map { [Row(category: "Rent", amount: $0)] } ?? []) + tagged
         let spent = rows.reduce(0) { $0 + $1.amount }
         let income = budgets.income ?? 0
         let sheet = budgets.income == nil ? rows
             : [Row(category: "Income", amount: income, kind: .income)] + rows
-                + [Row(category: "Invest", amount: max(income - spent, 0), kind: .invest)]
+                + [Row(category: "Invest", amount: max(income - max(spent - covered, 0), 0), kind: .invest)]
         // Without an income to measure against, unbudgeted bars are sized against the month's spending.
         let scale = income > 0 ? income : max(spent, 1)
 

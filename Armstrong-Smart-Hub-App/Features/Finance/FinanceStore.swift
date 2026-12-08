@@ -25,6 +25,7 @@ final class FinanceStore {
     }
 
     var budgets: Budgets { response?.budgets ?? .default }
+    var expenses: Expenses { response?.expenses ?? .default }
 
     /// Tags you made yourself, A to Z: the ones that can be renamed or deleted.
     var customTags: [String] { categoryOptions.filter { !builtInCategories.contains($0) } }
@@ -147,6 +148,28 @@ final class FinanceStore {
         }
     }
 
+    /// Saves stipends and trips, optimistically.
+    func saveExpenses(_ expenses: Expenses, api: APIClient, toast: Toast) async {
+        guard expenses != self.expenses else { return }
+        let before = response
+        replace { $0.expenses = expenses }
+        let body: JSONValue = .object([
+            "stipends": .array(expenses.stipends.map { s in
+                .object(["id": .string(s.id), "name": .string(s.name), "amount": .number(s.amount),
+                         "merchants": .array(s.merchants.map(JSONValue.string))])
+            }),
+            "trips": .array(expenses.trips.map { t in
+                .object(["id": .string(t.id), "name": .string(t.name), "transactionIds": .array(t.transactionIds.map(JSONValue.string))])
+            }),
+        ])
+        do {
+            _ = try await api.run("saveExpenses", [body], as: Empty.self)
+        } catch {
+            response = before
+            toast.error(error)
+        }
+    }
+
     /// Adds a tag with no transactions yet. Answers its stored name, or nil.
     func addTag(_ name: String, api: APIClient, toast: Toast) async -> String? {
         do {
@@ -190,7 +213,8 @@ final class FinanceStore {
         response = FinanceResponse(
             configured: r.configured, hasData: r.hasData, sync: r.sync, historyDays: r.historyDays, dashboard: d,
             recurring: r.recurring, history: r.history, goal: r.goal,
-            customCategories: r.customCategories, quickCategories: r.quickCategories, budgets: r.budgets
+            customCategories: r.customCategories, quickCategories: r.quickCategories, budgets: r.budgets,
+            expenses: r.expenses
         )
     }
 }

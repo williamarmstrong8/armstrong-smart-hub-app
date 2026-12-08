@@ -12,6 +12,8 @@ export const CATEGORIES = [
   "Food & Drinks",
   "Transport",
   "Lifestyle",
+  "Fitness",
+  "Wellness",
   "Bills & Utilities",
   "Subscriptions & Fees",
   "Travel",
@@ -25,15 +27,16 @@ export const UNCATEGORIZED = "Uncategorized";
 
 /**
  * Retired category names and where they went. Dining and bars became Food &
- * Drinks; shopping, entertainment and health became Lifestyle; fees joined
- * subscriptions. Typing an old name in
+ * Drinks; shopping and entertainment became Lifestyle; health is Wellness and
+ * gyms are Fitness; fees joined subscriptions. Typing an old name in
  * the picker lands on its replacement instead of recreating it as a custom tag.
  */
 const ALIASES: Record<string, BuiltInCategory> = {
   dining: "Food & Drinks",
   entertainment: "Lifestyle",
   shopping: "Lifestyle",
-  health: "Lifestyle",
+  health: "Wellness",
+  gym: "Fitness",
   "fees & interest": "Subscriptions & Fees",
   bills: "Subscriptions & Fees",
 };

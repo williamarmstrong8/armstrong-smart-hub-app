@@ -1,0 +1,372 @@
+import SwiftUI
+
+// MARK: The math
+
+extension Expenses {
+    /// Every transaction that's part of an expensed trip.
+    var tripTransactionIds: Set<String> { Set(trips.flatMap(\.transactionIds)) }
+
+    func trip(containing id: String) -> Trip? { trips.first { $0.transactionIds.contains(id) } }
+
+    /// A charge belongs to a stipend when one of its merchant words is on the statement (as a
+    /// whole word) or is exactly the name the app shows. Trip charges never count toward a stipend.
+    func stipend(for t: Transaction) -> Stipend? {
+        guard t.netEffect < 0, !t.hold, !tripTransactionIds.contains(t.id) else { return nil }
+        let statement = "\(t.payee) \(t.description)"
+        let shown = MerchantInfo.resolve(t).name
+        return stipends.first { s in
+            s.merchants.contains { term in
+                if shown.compare(term, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame { return true }
+                let words = term.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
+                guard !words.isEmpty else { return false }
+                let pattern = "(?i)\\b" + words.joined(separator: "\\W*") + "\\b"
+                return statement.range(of: pattern, options: .regularExpression) != nil
+            }
+        }
+    }
+
+    /// This month, of the charges `counted` lets through: what each stipend's merchants cost, what
+    /// work covers (each stipend up to its amount), and what went on expensed trips by tag.
+    func month(_ transactions: [Transaction], counted: (Transaction) -> Bool = { _ in true }) -> MonthExpenses {
+        var used: [String: Double] = [:]
+        var tripsByCategory: [String: Double] = [:]
+        let tripped = tripTransactionIds
+        for t in transactions where t.netEffect < 0 && !t.hold && counted(t)
+            && Calendar.current.isDate(t.date, equalTo: .now, toGranularity: .month) {
+            if tripped.contains(t.id) {
+                tripsByCategory[t.category, default: 0] += abs(t.netEffect)
+            } else if let s = stipend(for: t) {
+                used[s.id, default: 0] += abs(t.netEffect)
+            }
+        }
+        let covered = stipends.reduce(0) { $0 + min($1.amount, used[$1.id] ?? 0) }
+        return MonthExpenses(used: used, covered: covered, tripsByCategory: tripsByCategory)
+    }
+}
+
+struct MonthExpenses {
+    /// Spent at each stipend's merchants, by stipend id.
+    var used: [String: Double]
+    /// What the stipends pay back this month.
+    var covered: Double
+    /// Expensed-trip charges, by tag.
+    var tripsByCategory: [String: Double]
+    var trips: Double { tripsByCategory.values.reduce(0, +) }
+    /// Everything taken off this month's spending.
+    var total: Double { covered + trips }
+}
+
+// MARK: The page
+
+/// Expenses: work stipends (gym, Wi-Fi, ...) with how much of each is used this month, and
+/// expensed trips made by picking their charges. Stipends come off this month's spending up
+/// to their amount; trip charges don't count at all. Charges keep their own tags too.
+struct ExpensesView: View {
+    let store: FinanceStore
+    let toast: Toast
+
+    @Environment(AppSession.self) private var session
+    @State private var editingStipend: Expenses.Stipend?
+    @State private var editingTrip: Expenses.Trip?
+
+    private var transactions: [Transaction] { store.dashboard?.transactions ?? [] }
+
+    var body: some View {
+        let expenses = store.expenses
+        let month = expenses.month(transactions)
+        GlassForm {
+            VStack(alignment: .leading, spacing: 4) {
+                BrickCaps(text: "Off \(Date.now.formatted(.dateTime.month(.wide)))'s spending").foregroundStyle(BrickLook.soft)
+                Text(Fmt.compact(month.total, store.currency))
+                    .font(.system(size: 44, weight: .light).monospacedDigit())
+                Text("\(Fmt.compact(month.covered, store.currency)) from stipends · \(Fmt.compact(month.trips, store.currency)) on trips")
+                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .padding(.horizontal, 8)
+
+            GlassSection {
+                ForEach(expenses.stipends) { s in
+                    Button { editingStipend = s } label: { stipendRow(s, used: month.used[s.id] ?? 0) }
+                        .buttonStyle(.plain)
+                }
+                Button {
+                    editingStipend = Expenses.Stipend(id: UUID().uuidString, name: "", amount: 0, merchants: [])
+                } label: {
+                    Label("Add stipend", systemImage: "plus").foregroundStyle(HubDesign.action)
+                }
+            } header: {
+                Text("Stipends")
+            } footer: {
+                Text("Each covers up to its amount a month of charges from its merchants, and that much comes off what you spent.")
+            }
+
+            GlassSection {
+                ForEach(expenses.trips) { trip in
+                    Button { editingTrip = trip } label: { tripRow(trip) }
+                        .buttonStyle(.plain)
+                }
+                Button {
+                    editingTrip = Expenses.Trip(id: UUID().uuidString, name: "", transactionIds: [])
+                } label: {
+                    Label("New trip", systemImage: "plus").foregroundStyle(HubDesign.action)
+                }
+            } header: {
+                Text("Expensed trips")
+            } footer: {
+                Text("A trip's charges don't count toward what you spent.")
+            }
+        }
+        .navigationTitle("Expenses")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .sheet(item: $editingStipend) { s in
+            StipendSheet(stipend: s, isNew: !expenses.stipends.contains { $0.id == s.id }, currency: store.currency,
+                         charges: transactions.filter { expenses.stipend(for: $0)?.id == s.id }) { saved in
+                var next = store.expenses
+                if let saved {
+                    if let i = next.stipends.firstIndex(where: { $0.id == saved.id }) { next.stipends[i] = saved } else { next.stipends.append(saved) }
+                } else {
+                    next.stipends.removeAll { $0.id == s.id }
+                }
+                Task { await store.saveExpenses(next, api: session.api, toast: toast) }
+            }
+        }
+        .sheet(item: $editingTrip) { trip in
+            TripSheet(trip: trip, isNew: !expenses.trips.contains { $0.id == trip.id }, transactions: transactions,
+                      otherTrips: expenses.trips.filter { $0.id != trip.id }) { saved in
+                var next = store.expenses
+                if let saved {
+                    if let i = next.trips.firstIndex(where: { $0.id == saved.id }) { next.trips[i] = saved } else { next.trips.insert(saved, at: 0) }
+                } else {
+                    next.trips.removeAll { $0.id == trip.id }
+                }
+                Task { await store.saveExpenses(next, api: session.api, toast: toast) }
+            }
+        }
+    }
+
+    private func stipendRow(_ s: Expenses.Stipend, used: Double) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(s.name).font(.body.weight(.medium))
+                Spacer()
+                Text(Fmt.compact(used, store.currency)).font(.body.weight(.semibold)).monospacedDigit()
+                Text("/ " + (s.amount > 0 ? Fmt.compact(s.amount, store.currency) : "set amount"))
+                    .foregroundStyle(.secondary).monospacedDigit()
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(HubDesign.track)
+                    Capsule().fill(used > s.amount && s.amount > 0 ? Fit.attention : Fit.readiness)
+                        .frame(width: geo.size.width * min(max(s.amount > 0 ? used / s.amount : 0, 0.02), 1))
+                }
+            }
+            .frame(height: 8)
+            if !s.merchants.isEmpty {
+                Text(s.merchants.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .contentShape(.rect)
+    }
+
+    private func tripRow(_ trip: Expenses.Trip) -> some View {
+        let charges = transactions.filter { trip.transactionIds.contains($0.id) }
+        let total = charges.reduce(0) { $0 + max(-$1.netEffect, 0) }
+        let dates = charges.map(\.date)
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(trip.name).font(.body.weight(.medium))
+                Text(dates.min().map { first in
+                    let last = dates.max() ?? first
+                    let range = Calendar.current.isDate(first, inSameDayAs: last) ? Fmt.shortDate(first) : "\(Fmt.shortDate(first)) – \(Fmt.shortDate(last))"
+                    return "\(range) · \(trip.transactionIds.count) charge\(trip.transactionIds.count == 1 ? "" : "s")"
+                } ?? "\(trip.transactionIds.count) charges")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(Fmt.compact(total, store.currency)).font(.body.weight(.semibold)).monospacedDigit()
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+        }
+        .contentShape(.rect)
+    }
+}
+
+// MARK: Stipend
+
+private struct StipendSheet: View {
+    let stipend: Expenses.Stipend
+    let isNew: Bool
+    let currency: String
+    /// Charges it covers, newest first.
+    let charges: [Transaction]
+    /// The stipend to save, or nil to delete it.
+    let onDone: (Expenses.Stipend?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var amount = ""
+    @State private var merchants = ""
+    @State private var confirmDelete = false
+
+    var body: some View {
+        NavigationStack {
+            GlassForm {
+                GlassSection("Stipend") {
+                    TextField("Name (Fitness, Wi-Fi…)", text: $name)
+                    HStack {
+                        Text("Per month")
+                        Spacer()
+                        TextField("0", text: $amount).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                            .monospacedDigit().frame(maxWidth: 120)
+                    }
+                }
+
+                GlassSection {
+                    TextField("TMPL AVE A, Spectrum", text: $merchants, axis: .vertical)
+                } header: {
+                    Text("Merchants")
+                } footer: {
+                    Text("Separate with commas. A charge goes here when one of these is on the statement or is the name the app shows.")
+                }
+
+                let thisMonth = charges.filter { Calendar.current.isDate($0.date, equalTo: .now, toGranularity: .month) }
+                if !thisMonth.isEmpty {
+                    GlassSection("This month") {
+                        ForEach(thisMonth.sorted { $0.posted > $1.posted }) { t in TransactionRow(transaction: t) }
+                    }
+                }
+
+                if !isNew {
+                    Button("Delete stipend", role: .destructive) { confirmDelete = true }
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .navigationTitle(isNew ? "New stipend" : stipend.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .confirmationDialog("Delete \(stipend.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { onDone(nil); dismiss() }
+            } message: {
+                Text("Its charges count as spending again. Their tags don't change.")
+            }
+        }
+        .onAppear {
+            name = stipend.name
+            amount = stipend.amount > 0 ? stipend.amount.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)) : ""
+            merchants = stipend.merchants.joined(separator: ", ")
+        }
+    }
+
+    private func save() {
+        var s = stipend
+        s.name = String(name.trimmingCharacters(in: .whitespaces).prefix(60))
+        s.amount = Double(amount.filter { $0.isNumber || $0 == "." }) ?? 0
+        s.merchants = merchants.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        onDone(s)
+        dismiss()
+    }
+}
+
+// MARK: Trip
+
+/// Name a trip and tick its charges. Charges already on another trip are left out.
+private struct TripSheet: View {
+    let trip: Expenses.Trip
+    let isNew: Bool
+    let transactions: [Transaction]
+    let otherTrips: [Expenses.Trip]
+    /// The trip to save, or nil to delete it.
+    let onDone: (Expenses.Trip?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var picked: Set<String> = []
+    @State private var search = ""
+    @State private var confirmDelete = false
+
+    private var choices: [Transaction] {
+        let taken = Set(otherTrips.flatMap(\.transactionIds))
+        let q = search.trimmingCharacters(in: .whitespaces)
+        return transactions
+            .filter { $0.netEffect < 0 && !$0.hold && !taken.contains($0.id) }
+            .filter { q.isEmpty || "\($0.payee) \($0.description) \($0.category) \(MerchantInfo.resolve($0).name)".localizedCaseInsensitiveContains(q) }
+            .sorted { $0.posted > $1.posted }
+    }
+
+    var body: some View {
+        let total = transactions.filter { picked.contains($0.id) }.reduce(0) { $0 + abs($1.netEffect) }
+        NavigationStack {
+            GlassForm {
+                GlassSection {
+                    TextField("Trip name", text: $name)
+                    HStack {
+                        Text("\(picked.count) selected")
+                        Spacer()
+                        Text(Fmt.compact(total, transactions.first?.currency ?? "USD")).font(.body.weight(.semibold)).monospacedDigit()
+                    }
+                    .foregroundStyle(.secondary)
+                }
+
+                GlassSection {
+                    TextField("Search charges", text: $search)
+                    ForEach(choices) { t in
+                        Button {
+                            if picked.contains(t.id) { picked.remove(t.id) } else { picked.insert(t.id) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: picked.contains(t.id) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(picked.contains(t.id) ? HubDesign.action : .secondary)
+                                TransactionRow(transaction: t, history: transactions)
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(picked.contains(t.id) ? .isSelected : [])
+                    }
+                } header: {
+                    Text("Charges")
+                } footer: {
+                    Text("Tap to add or remove. Charges on another trip aren't shown.")
+                }
+
+                if !isNew {
+                    Button("Delete trip", role: .destructive) { confirmDelete = true }
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(isNew ? "New trip" : trip.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        var t = trip
+                        t.name = String(name.trimmingCharacters(in: .whitespaces).prefix(80))
+                        // Kept in the order they happened, and any picked earlier that aged out of the list stay.
+                        t.transactionIds = transactions.filter { picked.contains($0.id) }.sorted { $0.posted < $1.posted }.map(\.id)
+                            + trip.transactionIds.filter { id in picked.contains(id) && !transactions.contains { $0.id == id } }
+                        onDone(t)
+                        dismiss()
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || picked.isEmpty)
+                }
+            }
+            .confirmationDialog("Delete \(trip.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { onDone(nil); dismiss() }
+            } message: {
+                Text("Its charges count as spending again.")
+            }
+        }
+        .onAppear {
+            name = trip.name
+            picked = Set(trip.transactionIds)
+        }
+    }
+}

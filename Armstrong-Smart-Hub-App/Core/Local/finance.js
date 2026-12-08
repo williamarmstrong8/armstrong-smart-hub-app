@@ -31,6 +31,8 @@ const CATEGORIES = [
   "Food & Drinks",
   "Transport",
   "Lifestyle",
+  "Fitness",
+  "Wellness",
   "Bills & Utilities",
   "Subscriptions & Fees",
   "Travel",
@@ -44,15 +46,16 @@ const UNCATEGORIZED = "Uncategorized";
 
 /**
  * Retired category names and where they went. Dining and bars became Food &
- * Drinks; shopping, entertainment and health became Lifestyle; fees joined
- * subscriptions. Typing an old name in
+ * Drinks; shopping and entertainment became Lifestyle; health is Wellness and
+ * gyms are Fitness; fees joined subscriptions. Typing an old name in
  * the picker lands on its replacement instead of recreating it as a custom tag.
  */
 const ALIASES                                  = {
   dining: "Food & Drinks",
   entertainment: "Lifestyle",
   shopping: "Lifestyle",
-  health: "Lifestyle",
+  health: "Wellness",
+  gym: "Fitness",
   "fees & interest": "Subscriptions & Fees",
   bills: "Subscriptions & Fees",
 };
@@ -289,6 +292,11 @@ const CATEGORY_PATTERNS                       = [
     /\b(apf\W*sabet|sabet manage|sabet mgmt|landlord|property (management|mgmt)|rent payment|monthly rent)/i,
   ],
   [
+    // The gym ("TMPL AVE A" on the statement, Ave A in the app). Early, so nothing else claims it.
+    "Fitness",
+    /\b(tmpl\W*ave\W*a|gym|fitness|peloton|equinox|planet fitness|crunch|blink fitness|orangetheory|barry'?s|soulcycle|solidcore|classpass|climbing|bouldering|yoga|pilates)\b/i,
+  ],
+  [
     "Transfers",
     /\b(transfer|xfer|payment thank you|online payment|autopay|auto ?pay|pymt|card payment|credit card|bill ?pay|zelle|venmo|cash app|paypal transfer|ach)\b/i,
   ],
@@ -329,8 +337,8 @@ const CATEGORY_PATTERNS                       = [
     /\b(steam|playstation|xbox|nintendo|cinema|theater|theatre|amc|fandango|concert|ticketmaster|stubhub|comedy)\b/i,
   ],
   [
-    "Lifestyle",
-    /\b(pharmacy|cvs|walgreens|rite aid|doctor|dental|dentist|medical|clinic|hospital|health|vision|optometr|therapy|gym|fitness|peloton|equinox|planet fitness)\b/i,
+    "Wellness",
+    /\b(pharmacy|cvs|walgreens|rite aid|doctor|dental|dentist|medical|clinic|hospital|health|vision|optometr|therapy|therapist|massage|spa|acupuncture|chiropract|physical therapy|headspace|calm|zocdoc|one medical)\b/i,
   ],
   [
     "Lifestyle",
@@ -370,9 +378,20 @@ function isSpendingOffset(
  * in the review queue.
  */
 const TRUSTED_PAYEES                         = {
+  Fitness: /\btmpl\W*ave\W*a\b/i,
   Transport: /\b(mta|omny|lyft)\b/i,
   Rent: /\bapf\W*sabet/i,
 };
+
+/**
+ * Payees that always take one tag, even over a tag remembered from the same merchant.
+ * Only a hand-picked tag on that one transaction wins.
+ */
+const PINNED_PAYEES                       = [["Fitness", /\btmpl\W*ave\W*a\b/i]];
+
+function pinnedCategory(text        )                       {
+  return PINNED_PAYEES.find(([, pattern]) => pattern.test(text))?.[0];
+}
 
 /**
  * A Venmo cash-out landing in the bank is the payback pot arriving. A remembered
@@ -525,7 +544,8 @@ function buildDashboard(
       }
       const id = `${account.id}:${transaction.id}`;
       const override = categoryOverrides.get(id);
-      const rememberedCategory = remembered.get(merchantKey(description));
+      const rememberedCategory =
+        pinnedCategory(`${description} ${transaction.description ?? ""}`) ?? remembered.get(merchantKey(description));
       const guess = categorizeWithConfidence(
         `${description} ${transaction.memo ?? ""} ${transaction.description ?? ""}`,
         amount * sign,

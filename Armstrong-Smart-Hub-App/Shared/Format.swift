@@ -128,6 +128,8 @@ enum CategoryStyle {
         case "Food & Drinks": return "fork.knife"
         case "Transport": return "car"
         case "Lifestyle": return "bag"
+        case "Fitness": return "figure.run"
+        case "Wellness": return "leaf"
         case "Bills & Utilities": return "bolt"
         case "Subscriptions & Fees": return "repeat"
         case "Travel": return "airplane"
@@ -146,6 +148,8 @@ enum CategoryStyle {
         case "Food & Drinks": return Fit.activity
         case "Transport": return Fit.sleep
         case "Lifestyle": return Fit.health
+        case "Fitness": return Fit.heart
+        case "Wellness": return Fit.readiness
         case "Bills & Utilities": return Fit.readiness
         case "Subscriptions & Fees": return Fit.sleep
         case "Travel": return Fit.health
