@@ -121,7 +121,8 @@ struct ExpensesView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .sheet(item: $editingStipend) { s in
             StipendSheet(stipend: s, isNew: !expenses.stipends.contains { $0.id == s.id }, currency: store.currency,
-                         transactions: transactions, trips: expenses.trips) { saved in
+                         transactions: transactions, trips: expenses.trips, tags: store.categoryOptions,
+                         onRetag: { t, tag in Task { await store.retag(t, to: tag, api: session.api, toast: toast) } }) { saved in
                 var next = store.expenses
                 if let saved {
                     if let i = next.stipends.firstIndex(where: { $0.id == saved.id }) { next.stipends[i] = saved } else { next.stipends.append(saved) }
@@ -162,9 +163,6 @@ struct ExpensesView: View {
                 }
             }
             .frame(height: 8)
-            if !s.merchants.isEmpty {
-                Text(s.merchants.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
         }
         .contentShape(.rect)
     }
@@ -193,8 +191,9 @@ struct ExpensesView: View {
 
 // MARK: Stipend
 
-/// Edit a stipend: its name, monthly amount and merchants. "Add a charge" picks a past charge
-/// and learns its merchant, so that merchant's charges land here from then on.
+/// Edit a stipend: its name and monthly amount. Until it knows a merchant, "Add a charge" picks a
+/// past charge and learns its merchant, so that merchant's charges land here from then on. Tap a
+/// charge to retag it; long-press it to stop counting its merchant.
 private struct StipendSheet: View {
     let stipend: Expenses.Stipend
     let isNew: Bool
@@ -203,19 +202,19 @@ private struct StipendSheet: View {
     let transactions: [Transaction]
     /// Trips, whose charges never count toward a stipend.
     let trips: [Expenses.Trip]
+    /// Every tag, for retagging a charge.
+    let tags: [String]
+    let onRetag: (Transaction, String) -> Void
     /// The stipend to save, or nil to delete it.
     let onDone: (Expenses.Stipend?) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var amount = ""
-    @State private var merchants = ""
+    @State private var terms: [String] = []
     @State private var confirmDelete = false
     @State private var addingCharge = false
-
-    private var terms: [String] {
-        merchants.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    }
+    @State private var retagging: Transaction?
 
     /// The stipend as it stands in the fields, so the charges below follow every edit.
     private var draft: Expenses.Stipend {
@@ -247,26 +246,32 @@ private struct StipendSheet: View {
                     }
                 }
 
-                GlassSection {
-                    TextField("Ave A, Spectrum", text: $merchants, axis: .vertical)
-                    Button { addingCharge = true } label: {
-                        Label("Add a charge", systemImage: "plus").foregroundStyle(HubDesign.action)
+                if charges.isEmpty {
+                    GlassSection {
+                        Button { addingCharge = true } label: {
+                            Label("Add a charge", systemImage: "plus").foregroundStyle(HubDesign.action)
+                        }
+                    } footer: {
+                        Text("Pick one of its charges and future charges from that merchant land here too.")
                     }
-                } header: {
-                    Text("Merchants")
-                } footer: {
-                    Text("Pick one of its charges and its merchant is added, so future charges from there land here too. Or type names, separated by commas.")
-                }
-
-                GlassSection {
-                    if charges.isEmpty {
-                        Text("No charges match yet. Add one above.").foregroundStyle(.secondary)
+                } else {
+                    GlassSection {
+                        ForEach(charges) { t in
+                            TransactionRow(transaction: t, history: transactions) { retagging = t }
+                                .contentShape(.rect)
+                                .onTapGesture { retagging = t }
+                                .contextMenu {
+                                    Button("Retag", systemImage: "tag") { retagging = t }
+                                    Button("Stop counting \(MerchantInfo.resolve(t).name)", systemImage: "minus.circle", role: .destructive) {
+                                        forget(t)
+                                    }
+                                }
+                        }
+                    } header: {
+                        Text("Charges · \(Fmt.compact(thisMonth, currency)) this month")
+                    } footer: {
+                        Text("Tap a charge to retag it. Hold it to stop counting that merchant.")
                     }
-                    ForEach(charges) { t in TransactionRow(transaction: t, history: transactions) }
-                } header: {
-                    Text("Charges · \(Fmt.compact(thisMonth, currency)) this month")
-                } footer: {
-                    EmptyView()
                 }
 
                 if !isNew {
@@ -291,16 +296,24 @@ private struct StipendSheet: View {
             .sheet(isPresented: $addingCharge) {
                 ChargePicker(transactions: transactions, matched: Set(charges.map(\.id))) { t in
                     let merchant = MerchantInfo.resolve(t).name
-                    if !terms.contains(where: { $0.caseInsensitiveCompare(merchant) == .orderedSame }) {
-                        merchants = (terms + [merchant]).joined(separator: ", ")
-                    }
+                    if !terms.contains(where: { $0.caseInsensitiveCompare(merchant) == .orderedSame }) { terms.append(merchant) }
                 }
+            }
+            .sheet(item: $retagging) { t in
+                CategoryPicker(transaction: t, options: tags, history: transactions) { tag in onRetag(t, tag) }
             }
         }
         .onAppear {
             name = stipend.name
             amount = stipend.amount > 0 ? stipend.amount.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)) : ""
-            merchants = stipend.merchants.joined(separator: ", ")
+            terms = stipend.merchants
+        }
+    }
+
+    /// Drops every merchant word that catches this charge.
+    private func forget(_ t: Transaction) {
+        terms = terms.filter { term in
+            Expenses(stipends: [Expenses.Stipend(id: "probe", name: "", amount: 0, merchants: [term])], trips: trips).stipend(for: t) == nil
         }
     }
 }
