@@ -220,23 +220,24 @@ struct HomeView: View {
     }
 
     /// A badge that opens the TV remote.
-    @ViewBuilder
     private var remoteBadge: some View {
-        if let tv = store.entities.first(where: { $0.control == .remote && !$0.isUnavailable })
-                ?? store.entities.first(where: { $0.isTV && !$0.isUnavailable }) {
-            Button { remote = tv } label: {
-                Label("Remote", systemImage: "appletvremote.gen4.fill")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(HubDesign.ink)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .glassGlare(.regular.interactive(), in: .capsule)
-                    .contentShape(.capsule)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("TV remote")
-            .accessibilityHint("Opens the remote")
-            .transition(.scale.combined(with: .opacity))
+        // Always shown: prefers a reachable TV, then any TV, then a placeholder so the sheet
+        // still opens (its keys are disabled until a TV is known).
+        let tv = store.entities.first(where: { $0.control == .remote && !$0.isUnavailable })
+            ?? store.entities.first(where: { $0.isTV && !$0.isUnavailable })
+            ?? store.entities.first(where: { $0.control == .remote || $0.isTV })
+            ?? HAEntity(id: "remote.none", name: "TV", state: "unavailable", control: .remote)
+        return Button { remote = tv } label: {
+            Label("Remote", systemImage: "appletvremote.gen4.fill")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(HubDesign.ink)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .glassGlare(.regular.interactive(), in: .capsule)
+                .contentShape(.capsule)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("TV remote")
+        .accessibilityHint("Opens the remote")
     }
 
     /// A badge like the Pi's, beside it.
