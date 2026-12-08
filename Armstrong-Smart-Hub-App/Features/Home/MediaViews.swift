@@ -25,6 +25,8 @@ struct MediaSearchBar: View {
 
 /// Overseerr search with a 300ms debounce, on its own page. With nothing typed it shows recent releases.
 struct MediaSearchView: View {
+    /// Where the closed bar on Home sits on screen; the field starts there and springs up into place.
+    var startY: CGFloat?
     let onPick: (MediaPick) -> Void
     let onClose: () -> Void
 
@@ -38,6 +40,12 @@ struct MediaSearchView: View {
     @State private var error: String?
     @State private var searching = false
     @State private var showClose = false
+    /// How far the field still is below its place, while it rises from Home's closed bar.
+    @State private var rise: CGFloat = 0
+    /// Hidden until its start is measured, so it never flashes in its final place first.
+    @State private var risen = false
+    /// When the page opened: only posters showing in its first moments come in one after another.
+    @State private var openedAt = Date()
     /// How much of the screen the keyboard covers, so the grid can still scroll clear of it.
     @State private var keyboardInset: CGFloat = 0
     @FocusState private var focused: Bool
@@ -77,6 +85,13 @@ struct MediaSearchView: View {
                     .padding(.leading, 18).padding(.trailing, 4).padding(.vertical, 4)
                     .glassGlare(.regular.interactive(), in: .capsule)
                     .glassEffectID("field", in: glass)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top in
+                        guard !risen else { return }
+                        risen = true
+                        guard let startY, !reduceMotion, startY > top else { return }
+                        rise = startY - top
+                        withAnimation(.spring(duration: 0.45, bounce: 0.18)) { rise = 0 }
+                    }
 
                     if showClose {
                         Button { focused = false; onClose() } label: {
@@ -90,6 +105,8 @@ struct MediaSearchView: View {
                     }
                 }
             }
+            .offset(y: rise)
+            .opacity(risen ? 1 : 0)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -157,7 +174,7 @@ struct MediaSearchView: View {
 
     private func grid(_ items: [MediaResult]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 16) {
-            ForEach(items) { r in
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, r in
                 Button {
                     focused = false
                     onPick(r.pick)
@@ -166,6 +183,7 @@ struct MediaSearchView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel([r.title, r.year].compactMap { $0 }.joined(separator: ", "))
+                .modifier(PosterEntrance(index: index, openedAt: openedAt))
             }
         }
     }
@@ -179,6 +197,33 @@ struct MediaSearchView: View {
         } catch {
             // Search still works without the suggestions.
         }
+    }
+}
+
+/// A poster that shows while the search page is opening rises and fades in, a beat after the one
+/// before it. Later ones (a new search, scrolling) just appear, so typing never animates the grid.
+private struct PosterEntrance: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let index: Int
+    let openedAt: Date
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 28)
+            .scaleEffect(shown ? 1 : 0.94)
+            .onAppear {
+                guard !shown else { return }
+                guard !reduceMotion, Date().timeIntervalSince(openedAt) < 1.5, index < 15 else {
+                    shown = true
+                    return
+                }
+                // The first row waits for the field to start rising, then each poster follows the last.
+                withAnimation(.spring(duration: 0.5, bounce: 0.15).delay(0.12 + Double(index) * 0.04)) {
+                    shown = true
+                }
+            }
     }
 }
 

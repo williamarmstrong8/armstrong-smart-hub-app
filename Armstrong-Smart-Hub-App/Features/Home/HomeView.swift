@@ -25,6 +25,8 @@ struct HomeView: View {
     @State private var display = false
     @State private var showAutomations = false
     @State private var searching = false
+    /// Where the closed search bar sits on screen, so the search page's field rises from it.
+    @State private var searchBarY: CGFloat?
     @State private var showBackground = false
     @State private var showAccount = false
     @State private var showAgent = false
@@ -45,7 +47,7 @@ struct HomeView: View {
             .overlay {
                 ZStack {
                     if searching {
-                        MediaSearchView(onPick: open) { searching = false }
+                        MediaSearchView(startY: searchBarY, onPick: open) { searching = false }
                             .transition(.opacity)
                     }
                 }
@@ -342,6 +344,7 @@ struct HomeView: View {
 
             // Keep the actual control mounted: a fixed-height placeholder jumps at larger text sizes.
             MediaSearchBar { searching = true }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { searchBarY = $0 }
                 .opacity(searching ? 0 : 1)
                 .accessibilityHidden(searching)
 
