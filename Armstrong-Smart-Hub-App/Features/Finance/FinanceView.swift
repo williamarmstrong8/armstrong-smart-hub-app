@@ -302,7 +302,9 @@ private struct MonthBars: View {
     var body: some View {
         // Every tag gets its own bar. Untagged money isn't lumped in here: it waits on the Tag card above.
         // Rent is a fixed amount: it shows in full from the 1st, whatever has posted so far.
-        let tagged = items.filter { $0.category != "Uncategorized" && !(budgets.rent != nil && $0.category == "Rent") }
+        // Income is the fixed figure too: whatever actually came in (bonuses, extra pay) never shows here.
+        let tagged = items.filter { $0.category != "Uncategorized" && $0.category != "Income"
+            && !(budgets.rent != nil && $0.category == "Rent") }
             .map { Row(category: $0.category, amount: $0.amount, budget: budgets.limits[$0.category]) }
         let rows = (budgets.rent.map { [Row(category: "Rent", amount: $0)] } ?? []) + tagged
         let spent = rows.reduce(0) { $0 + $1.amount }
