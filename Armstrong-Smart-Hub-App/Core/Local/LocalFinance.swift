@@ -122,6 +122,8 @@ nonisolated enum LocalFinance {
             let input = args.first as? [String: Any] ?? [:]
             let income = LocalHub.number(input["income"])
             if let income, !(0...10_000_000).contains(income) { return LocalHub.actionError("That income isn't valid.") }
+            let rent = LocalHub.number(input["rent"])
+            if let rent, !(0...10_000_000).contains(rent) { return LocalHub.actionError("That rent isn't valid.") }
             var limits: [String: Double] = [:]
             for (raw, value) in input["limits"] as? [String: Any] ?? [:] {
                 guard let amount = LocalHub.number(value) else { continue }
@@ -130,7 +132,7 @@ nonisolated enum LocalFinance {
                 }
                 if amount > 0 { limits[name] = amount }
             }
-            let value: [String: Any] = ["income": LocalHub.orNull(income), "limits": limits]
+            let value: [String: Any] = ["income": LocalHub.orNull(income), "rent": LocalHub.orNull(rent), "limits": limits]
             db.run("insert into app_settings (key, value) values ('budgets', ?) on conflict (key) do update set value = excluded.value",
                    [LocalDB.json(value)])
             return LocalHub.actionOK()
@@ -187,7 +189,8 @@ nonisolated enum LocalFinance {
 
     /// What the month's bars started with before budgets could be edited.
     static var defaultBudgets: [String: Any] { [
-        "income": 5842.6,
+        "income": 5687.0,
+        "rent": 2508.0,
         "limits": ["Lifestyle": 300.0, "Food & Drinks": 300.0, "Groceries": 200.0, "Transport": 150.0],
     ] }
 
@@ -198,7 +201,8 @@ nonisolated enum LocalFinance {
         }
         var limits: [String: Double] = [:]
         for (name, value) in saved["limits"] as? [String: Any] ?? [:] { if let n = LocalHub.number(value) { limits[name] = n } }
-        return ["income": LocalHub.orNull(LocalHub.number(saved["income"])), "limits": limits]
+        return ["income": LocalHub.orNull(LocalHub.number(saved["income"])), "rent": LocalHub.orNull(LocalHub.number(saved["rent"])),
+                "limits": limits]
     }
 
     // MARK: Categories

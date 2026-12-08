@@ -20,11 +20,13 @@ struct FinanceResponse: Decodable, Sendable {
 struct Budgets: Codable, Equatable, Sendable {
     /// Expected monthly take-home; nil hides the Income and Invest bars.
     var income: Double?
+    /// Fixed monthly rent, shown in full all month; nil uses whatever Rent has posted.
+    var rent: Double?
     /// Monthly limit per tag. A tag that isn't here has no budget.
     var limits: [String: Double]
 
     static let `default` = Budgets(
-        income: 5842.6, limits: ["Lifestyle": 300, "Food & Drinks": 300, "Groceries": 200, "Transport": 150])
+        income: 5687, rent: 2508, limits: ["Lifestyle": 300, "Food & Drinks": 300, "Groceries": 200, "Transport": 150])
 }
 
 struct SyncStatus: Decodable, Sendable {

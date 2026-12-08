@@ -286,8 +286,9 @@ private struct MonthBars: View {
     let currency: String
     /// Monthly income and per-tag limits, edited on the Budgets & tags page.
     let budgets: Budgets
-    /// Opens Budgets & tags.
+    /// Opens Budgets & tags, on a long press anywhere on the card.
     let onEdit: () -> Void
+    @State private var pressed = false
 
     private struct Row: Identifiable {
         let category: String
@@ -300,8 +301,10 @@ private struct MonthBars: View {
 
     var body: some View {
         // Every tag gets its own bar. Untagged money isn't lumped in here: it waits on the Tag card above.
-        let rows = items.filter { $0.category != "Uncategorized" }
+        // Rent is a fixed amount: it shows in full from the 1st, whatever has posted so far.
+        let tagged = items.filter { $0.category != "Uncategorized" && !(budgets.rent != nil && $0.category == "Rent") }
             .map { Row(category: $0.category, amount: $0.amount, budget: budgets.limits[$0.category]) }
+        let rows = (budgets.rent.map { [Row(category: "Rent", amount: $0)] } ?? []) + tagged
         let spent = rows.reduce(0) { $0 + $1.amount }
         let income = budgets.income ?? 0
         let sheet = budgets.income == nil ? rows
@@ -312,19 +315,7 @@ private struct MonthBars: View {
 
         return Card {
           VStack(alignment: .leading, spacing: 18) {
-            Button(action: onEdit) {
-                HStack {
-                    Text("This month").font(.headline)
-                    Spacer()
-                    Text("Budgets").font(.subheadline.weight(.medium)).foregroundStyle(HubDesign.action)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                }
-                .frame(minHeight: HubLayout.minHitTarget - 20)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Edit budgets and tags")
-            if items.isEmpty {
+            if rows.isEmpty {
                 Text("No spending yet this month.").font(.subheadline).foregroundStyle(.secondary)
             } else {
                 ForEach(sheet) { row in
@@ -357,6 +348,10 @@ private struct MonthBars: View {
             }
           }
         }
+        .contentShape(.rect)
+        .onLongPressGesture(minimumDuration: 0.4) { pressed.toggle(); onEdit() }
+        .sensoryFeedback(.impact(weight: .medium), trigger: pressed)
+        .accessibilityAction(named: "Edit budgets and tags", onEdit)
     }
 }
 

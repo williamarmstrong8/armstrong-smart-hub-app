@@ -138,7 +138,7 @@ final class FinanceStore {
         let before = response
         replace { $0.budgets = budgets }
         let limits = JSONValue.object(budgets.limits.mapValues { .number($0) })
-        let body: JSONValue = .object(["income": budgets.income.map { .number($0) } ?? .null, "limits": limits])
+        let body: JSONValue = .object(["income": budgets.income.map { .number($0) } ?? .null, "rent": budgets.rent.map { .number($0) } ?? .null, "limits": limits])
         do {
             _ = try await api.run("saveBudgets", [body], as: Empty.self)
         } catch {

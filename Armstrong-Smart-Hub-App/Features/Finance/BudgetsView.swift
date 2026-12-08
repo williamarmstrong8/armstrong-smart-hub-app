@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Budgets & tags: the monthly income the bars measure against, a monthly budget
+/// Budgets & tags, opened by long-pressing the month's bars: fixed income and rent, a monthly budget
 /// for any tag, and your own tags (add, rename, delete). Built-in tags keep their
 /// names, since the auto-tagging rules use them, but any of them can have a budget.
 /// Changes save when you leave the page or press return.
@@ -12,25 +12,27 @@ struct BudgetsView: View {
     /// Typed amounts by tag, as text so a half-typed number is never lost.
     @State private var limits: [String: String] = [:]
     @State private var income = ""
+    @State private var rent = ""
     @State private var loaded = false
     @State private var newTag = ""
     @State private var renaming: String?
     @State private var renameText = ""
     @State private var deleting: String?
 
-    /// Tags money goes out under: everything but Income and Transfers.
+    /// Tags money goes out under: everything but Income, Transfers and the fixed rent.
     private var spendTags: [String] {
-        store.categoryOptions.filter { $0 != "Income" && $0 != "Transfers" }
+        store.categoryOptions.filter { $0 != "Income" && $0 != "Transfers" && $0 != "Rent" }
     }
 
     var body: some View {
         GlassForm {
             GlassSection {
-                amountField("Monthly income", text: $income, placeholder: "None")
+                amountField("Monthly income", text: $income, placeholder: "None", symbol: CategoryStyle.symbol("Income"))
+                amountField("Rent", text: $rent, placeholder: "As charged", symbol: CategoryStyle.symbol("Rent"))
             } header: {
-                Text("Income")
+                Text("Fixed each month")
             } footer: {
-                Text("Sets the Income and Invest bars. Leave it empty to hide them.")
+                Text("Both show in full from the 1st. Empty income hides the Income and Invest bars; empty rent shows whatever has posted.")
             }
 
             GlassSection {
@@ -162,12 +164,13 @@ struct BudgetsView: View {
         loaded = true
         let b = store.budgets
         income = Self.text(b.income)
+        rent = Self.text(b.rent)
         limits = b.limits.mapValues { Self.text($0) }
     }
 
     /// What's typed, as budgets: empty or zero amounts mean none.
     private func draft() -> Budgets {
-        var next = Budgets(income: Self.amount(income), limits: [:])
+        var next = Budgets(income: Self.amount(income), rent: Self.amount(rent), limits: [:])
         for (tag, text) in limits { if let value = Self.amount(text) { next.limits[tag] = value } }
         return next
     }
