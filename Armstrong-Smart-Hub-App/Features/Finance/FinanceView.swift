@@ -168,7 +168,7 @@ struct FinanceView: View {
 
         let expensed = store.expenses.month(d.transactions)
         MonthBars(items: d.monthSpending.byCategory, currency: d.currency, budgets: store.budgets,
-                  trips: expensed.tripsByCategory, covered: expensed.covered) { showingBudgets = true }
+                  off: expensed.offByCategory) { showingBudgets = true }
 
         AccountsCard(accounts: d.accounts, live: holdings.liveBalances, hideInvestments: investmentsLock.isLocked)
 
@@ -315,10 +315,8 @@ private struct MonthBars: View {
     let currency: String
     /// Monthly income and per-tag limits, edited on the Budgets & tags page.
     let budgets: Budgets
-    /// Expensed-trip charges this month by tag: they come off each tag's bar.
-    var trips: [String: Double] = [:]
-    /// What stipends pay back this month: it comes off what's spent before what's left to invest.
-    var covered: Double = 0
+    /// What expensed trips and stipends take off each tag this month (a $150 gym stipend comes off Fitness).
+    var off: [String: Double] = [:]
     /// Opens Budgets & tags, on a long press anywhere on the card.
     let onEdit: () -> Void
     @State private var pressed = false
@@ -338,14 +336,14 @@ private struct MonthBars: View {
         // Income is the fixed figure too: whatever actually came in (bonuses, extra pay) never shows here.
         let tagged = items.filter { $0.category != "Uncategorized" && $0.category != "Income"
             && !(budgets.rent != nil && $0.category == "Rent") }
-            .map { Row(category: $0.category, amount: max($0.amount - (trips[$0.category] ?? 0), 0), budget: budgets.limits[$0.category]) }
+            .map { Row(category: $0.category, amount: max($0.amount - (off[$0.category] ?? 0), 0), budget: budgets.limits[$0.category]) }
             .filter { $0.amount >= 0.5 }
         let rows = (budgets.rent.map { [Row(category: "Rent", amount: $0)] } ?? []) + tagged
         let spent = rows.reduce(0) { $0 + $1.amount }
         let income = budgets.income ?? 0
         let sheet = budgets.income == nil ? rows
             : [Row(category: "Income", amount: income, kind: .income)] + rows
-                + [Row(category: "Invest", amount: max(income - max(spent - covered, 0), 0), kind: .invest)]
+                + [Row(category: "Invest", amount: max(income - spent, 0), kind: .invest)]
         // Without an income to measure against, unbudgeted bars are sized against the month's spending.
         let scale = income > 0 ? income : max(spent, 1)
 

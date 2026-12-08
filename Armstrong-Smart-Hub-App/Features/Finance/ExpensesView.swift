@@ -26,9 +26,11 @@ extension Expenses {
     }
 
     /// This month, of the charges `counted` lets through: what each stipend's merchants cost, what
-    /// work covers (each stipend up to its amount), and what went on expensed trips by tag.
+    /// work covers (each stipend up to its amount, split over its charges' tags), and what went on
+    /// expensed trips by tag.
     func month(_ transactions: [Transaction], counted: (Transaction) -> Bool = { _ in true }) -> MonthExpenses {
         var used: [String: Double] = [:]
+        var usedByCategory: [String: [String: Double]] = [:]
         var tripsByCategory: [String: Double] = [:]
         let tripped = tripTransactionIds
         for t in transactions where t.netEffect < 0 && !t.hold && counted(t)
@@ -37,21 +39,31 @@ extension Expenses {
                 tripsByCategory[t.category, default: 0] += abs(t.netEffect)
             } else if let s = stipend(for: t) {
                 used[s.id, default: 0] += abs(t.netEffect)
+                usedByCategory[s.id, default: [:]][t.category, default: 0] += abs(t.netEffect)
             }
         }
-        let covered = stipends.reduce(0) { $0 + min($1.amount, used[$1.id] ?? 0) }
-        return MonthExpenses(used: used, covered: covered, tripsByCategory: tripsByCategory)
+        var coveredByCategory: [String: Double] = [:]
+        for s in stipends {
+            let spent = used[s.id] ?? 0
+            guard spent > 0 else { continue }
+            let share = min(s.amount, spent) / spent
+            for (tag, amount) in usedByCategory[s.id] ?? [:] { coveredByCategory[tag, default: 0] += amount * share }
+        }
+        return MonthExpenses(used: used, coveredByCategory: coveredByCategory, tripsByCategory: tripsByCategory)
     }
 }
 
 struct MonthExpenses {
     /// Spent at each stipend's merchants, by stipend id.
     var used: [String: Double]
-    /// What the stipends pay back this month.
-    var covered: Double
+    /// What the stipends pay back this month, by the tag of the charges they cover.
+    var coveredByCategory: [String: Double]
+    var covered: Double { coveredByCategory.values.reduce(0, +) }
     /// Expensed-trip charges, by tag.
     var tripsByCategory: [String: Double]
     var trips: Double { tripsByCategory.values.reduce(0, +) }
+    /// What comes off each tag's bar: trip charges and what stipends cover.
+    var offByCategory: [String: Double] { tripsByCategory.merging(coveredByCategory, uniquingKeysWith: +) }
     /// Everything taken off this month's spending.
     var total: Double { covered + trips }
 }
@@ -158,7 +170,8 @@ struct ExpensesView: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(HubDesign.track)
-                    Capsule().fill(used > s.amount && s.amount > 0 ? Fit.attention : Fit.readiness)
+                    // Green once the month's stipend is used up.
+                    Capsule().fill(s.amount > 0 && used >= s.amount ? Color.positive : HubDesign.action)
                         .frame(width: geo.size.width * min(max(s.amount > 0 ? used / s.amount : 0, 0.02), 1))
                 }
             }
