@@ -239,7 +239,7 @@ nonisolated enum LocalFinance {
         if saved is [String: Any] { return saved }
         return [
             "stipends": [
-                ["id": "fitness", "name": "Fitness", "amount": 0, "merchants": ["TMPL AVE A"]],
+                ["id": "fitness", "name": "Fitness", "amount": 0, "merchants": ["Ave A", "TMPL AVE A"]],
                 ["id": "wifi", "name": "Wi-Fi", "amount": 0, "merchants": ["Spectrum"]],
             ],
             "trips": [Any](),

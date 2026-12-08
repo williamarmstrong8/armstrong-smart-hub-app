@@ -12,7 +12,7 @@ extension Expenses {
     /// whole word) or is exactly the name the app shows. Trip charges never count toward a stipend.
     func stipend(for t: Transaction) -> Stipend? {
         guard t.netEffect < 0, !t.hold, !tripTransactionIds.contains(t.id) else { return nil }
-        let statement = "\(t.payee) \(t.description)"
+        let statement = "\(t.payee) \(t.description) \(t.memo ?? "")"
         let shown = MerchantInfo.resolve(t).name
         return stipends.first { s in
             s.merchants.contains { term in
@@ -121,7 +121,7 @@ struct ExpensesView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .sheet(item: $editingStipend) { s in
             StipendSheet(stipend: s, isNew: !expenses.stipends.contains { $0.id == s.id }, currency: store.currency,
-                         charges: transactions.filter { expenses.stipend(for: $0)?.id == s.id }) { saved in
+                         transactions: transactions, trips: expenses.trips) { saved in
                 var next = store.expenses
                 if let saved {
                     if let i = next.stipends.firstIndex(where: { $0.id == saved.id }) { next.stipends[i] = saved } else { next.stipends.append(saved) }
@@ -193,12 +193,16 @@ struct ExpensesView: View {
 
 // MARK: Stipend
 
+/// Edit a stipend: its name, monthly amount and merchants. "Add a charge" picks a past charge
+/// and learns its merchant, so that merchant's charges land here from then on.
 private struct StipendSheet: View {
     let stipend: Expenses.Stipend
     let isNew: Bool
     let currency: String
-    /// Charges it covers, newest first.
-    let charges: [Transaction]
+    /// Every charge, to match against and to pick from.
+    let transactions: [Transaction]
+    /// Trips, whose charges never count toward a stipend.
+    let trips: [Expenses.Trip]
     /// The stipend to save, or nil to delete it.
     let onDone: (Expenses.Stipend?) -> Void
 
@@ -207,8 +211,30 @@ private struct StipendSheet: View {
     @State private var amount = ""
     @State private var merchants = ""
     @State private var confirmDelete = false
+    @State private var addingCharge = false
+
+    private var terms: [String] {
+        merchants.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// The stipend as it stands in the fields, so the charges below follow every edit.
+    private var draft: Expenses.Stipend {
+        var s = stipend
+        s.name = String(name.trimmingCharacters(in: .whitespaces).prefix(60))
+        s.amount = Double(amount.filter { $0.isNumber || $0 == "." }) ?? 0
+        s.merchants = terms
+        return s
+    }
+
+    private var matched: [Transaction] {
+        let probe = Expenses(stipends: [draft], trips: trips)
+        return transactions.filter { probe.stipend(for: $0) != nil }.sorted { $0.posted > $1.posted }
+    }
 
     var body: some View {
+        let charges = matched
+        let thisMonth = charges.filter { Calendar.current.isDate($0.date, equalTo: .now, toGranularity: .month) }
+            .reduce(0) { $0 + abs($1.netEffect) }
         NavigationStack {
             GlassForm {
                 GlassSection("Stipend") {
@@ -222,18 +248,25 @@ private struct StipendSheet: View {
                 }
 
                 GlassSection {
-                    TextField("TMPL AVE A, Spectrum", text: $merchants, axis: .vertical)
+                    TextField("Ave A, Spectrum", text: $merchants, axis: .vertical)
+                    Button { addingCharge = true } label: {
+                        Label("Add a charge", systemImage: "plus").foregroundStyle(HubDesign.action)
+                    }
                 } header: {
                     Text("Merchants")
                 } footer: {
-                    Text("Separate with commas. A charge goes here when one of these is on the statement or is the name the app shows.")
+                    Text("Pick one of its charges and its merchant is added, so future charges from there land here too. Or type names, separated by commas.")
                 }
 
-                let thisMonth = charges.filter { Calendar.current.isDate($0.date, equalTo: .now, toGranularity: .month) }
-                if !thisMonth.isEmpty {
-                    GlassSection("This month") {
-                        ForEach(thisMonth.sorted { $0.posted > $1.posted }) { t in TransactionRow(transaction: t) }
+                GlassSection {
+                    if charges.isEmpty {
+                        Text("No charges match yet. Add one above.").foregroundStyle(.secondary)
                     }
+                    ForEach(charges) { t in TransactionRow(transaction: t, history: transactions) }
+                } header: {
+                    Text("Charges · \(Fmt.compact(thisMonth, currency)) this month")
+                } footer: {
+                    EmptyView()
                 }
 
                 if !isNew {
@@ -246,13 +279,22 @@ private struct StipendSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Save") { onDone(draft); dismiss() }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             .confirmationDialog("Delete \(stipend.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { onDone(nil); dismiss() }
             } message: {
                 Text("Its charges count as spending again. Their tags don't change.")
+            }
+            .sheet(isPresented: $addingCharge) {
+                ChargePicker(transactions: transactions, matched: Set(charges.map(\.id))) { t in
+                    let merchant = MerchantInfo.resolve(t).name
+                    if !terms.contains(where: { $0.caseInsensitiveCompare(merchant) == .orderedSame }) {
+                        merchants = (terms + [merchant]).joined(separator: ", ")
+                    }
+                }
             }
         }
         .onAppear {
@@ -261,14 +303,48 @@ private struct StipendSheet: View {
             merchants = stipend.merchants.joined(separator: ", ")
         }
     }
+}
 
-    private func save() {
-        var s = stipend
-        s.name = String(name.trimmingCharacters(in: .whitespaces).prefix(60))
-        s.amount = Double(amount.filter { $0.isNumber || $0 == "." }) ?? 0
-        s.merchants = merchants.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        onDone(s)
-        dismiss()
+/// Recent charges to pick one from, with search.
+private struct ChargePicker: View {
+    let transactions: [Transaction]
+    /// Already on this stipend: shown ticked.
+    let matched: Set<String>
+    let onPick: (Transaction) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        let charges = transactions
+            .filter { $0.netEffect < 0 && !$0.hold }
+            .filter { q.isEmpty || "\($0.payee) \($0.description) \($0.category) \(MerchantInfo.resolve($0).name)".localizedCaseInsensitiveContains(q) }
+            .sorted { $0.posted > $1.posted }
+        NavigationStack {
+            GlassForm {
+                GlassSection {
+                    TextField("Search charges", text: $search)
+                    ForEach(charges) { t in
+                        Button {
+                            onPick(t)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                TransactionRow(transaction: t, history: transactions)
+                                if matched.contains(t.id) { Image(systemName: "checkmark").foregroundStyle(HubDesign.action) }
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("Add a charge")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
     }
 }
 

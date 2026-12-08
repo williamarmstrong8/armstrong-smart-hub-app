@@ -40,7 +40,7 @@ struct Expenses: Codable, Equatable, Sendable {
     }
 
     static let `default` = Expenses(stipends: [
-        Stipend(id: "fitness", name: "Fitness", amount: 0, merchants: ["TMPL AVE A"]),
+        Stipend(id: "fitness", name: "Fitness", amount: 0, merchants: ["Ave A", "TMPL AVE A"]),
         Stipend(id: "wifi", name: "Wi-Fi", amount: 0, merchants: ["Spectrum"]),
     ], trips: [])
 }
