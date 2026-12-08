@@ -274,7 +274,9 @@ private struct StipendSheet: View {
 
 // MARK: Trip
 
-/// Name a trip and tick its charges. Charges already on another trip are left out.
+/// Name a trip and tick its charges. Charges already on another trip are left out. Turn on
+/// dates and every charge in that range is ticked, so only the few that weren't the trip need
+/// unticking; rent and transfers (card payments) are listed but never ticked for you.
 private struct TripSheet: View {
     let trip: Expenses.Trip
     let isNew: Bool
@@ -288,12 +290,24 @@ private struct TripSheet: View {
     @State private var picked: Set<String> = []
     @State private var search = ""
     @State private var confirmDelete = false
+    @State private var byDates = false
+    @State private var from = Calendar.current.date(byAdding: .day, value: -6, to: .now) ?? .now
+    @State private var to = Date.now
+
+    /// The chosen days, start of the first to end of the last.
+    private var range: ClosedRange<Date> {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: min(from, to))
+        let end = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: max(from, to)))?.addingTimeInterval(-1) ?? max(from, to)
+        return start...end
+    }
 
     private var choices: [Transaction] {
         let taken = Set(otherTrips.flatMap(\.transactionIds))
         let q = search.trimmingCharacters(in: .whitespaces)
         return transactions
             .filter { $0.netEffect < 0 && !$0.hold && !taken.contains($0.id) }
+            .filter { !byDates || range.contains($0.date) || picked.contains($0.id) }
             .filter { q.isEmpty || "\($0.payee) \($0.description) \($0.category) \(MerchantInfo.resolve($0).name)".localizedCaseInsensitiveContains(q) }
             .sorted { $0.posted > $1.posted }
     }
@@ -310,6 +324,17 @@ private struct TripSheet: View {
                         Text(Fmt.compact(total, transactions.first?.currency ?? "USD")).font(.body.weight(.semibold)).monospacedDigit()
                     }
                     .foregroundStyle(.secondary)
+                }
+
+                GlassSection {
+                    Toggle("Pick by dates", isOn: $byDates)
+                    if byDates {
+                        DatePicker("From", selection: $from, displayedComponents: .date)
+                        DatePicker("To", selection: $to, in: from..., displayedComponents: .date)
+                    }
+                } footer: {
+                    Text(byDates ? "Every charge in these dates is ticked; untick the ones that weren't the trip. Changing the dates ticks them again."
+                         : "Or tick charges one by one below.")
                 }
 
                 GlassSection {
@@ -368,5 +393,19 @@ private struct TripSheet: View {
             name = trip.name
             picked = Set(trip.transactionIds)
         }
+        .onChange(of: byDates) { _, on in if on { selectRange() } }
+        .onChange(of: from) { selectRange() }
+        .onChange(of: to) { selectRange() }
+    }
+
+    /// Ticks every charge in the dates (and unticks the rest), leaving out rent, transfers and other trips.
+    private func selectRange() {
+        guard byDates else { return }
+        if to < from { to = from }
+        let taken = Set(otherTrips.flatMap(\.transactionIds))
+        picked = Set(transactions.filter {
+            $0.netEffect < 0 && !$0.hold && !taken.contains($0.id) && range.contains($0.date)
+                && $0.category != "Rent" && $0.category != "Transfers"
+        }.map(\.id))
     }
 }
