@@ -24,6 +24,11 @@ final class FinanceStore {
         return builtInCategories + Array(Set(custom)).sorted()
     }
 
+    var budgets: Budgets { response?.budgets ?? .default }
+
+    /// Tags you made yourself, A to Z: the ones that can be renamed or deleted.
+    var customTags: [String] { categoryOptions.filter { !builtInCategories.contains($0) } }
+
     func load(api: APIClient) async {
         do {
             let data = try await api.data(api.request("/api/mobile/finance"))
@@ -125,13 +130,67 @@ final class FinanceStore {
         }
     }
 
+    // MARK: Budgets & tags
+
+    /// Saves income and budgets, optimistically.
+    func saveBudgets(_ budgets: Budgets, api: APIClient, toast: Toast) async {
+        guard budgets != self.budgets else { return }
+        let before = response
+        replace { $0.budgets = budgets }
+        let limits = JSONValue.object(budgets.limits.mapValues { .number($0) })
+        let body: JSONValue = .object(["income": budgets.income.map { .number($0) } ?? .null, "limits": limits])
+        do {
+            _ = try await api.run("saveBudgets", [body], as: Empty.self)
+        } catch {
+            response = before
+            toast.error(error)
+        }
+    }
+
+    /// Adds a tag with no transactions yet. Answers its stored name, or nil.
+    func addTag(_ name: String, api: APIClient, toast: Toast) async -> String? {
+        do {
+            let saved = try await api.run("addCategory", [.string(name)], as: String.self)
+            await load(api: api)
+            return saved
+        } catch {
+            toast.error(error)
+            return nil
+        }
+    }
+
+    func renameTag(_ old: String, to new: String, api: APIClient, toast: Toast) async {
+        do {
+            _ = try await api.run("renameCategory", [.string(old), .string(new)], as: String.self)
+            await load(api: api)
+        } catch {
+            toast.error(error)
+        }
+    }
+
+    func deleteTag(_ name: String, api: APIClient, toast: Toast) async {
+        do {
+            _ = try await api.run("deleteCategory", [.string(name)], as: Empty.self)
+            await load(api: api)
+            toast.show("Deleted \(name)")
+        } catch {
+            toast.error(error)
+        }
+    }
+
+    private func replace(_ change: (inout FinanceResponse) -> Void) {
+        guard var r = response else { return }
+        change(&r)
+        response = r
+    }
+
     private func mutate(_ change: (inout Dashboard) -> Void) {
         guard let r = response, var d = r.dashboard else { return }
         change(&d)
         response = FinanceResponse(
             configured: r.configured, hasData: r.hasData, sync: r.sync, historyDays: r.historyDays, dashboard: d,
             recurring: r.recurring, history: r.history, goal: r.goal,
-            customCategories: r.customCategories, quickCategories: r.quickCategories
+            customCategories: r.customCategories, quickCategories: r.quickCategories, budgets: r.budgets
         )
     }
 }

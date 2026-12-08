@@ -12,6 +12,19 @@ struct FinanceResponse: Decodable, Sendable {
     let goal: GoalSettings?
     let customCategories: [String]?
     let quickCategories: QuickCategories?
+    /// Monthly income and per-tag budgets; missing from an older hub, so the defaults stand in.
+    var budgets: Budgets? = nil
+}
+
+/// What the month's bars measure against, as set on the Budgets & tags page.
+struct Budgets: Codable, Equatable, Sendable {
+    /// Expected monthly take-home; nil hides the Income and Invest bars.
+    var income: Double?
+    /// Monthly limit per tag. A tag that isn't here has no budget.
+    var limits: [String: Double]
+
+    static let `default` = Budgets(
+        income: 5842.6, limits: ["Lifestyle": 300, "Food & Drinks": 300, "Groceries": 200, "Transport": 150])
 }
 
 struct SyncStatus: Decodable, Sendable {

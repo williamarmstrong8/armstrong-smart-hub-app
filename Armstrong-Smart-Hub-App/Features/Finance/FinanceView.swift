@@ -13,6 +13,8 @@ struct FinanceView: View {
     /// Brokerage positions, for the Investments card and page.
     @State private var holdings = HoldingsStore()
     @State private var showingInvestments = false
+    /// Budgets & tags, opened from the month's bars.
+    @State private var showingBudgets = false
     @State private var investmentsGroup: InvestmentGroup = .brokerage
     /// Investments stay hidden behind Face ID, and lock again when the app leaves the foreground.
     @State private var investmentsLock = JournalLock(reason: "Unlock your investments")
@@ -49,6 +51,7 @@ struct FinanceView: View {
                 }
             }
             .navigationDestination(isPresented: $showingAll) { TransactionsView(store: store, toast: toast) }
+            .navigationDestination(isPresented: $showingBudgets) { BudgetsView(store: store, toast: toast) }
             .navigationDestination(isPresented: $showingInvestments) { InvestmentsView(store: holdings, finance: store, toast: toast, initialGroup: investmentsGroup) }
             #if DEBUG
             .onAppear {
@@ -153,7 +156,7 @@ struct FinanceView: View {
             }
         }
 
-        MonthBars(items: d.monthSpending.byCategory, currency: d.currency)
+        MonthBars(items: d.monthSpending.byCategory, currency: d.currency, budgets: store.budgets) { showingBudgets = true }
 
         AccountsCard(accounts: d.accounts, live: holdings.liveBalances, hideInvestments: investmentsLock.isLocked)
 
@@ -281,11 +284,10 @@ private struct TagCard: View {
 private struct MonthBars: View {
     let items: [CategoryAmount]
     let currency: String
-
-    /// Monthly budgets, as on the web (components/dashboard/month-spending.tsx).
-    private static let budgets: [String: Double] = ["Lifestyle": 300, "Food & Drinks": 300, "Groceries": 200, "Transport": 150]
-    /// The web's placeholder monthly income.
-    private static let income = 5842.6
+    /// Monthly income and per-tag limits, edited on the Budgets & tags page.
+    let budgets: Budgets
+    /// Opens Budgets & tags.
+    let onEdit: () -> Void
 
     private struct Row: Identifiable {
         let category: String
@@ -299,20 +301,36 @@ private struct MonthBars: View {
     var body: some View {
         // Every tag gets its own bar. Untagged money isn't lumped in here: it waits on the Tag card above.
         let rows = items.filter { $0.category != "Uncategorized" }
-            .map { Row(category: $0.category, amount: $0.amount, budget: Self.budgets[$0.category]) }
+            .map { Row(category: $0.category, amount: $0.amount, budget: budgets.limits[$0.category]) }
         let spent = rows.reduce(0) { $0 + $1.amount }
-        let sheet = [Row(category: "Income", amount: Self.income, kind: .income)] + rows
-            + [Row(category: "Invest", amount: max(Self.income - spent, 0), kind: .invest)]
+        let income = budgets.income ?? 0
+        let sheet = budgets.income == nil ? rows
+            : [Row(category: "Income", amount: income, kind: .income)] + rows
+                + [Row(category: "Invest", amount: max(income - spent, 0), kind: .invest)]
+        // Without an income to measure against, unbudgeted bars are sized against the month's spending.
+        let scale = income > 0 ? income : max(spent, 1)
 
         return Card {
           VStack(alignment: .leading, spacing: 18) {
+            Button(action: onEdit) {
+                HStack {
+                    Text("This month").font(.headline)
+                    Spacer()
+                    Text("Budgets").font(.subheadline.weight(.medium)).foregroundStyle(HubDesign.action)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: HubLayout.minHitTarget - 20)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Edit budgets and tags")
             if items.isEmpty {
                 Text("No spending yet this month.").font(.subheadline).foregroundStyle(.secondary)
             } else {
                 ForEach(sheet) { row in
                     let over = row.budget.map { row.amount > $0 } ?? false
                     let fill: Double = row.kind == .income || (row.budget == nil && (row.category == "Rent" || row.category == "Bills & Utilities"))
-                        ? 1 : row.budget.map { row.amount / $0 } ?? row.amount / Self.income
+                        ? 1 : row.budget.map { row.amount / max($0, 1) } ?? row.amount / scale
                     let color: Color = row.kind == .invest ? Fit.action : over ? Fit.attention : CategoryStyle.color(row.category)
                     VStack(spacing: 9) {
                         HStack(alignment: .firstTextBaseline) {

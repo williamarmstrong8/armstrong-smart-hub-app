@@ -146,7 +146,7 @@ nonisolated enum LocalFinance {
         a["renameCategory"] = { args in
             guard args.count >= 2, let old = args[0] as? String, let raw = args[1] as? String,
                   let target = normalized(raw) else { return LocalHub.actionError("Not a valid tag name.") }
-            if builtInCategories.contains(old) { return LocalHub.actionError("Built-in tags can't be renamed.") }
+            if normalized(old)?.builtIn != false { return LocalHub.actionError("Built-in tags can't be renamed.") }
             db.transaction {
                 db.run("update category_overrides set category = ?, updated_at = ? where category = ?", [target.name, LocalDB.iso(Date()), old])
                 db.run("delete from custom_categories where name = ?", [old])
@@ -163,7 +163,7 @@ nonisolated enum LocalFinance {
         // Deletes one of your own tags. Its transactions go back to the app's own guess (or the Tag card).
         a["deleteCategory"] = { args in
             guard let name = args.first as? String, !name.isEmpty else { return LocalHub.actionError("Not a valid tag.") }
-            if builtInCategories.contains(name) { return LocalHub.actionError("Built-in tags can't be deleted.") }
+            if normalized(name)?.builtIn == true { return LocalHub.actionError("Built-in tags can't be deleted.") }
             db.transaction {
                 db.run("delete from category_overrides where category = ?", [name])
                 db.run("delete from custom_categories where name = ?", [name])
@@ -186,10 +186,10 @@ nonisolated enum LocalFinance {
     // MARK: Budgets
 
     /// What the month's bars started with before budgets could be edited.
-    static let defaultBudgets: [String: Any] = [
+    static var defaultBudgets: [String: Any] { [
         "income": 5842.6,
         "limits": ["Lifestyle": 300.0, "Food & Drinks": 300.0, "Groceries": 200.0, "Transport": 150.0],
-    ]
+    ] }
 
     /// `{ income, limits: { tag: amount } }`, the saved copy or the defaults.
     static func budgets() -> [String: Any] {
