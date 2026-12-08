@@ -38,6 +38,8 @@ struct MediaSearchView: View {
     @State private var error: String?
     @State private var searching = false
     @State private var showClose = false
+    /// How much of the screen the keyboard covers, so the grid can still scroll clear of it.
+    @State private var keyboardInset: CGFloat = 0
     @FocusState private var focused: Bool
 
     private var typing: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -100,11 +102,24 @@ struct MediaSearchView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .contentMargins(.bottom, keyboardInset, for: .scrollContent)
         }
         .padding(.horizontal, HubLayout.gutter)
         .padding(.top, HubLayout.topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .hubPageStyle()
+        // The keyboard mustn't shrink this page: its backdrop moved up with it. Only the grid makes
+        // room for the keyboard, through its bottom margin.
+        .ignoresSafeArea(.keyboard)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+                  let screen = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.bounds
+            else { return }
+            keyboardInset = max(0, screen.maxY - frame.minY)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardInset = 0
+        }
         .task {
             withAnimation(HubMotion.animation(reduceMotion: reduceMotion)) { showClose = true }
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
