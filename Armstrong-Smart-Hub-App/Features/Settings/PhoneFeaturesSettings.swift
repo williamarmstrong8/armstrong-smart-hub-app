@@ -85,7 +85,6 @@ struct PhoneFeaturesSettings: View {
             }
             if places.places[.home] != nil {
                 Toggle("Turn my lamp on when I get home", isOn: $places.homeLamp)
-                Toggle("Play Jazz on the stereo 2 minutes after I get home", isOn: $places.homeJazz)
                 Toggle("Evening check-in when I get home", isOn: $places.homeCheckin)
             }
             if places.places[.gym] != nil {
@@ -100,7 +99,7 @@ struct PhoneFeaturesSettings: View {
         } header: {
             Text("Places")
         } footer: {
-            Text("Type an address, or set a place while you're there. Getting home turns William's room lamp on, plays the Jazz playlist on the stereo two minutes later (neither runs again within 10 minutes), and sends the evening check-in (after 3 pm; 9 pm if you were home all along). Arriving at the gym asks to start a workout, and opening the app there shows your gym pass; time at work and the gym goes in the night briefing. Needs location set to Always. Kept on this phone.")
+            Text("Type an address, or set a place while you're there. Getting home turns William's room lamp on and sends the evening check-in (after 3 pm; 9 pm if you were home all along). Arriving at the gym asks to start a workout, and opening the app there shows your gym pass; time at work and the gym goes in the night briefing. Needs location set to Always. Kept on this phone.")
         }
         .sheet(item: $searching) { kind in AddressSearchSheet(kind: kind) }
     }

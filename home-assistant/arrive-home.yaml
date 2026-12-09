@@ -1,0 +1,29 @@
+# Home Assistant automation: William arrives home.
+# Not applied to the Pi yet (its config wasn't reachable when this was written).
+# To install: paste the item below into /config/automations.yaml on the Pi, then
+# Developer Tools > YAML > Reload automations (or `ha core reload`/service automation.reload).
+#
+# Check these three entity ids against Developer Tools > States before reloading:
+#   device_tracker.williams_iphone   the iPhone tracker from the Companion app
+#   media_player.stereo              the living-room Stereo
+#   spotify:playlist:REPLACE_ME      the "Jazz With Rain" playlist URI
+#     (Spotify app: playlist > ... > Share > Copy link; the id is the part after /playlist/)
+- id: william_arrives_home_lamp_and_jazz
+  alias: William arrives home - lamp, then Jazz With Rain
+  mode: single
+  trigger:
+    - platform: zone
+      entity_id: device_tracker.williams_iphone
+      zone: zone.home
+      event: enter
+  action:
+    - service: light.turn_on
+      target:
+        entity_id: light.williamroomlamp
+    - delay: "00:02:00"
+    - service: media_player.play_media
+      target:
+        entity_id: media_player.stereo
+      data:
+        media_content_type: playlist
+        media_content_id: spotify:playlist:REPLACE_ME
