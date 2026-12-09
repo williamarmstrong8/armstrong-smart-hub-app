@@ -73,6 +73,15 @@ final class VoiceAgent {
     var onPlayer: ((Bool) -> Void)?
     /// A plain light command: the wall changes the lights itself, with no model and no answer.
     var onLights: ((LightCommand) -> Void)?
+    /// "Close that" with no card of Jarvis's up: the wall closes what's in front of it.
+    /// "player", "popup", or "top" for whichever is in front.
+    var onDismiss: ((String) -> Void)?
+    /// What's on the wall and in the house right now, one "- " line each. It's added to Jarvis's
+    /// instructions when a conversation opens and again whenever it changes, so "close that",
+    /// "what song is this" or "will it rain at six" make sense to it.
+    var wallContext: (() -> String)?
+    /// The wall's popup in front (a service down, tomorrow's wake-up, a birthday), and how to close it.
+    @ObservationIgnored var wallPopup: (text: String, close: () -> Void)?
 
     /// Tools that run here on the iPad instead of on the hub (the wake-up alarm lives in
     /// AlarmKit on this device). Returns nil for a tool it doesn't handle.
@@ -107,6 +116,18 @@ final class VoiceAgent {
     private var userSpeaking = false
 
     private var lastLogged = ""
+
+    // The live context: the session's own instructions, and the "Right now" part last sent.
+    private var baseInstructions = ""
+    private var sentContext = ""
+    private var contextSentAt = Date.distantPast
+    /// The turn whose card (or placeholder) is only Jev's guess. If that turn ends without a tool
+    /// confirming it, the guess goes away instead of staying up as the wrong card.
+    private var guessedTurn: Int?
+    /// This turn's final answer is done: a guess landing after it is too late to show.
+    private var turnAnswered = false
+    /// A tool that changes something ran in this conversation (a timer, an event, a to-do).
+    private var actedThisConversation = false
 
     /// How long it keeps listening after Jarvis finishes speaking. Starting to talk in that
     /// window keeps the conversation going.
@@ -296,6 +317,7 @@ final class VoiceAgent {
         followUp = nil
         notice = nil
         endAfterReply = false
+        actedThisConversation = false
         activatedAt = .now
         lastActivity = .now
         socketOpen = false
@@ -335,10 +357,14 @@ final class VoiceAgent {
 
     private func connect(url: URL, session: VoiceSession) {
         let client = RealtimeClient()
-        let config = session.config
+        var config = session.config.value
+        baseInstructions = config["instructions"] as? String ?? ""
+        sentContext = currentContext()
+        config["instructions"] = baseInstructions + sentContext
+        let opening = JSONObject(config)
         let pipe = pipe
         client.onOpen = { [weak client, weak self] in
-            client?.updateSession(config.value)
+            client?.updateSession(opening.value)
             pipe.open(client)
             Task { @MainActor in self?.socketOpen = true }
         }
@@ -382,6 +408,7 @@ final class VoiceAgent {
 
     private func beginTurn() {
         turn += 1
+        turnAnswered = false
         toolViewThisTurn = false
         responseHadCalls = false
         responseFinished = false
@@ -392,6 +419,8 @@ final class VoiceAgent {
         lastActivity = .now
         switch event.type {
         case "speech-started":
+            // Whatever changed on the wall since, Jarvis sees before it answers.
+            refreshContext()
             // Talking over Jarvis stops it mid-sentence; drop the rest of that reply.
             if audio.isPlaying || phase == .speaking {
                 gate?.dropCurrent()
@@ -407,6 +436,17 @@ final class VoiceAgent {
         case "input-transcription-completed":
             let text = (event.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
+            // "Close that", "cancel", "never mind": closes what's in front, with no answer.
+            // Right after Jarvis did something, "cancel that" means undo it: that's the model's.
+            if let dismiss = DismissCommand.parse(text), !(actedThisConversation && text.lowercased().contains("cancel")) {
+                gate?.dropCurrent()
+                audio.flushPlayback()
+                client?.cancelResponse()
+                let hadCard = view != nil
+                end()
+                if dismiss == .popup { onDismiss?("popup") } else if !hadCard { onDismiss?("top") }
+                return
+            }
             // Plain light commands: done by the wall, silently, with no model in the loop.
             if UIDevice.current.userInterfaceIdiom == .pad, let lights = LightCommand.parse(text), let onLights {
                 gate?.dropCurrent()
@@ -458,6 +498,8 @@ final class VoiceAgent {
                 responseFinished = true
                 if pendingCalls == 0 { client?.createResponse() }
             } else {
+                turnAnswered = true
+                dropUnconfirmedGuess()
                 remember(heard: heard, reply: reply)
                 scheduleFollowUp()
             }
@@ -466,6 +508,13 @@ final class VoiceAgent {
             let message = event.message ?? "Something went wrong."
             // Harmless races, e.g. cancelling a response that already finished.
             if event.code == "response_cancel_not_active" { return }
+            // A refused context update only means Jarvis sees the older one: not worth showing.
+            if Date.now.timeIntervalSince(contextSentAt) < 2 {
+                #if DEBUG
+                print("Realtime context update refused:", message)
+                #endif
+                return
+            }
             notice = message
 
         default:
@@ -494,7 +543,10 @@ final class VoiceAgent {
             if await StereoSpeaker.shared.music(c) == nil { musicNotice = "Can't reach the stereo right now." }
         }
         switch command {
-        case .pause: await control("pause")
+        case .pause:
+            // Stopping the music puts the record player away too.
+            onPlayer?(false)
+            await control("pause")
         case .play: await control("play")
         case .next: await control("next")
         case .previous: await control("previous")
@@ -510,6 +562,9 @@ final class VoiceAgent {
     var musicNotice: String?
 
     private func call(_ name: String, callId: String, arguments: String) {
+        if !name.hasPrefix("show"), !["findTitle", "nowPlaying", "recall", "appChangeStatus", "closeScreen"].contains(name) {
+            actedThisConversation = true
+        }
         responseHadCalls = true
         pendingCalls += 1
         if phase != .speaking { withAnimation { phase = .thinking } }
@@ -532,6 +587,8 @@ final class VoiceAgent {
             let output: String
             if let refusal = guardCall(name, arguments: arguments) {
                 output = refusal
+            } else if name == "closeScreen" {
+                output = closeScreen(arguments)
             } else if let local = await localTool?(name, arguments) {
                 if let v = local.view {
                     toolViewThisTurn = true
@@ -554,6 +611,10 @@ final class VoiceAgent {
                     }
                     output = result.output.jsonString
                     onToolRan?(name)
+                    // Stopping the music puts the record player away too.
+                    if name == "controlMusic", arguments.contains("pause"), result.output.value["error"] == nil {
+                        onPlayer?(false)
+                    }
                 } catch {
                     output = JSONObject(["error": error.localizedDescription]).jsonString
                 }
@@ -581,23 +642,93 @@ final class VoiceAgent {
         guard let api else { return }
         Task {
             struct Body: Encodable { let transcript: String }
+            // Only a sure guess is worth showing: a wrong card is worse than the orb for a moment.
             guard let r: VoiceIntentReply = try? await api.post("/api/mobile/voice/intent", body: Body(transcript: transcript)),
-                  turn == self.turn, !toolViewThisTurn, phase != .idle else { return }
+                  turn == self.turn, !toolViewThisTurn, !turnAnswered, phase != .idle, r.probability >= Self.sureGuess else { return }
             if let v = r.view {
                 // Don't swap a card that's mid-conversation (e.g. the movie awaiting a yes) for a guess.
-                if view == nil || view?.kind != v.kind { show(v) }
+                if view == nil || view?.kind != v.kind { show(v, guess: true) }
             } else if let kind = VoiceView.Kind(rawValue: r.screen), view?.kind != kind {
+                guessedTurn = turn
                 withAnimation(.spring(duration: 0.5, bounce: 0.15)) { hint = kind }
             }
         }
     }
 
-    private func show(_ v: VoiceView) {
+    /// A tool's card, or (guess) Jev's head start that the turn's answer still has to back up.
+    private func show(_ v: VoiceView, guess: Bool = false) {
+        guessedTurn = guess ? turn : nil
         withAnimation(.spring(duration: 0.6, bounce: 0.18)) {
             hint = nil
             view = v
             viewToken += 1
         }
+        refreshContext()
+    }
+
+    /// How sure Jev must be before its guess goes on screen.
+    private static let sureGuess = 0.8
+
+    /// The answer is done and no tool backed up Jev's guess: take the guessed card down.
+    private func dropUnconfirmedGuess() {
+        guard guessedTurn == turn, !toolViewThisTurn else { return }
+        guessedTurn = nil
+        withAnimation(.smooth(duration: 0.4)) {
+            view = nil
+            hint = nil
+        }
+        refreshContext()
+    }
+
+    /// The closeScreen tool: Jarvis's card first (the conversation carries on, so "close that and
+    /// turn off the lamp" still works), otherwise the wall's player or popup.
+    private func closeScreen(_ arguments: String) -> String {
+        struct Args: Decodable { let what: String? }
+        let what = (try? JSONDecoder().decode(Args.self, from: Data(arguments.utf8)))?.what ?? "top"
+        let closed: String
+        if what == "card" || (what == "top" && view != nil) {
+            closed = view.map { $0.kind.rawValue } ?? "nothing"
+            guessedTurn = nil
+            withAnimation(.smooth(duration: 0.4)) {
+                view = nil
+                hint = nil
+            }
+        } else {
+            onDismiss?(what)
+            closed = what
+        }
+        refreshContext()
+        return JSONObject(["ok": true, "closed": closed]).jsonString
+    }
+
+    // MARK: Live context
+
+    /// The "Right now" part of the instructions: Jarvis's own card, then the wall's.
+    private func currentContext() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.dateFormat = "EEEE h:mm a"
+        var lines: [String] = []
+        if let view {
+            lines.append("- Your card on the screen: \(view.summary)\(guessedTurn == turn ? " (only a guess so far)" : "").")
+        } else if let hint {
+            lines.append("- A \(hint.rawValue) placeholder is on the screen (only a guess so far).")
+        } else {
+            lines.append("- No card of yours on the screen.")
+        }
+        if let wall = wallContext?(), !wall.isEmpty { lines.append(wall) }
+        return "\n\nRight now (\(f.string(from: .now))):\n" + lines.joined(separator: "\n")
+    }
+
+    /// Sends the "Right now" part again if it changed. The session takes it for its next answer.
+    private func refreshContext() {
+        guard socketOpen, let client, phase != .idle else { return }
+        let context = currentContext()
+        guard context != sentContext else { return }
+        sentContext = context
+        contextSentAt = .now
+        // Instructions only: the voice can't change once Jarvis has spoken, and the rest stays as set.
+        client.updateSession(["instructions": baseInstructions + context])
     }
 
     /// You started talking (for real): Jarvis stops and listens.
@@ -696,6 +827,7 @@ final class VoiceAgent {
         events = nil
         pendingCalls = 0
         detector?.setEnabled(true)
+        guessedTurn = nil
         guard presented || phase != .idle else { return }
         withAnimation(.smooth(duration: immediately ? 0.2 : 0.6)) {
             phase = .idle
@@ -709,6 +841,25 @@ final class VoiceAgent {
                 heard = ""
                 reply = ""
             }
+        }
+    }
+}
+
+extension VoiceView {
+    /// A few words on what the card shows, for Jarvis's live context.
+    var summary: String {
+        switch self {
+        case .lights: "the lights"
+        case .movie(let movie, let stage): "\(movie.title)\(movie.year.map { " (\($0))" } ?? "") poster, \(stage.rawValue)"
+        case .finance(let f): "money, \(f.title)"
+        case .calendar(let c): "calendar, \(c.title)"
+        case .habits: "today's habits"
+        case .weather: "the weather"
+        case .fitness(let f): "fitness, \(f.focus ?? "readiness")"
+        case .pi: "the Pi's services"
+        case .alarm(let a): a.time.map { "the wake-up alarm, \($0.formatted(date: .omitted, time: .shortened))" } ?? "the wake-up alarm, none set"
+        case .todos: "the to-do list"
+        case .appChange(let a): "an app change: \(a.request)"
         }
     }
 }

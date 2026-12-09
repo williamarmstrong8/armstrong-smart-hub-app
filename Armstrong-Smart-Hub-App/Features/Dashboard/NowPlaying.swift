@@ -43,6 +43,11 @@ final class NowPlayingStore {
     private var seenFirst = false
     private var lastURI: String?
     private var popupTask: Task<Void, Never>?
+    /// Puts the player away a few seconds after the music stops (not when a song merely ends).
+    private var closeTask: Task<Void, Never>?
+    /// How long the music must stay stopped before the player closes: a tap to pause and
+    /// straight back to play keeps it up.
+    private static let closeAfterStop: Double = 4
 
     /// The card swaps in while music plays, and stays a few minutes after a pause.
     var showsCard: Bool {
@@ -69,6 +74,21 @@ final class NowPlayingStore {
     }
 
     private func apply(_ next: SpotifyPlaying?) {
+        // The music stopped while the player was up: put the player away. Opening it while
+        // nothing plays leaves it alone, so you can press play on it.
+        let wasPlaying = playing?.isPlaying == true
+        let isPlaying = next?.isPlaying == true
+        if isPlaying {
+            closeTask?.cancel()
+            closeTask = nil
+        } else if wasPlaying, playerShown, closeTask == nil {
+            closeTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.closeAfterStop))
+                guard !Task.isCancelled, let self, self.playerShown, self.playing?.isPlaying != true else { return }
+                self.closeTask = nil
+                self.setPlayer(false)
+            }
+        }
         // The full-screen player already shows the new song; no pop-up over it.
         if let next, next.isPlaying, next.uri != lastURI, seenFirst, !playerShown {
             showPopup(next)
@@ -92,6 +112,8 @@ final class NowPlayingStore {
     }
 
     func setPlayer(_ shown: Bool) {
+        closeTask?.cancel()
+        closeTask = nil
         if shown { popupTask?.cancel(); popup = nil }
         withAnimation(.smooth(duration: 0.7)) { playerShown = shown }
     }

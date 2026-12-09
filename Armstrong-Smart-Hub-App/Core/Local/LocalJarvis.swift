@@ -398,6 +398,12 @@ nonisolated enum LocalJarvis {
                 "\(dayTitle(d["day"] as? String ?? "")): \(d["high"] ?? 0)/\(d["low"] ?? 0), \(LocalHub.int(d["precipChance"]) ?? 0)% rain"
             },
         ]
+        // Hour by hour for the next day, so "will it rain at six" or "how cold tonight" has an answer.
+        output["byHour"] = hours.compactMap { h -> String? in
+            guard let time = h["time"] as? String, time.count >= 13, let hour = Int(time.dropFirst(11).prefix(2)) else { return nil }
+            let rain = LocalHub.int(h["precipChance"]).map { ", \($0)% rain" } ?? ""
+            return "\(hour % 12 == 0 ? 12 : hour % 12) \(hour < 12 ? "AM" : "PM"): \(h["temp"] ?? 0)°, \(LocalWeather.label(LocalHub.int(h["code"]) ?? 3).lowercased())\(rain)"
+        }
         if let t = days.first { output["today"] = "high \(t["high"] ?? 0), low \(t["low"] ?? 0), \(LocalHub.int(t["precipChance"]) ?? 0)% chance of rain" }
         if let rain = hours.first(where: { (LocalHub.int($0["precipChance"]) ?? 0) >= 50 }), let time = rain["time"] as? String, time.count >= 13,
            let h = Int(time.dropFirst(11).prefix(2)) {

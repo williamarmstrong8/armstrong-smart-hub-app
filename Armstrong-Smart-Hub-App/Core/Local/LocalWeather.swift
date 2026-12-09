@@ -49,7 +49,7 @@ nonisolated enum LocalWeather {
             .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"),
             .init(name: "temperature_unit", value: "fahrenheit"), .init(name: "wind_speed_unit", value: "mph"),
             .init(name: "timezone", value: TimeZone.current.identifier),
-            .init(name: "forecast_days", value: "6"), .init(name: "forecast_hours", value: "12"),
+            .init(name: "forecast_days", value: "6"), .init(name: "forecast_hours", value: "24"),
         ]
         let (data, response) = try await URLSession.shared.data(for: URLRequest(url: c.url!, timeoutInterval: 8))
         guard ((response as? HTTPURLResponse)?.statusCode ?? 0) == 200,

@@ -141,6 +141,16 @@ struct DashboardTab: View {
                 // "Open the record player": the wall becomes the song until told to close.
                 voice.onPlayer = { shown in music.setPlayer(shown) }
                 voice.onLights = { command in Task { await lights(command) } }
+                // "Close that": Jarvis closes its own card; this closes what's under it.
+                voice.onDismiss = { what in
+                    switch what {
+                    case "player": music.setPlayer(false)
+                    case "popup": closePopup()
+                    default: if music.playerShown { music.setPlayer(false) } else { closePopup() }
+                    }
+                }
+                // What's on the wall and in the house, for Jarvis to see.
+                voice.wallContext = { wallContext() }
                 // A timer, reminder or plan set or cancelled: show it, and set its alarm here.
                 voice.onToolRan = { name in
                     if JarvisSchedule.tools.contains(name) { Task { await schedule.load(api: session.api) } }
@@ -194,6 +204,113 @@ struct DashboardTab: View {
                     try? await Task.sleep(for: .seconds(60))
                 }
             }
+    }
+
+    /// The song's cover pop-up first, then the wall's own popup (a service down, a birthday).
+    private func closePopup() {
+        if music.popup != nil { music.dismissPopup() } else { voice.wallPopup?.close() }
+    }
+
+    /// One "- " line per thing Jarvis might be asked about: the screen first, then the house,
+    /// the weather hour by hour, the day ahead, timers and the alarm.
+    private func wallContext(now: Date = .now) -> String {
+        var lines: [String] = []
+        func clock(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+
+        // The screen, under Jarvis.
+        if sleep.asleep { lines.append("- The wall is asleep (dark) for the night.") }
+        if music.playerShown {
+            if let p = music.playing {
+                lines.append("- The full-screen record player is open: \(p.title) by \(p.subtitle), \(p.isPlaying ? "playing" : "paused").")
+            } else {
+                lines.append("- The full-screen record player is open, with nothing playing.")
+            }
+        }
+        if let p = music.popup { lines.append("- A pop-up shows the song that just started: \(p.title).") }
+        if let popup = voice.wallPopup { lines.append("- A popup is up: \(popup.text).") }
+        if !music.playerShown, !sleep.asleep {
+            lines.append("- The wall: the time, weather, fitness, the Pi, \(Commute.isCommuteTime(now) ? "the commute (in place of the lights)" : "the lights"), the next event, recent money and today's habits.")
+        }
+
+        // Music.
+        if let p = music.playing {
+            let album = p.album.map { ", from \($0)" } ?? ""
+            let device = p.device.map { " on \($0)" } ?? ""
+            lines.append("- Music: \(p.title) by \(p.subtitle)\(album), \(p.isPlaying ? "playing" : "paused")\(device).")
+        } else if music.isConnected {
+            lines.append("- No music playing.")
+        }
+
+        // Lights.
+        let lights = home.entities.filter { $0.control == .light || ($0.id.hasPrefix("switch.") && $0.name.lowercased().contains("light")) }
+        if !lights.isEmpty {
+            let list = lights.map { e in
+                guard e.isOn else { return "\(e.name) off" }
+                return e.brightness.map { "\(e.name) on \(Int(($0 / 255 * 100).rounded()))%" } ?? "\(e.name) on"
+            }
+            lines.append("- Lights: \(list.joined(separator: "; ")).")
+        }
+
+        // Weather, hour by hour.
+        if let w = weather.weather {
+            var line = "- Weather in \(w.place): \(w.current.temp)°, \(w.current.label.lowercased()), feels like \(w.current.feelsLike)°"
+            if let today = w.days.first { line += "; today \(today.high)°/\(today.low)°" }
+            if let sunset = w.sunset, let d = ISO.parse(sunset) ?? Self.localTime(sunset) { line += "; sunset \(clock(d))" }
+            lines.append(line + ".")
+            let hours = w.hours.prefix(24).map { h in
+                "\(WeatherLook.hour(h.time, first: false)) \(h.temp)° \(LocalWeather.label(h.code).lowercased())\(h.precipChance.map { " \($0)%" } ?? "")"
+            }
+            if !hours.isEmpty { lines.append("- By the hour (temp, sky, chance of rain): \(hours.joined(separator: "; ")).") }
+            let later = w.days.dropFirst().prefix(3).map { "\(Self.weekday($0.day)) \($0.high)°/\($0.low)°\($0.precipChance.map { " \($0)% rain" } ?? "")" }
+            if !later.isEmpty { lines.append("- Next days: \(later.joined(separator: "; ")).") }
+        }
+
+        // The day ahead.
+        if let calendar, let i = calendar.days.firstIndex(where: { $0.day == (calendar.today ?? "") }) {
+            for (title, day) in zip(["Today", "Tomorrow"], calendar.days[i...].prefix(2)) {
+                let events = day.events.filter { e in e.allDay || (ISO.parse(e.end) ?? .distantFuture) > now }
+                let list = events.prefix(8).map { e in e.allDay ? "\(e.title) (all day)" : "\(e.startDate.map(clock) ?? "") \(e.title)" }
+                lines.append("- \(title)'s calendar: \(list.isEmpty ? (title == "Today" ? "nothing left" : "nothing") : list.joined(separator: "; ")).")
+            }
+        }
+
+        // Habits today.
+        if !habits.habits.isEmpty {
+            let today = habits.today
+            let done = habits.habits.filter { habits.isDone($0.id, today) }.map(\.name)
+            let open = habits.habits.filter { !habits.isDone($0.id, today) }.map(\.name)
+            lines.append("- Habits today: done \(done.isEmpty ? "none" : done.joined(separator: ", ")); not yet \(open.isEmpty ? "none" : open.joined(separator: ", ")).")
+        }
+
+        // Timers, reminders, the alarm.
+        let upcoming = schedule.items.compactMap { i in i.date.map { (i, $0) } }.filter { $0.1 > now }
+        if !upcoming.isEmpty {
+            lines.append("- Set for later: \(upcoming.prefix(6).map { "\($0.0.kind) \"\($0.0.label)\" at \(clock($0.1))" }.joined(separator: "; ")).")
+        }
+        if let alarm = wake.scheduled, alarm > now {
+            lines.append("- Wake-up alarm: \(alarm.formatted(.dateTime.weekday(.wide).hour().minute())).")
+        } else {
+            lines.append("- No wake-up alarm set.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// "2026-12-09" → "Wednesday".
+    private static func weekday(_ day: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.dateFormat = "yyyy-MM-dd"
+        guard let d = f.date(from: day) else { return day }
+        f.dateFormat = "EEEE"
+        return f.string(from: d)
+    }
+
+    /// Open-Meteo's "2026-12-08T16:31", local time with no zone.
+    private static func localTime(_ s: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        return f.date(from: s)
     }
 
     /// "Turn the music down": the stereo's music level on the audio Pi (AirPlay and Spotify alike).
@@ -488,6 +605,21 @@ struct DashboardView: View {
                 }
             }
             .animation(.smooth(duration: 0.35), value: queue.first?.id)
+            // Jarvis can see it, and close it ("close that", "dismiss the popup").
+            .onChange(of: queue.first?.id, initial: true) {
+                voice.wallPopup = queue.first.map { alert in
+                    (Self.describe(alert), { withAnimation(.smooth(duration: 0.35)) { alerts.dismiss(alert) } })
+                }
+            }
+        }
+    }
+
+    /// A popup in a few words, for Jarvis.
+    private static func describe(_ alert: WallAlert) -> String {
+        switch alert {
+        case .pi(let stopped, _): "Pi service down: \(stopped.map(\.name).joined(separator: ", "))"
+        case .wake: "tomorrow's wake-up alarm"
+        case .birthday(let title, _, _): title
         }
     }
 
