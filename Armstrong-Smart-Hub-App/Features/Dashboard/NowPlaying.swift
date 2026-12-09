@@ -27,6 +27,8 @@ struct SpotifyPlaying: Decodable, Equatable {
 private struct SpotifyState: Decodable {
     let status: String
     let playing: SpotifyPlaying?
+    /// Connected before the hub asked to see what he plays most: one more sign-in adds it.
+    let reconnect: Bool?
 }
 
 @MainActor
@@ -58,6 +60,10 @@ final class NowPlayingStore {
 
     var isConnected: Bool { status == "connected" }
     var needsConnect: Bool { status == "not_connected" }
+    /// Spotify works, but Jarvis can't see what he plays most until it's connected again.
+    private(set) var reconnect = false
+    /// The wall's "Connect Spotify" / "Reconnect Spotify" pill.
+    var offersConnect: Bool { needsConnect || reconnect }
 
     /// Polls every few seconds while connected, once a minute otherwise.
     func run(api: APIClient) async {
@@ -70,6 +76,7 @@ final class NowPlayingStore {
     func load(api: APIClient) async {
         guard let state: SpotifyState = try? await api.get("/api/mobile/spotify") else { return }
         status = state.status
+        reconnect = state.reconnect ?? false
         apply(state.playing)
     }
 

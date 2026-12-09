@@ -12,8 +12,12 @@ import OnnxRuntimeBindings
 /// Nothing leaves the device. Audio arrives on the audio thread and is
 /// processed on a private serial queue.
 nonisolated final class WakeWordDetector: @unchecked Sendable {
-    /// openWakeWord's recommended default.
-    var threshold: Float = 0.5
+    /// One frame this sure is a wake. openWakeWord suggests 0.5, but across the room or over
+    /// music a real "Hey Jarvis" often peaks at 0.3–0.45, and was missed.
+    var threshold: Float = 0.4
+    /// Or two frames in a row at least this sure: a real wake word scores for a few frames,
+    /// where a noise that looks like it spikes for one.
+    var sustained: Float = 0.25
     /// Called on the main actor with the score that crossed the threshold.
     var onWake: (@MainActor @Sendable (Float) -> Void)?
 
@@ -35,6 +39,7 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
     private var melFrames: [[Float]] = []
     private var features: [[Float]] = []
     private var cooldownUntil = Date.distantPast
+    private var lastScore: Float = 0
     private var enabled = true
 
     private struct Model {
@@ -89,6 +94,7 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
         pending = 0
         melFrames.removeAll(keepingCapacity: true)
         features.removeAll(keepingCapacity: true)
+        lastScore = 0
     }
 
     private func consume(_ input: [Float]) {
@@ -136,7 +142,10 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
         // 3. Score the last 16 embeddings.
         let score = try run(wake, features.suffix(Self.featureWindow).flatMap { $0 }, shape: [1, Self.featureWindow, Self.embeddingSize]).first ?? 0
         let now = Date()
-        if score >= threshold, now >= cooldownUntil {
+        let previous = lastScore
+        lastScore = score
+        if score >= threshold || (score >= sustained && previous >= sustained), now >= cooldownUntil {
+            lastScore = 0
             cooldownUntil = now.addingTimeInterval(2)
             // Start the next detection from a clean slate.
             features.removeAll(keepingCapacity: true)

@@ -372,15 +372,29 @@ struct DashboardTab: View {
     private func lights(_ command: LightCommand) async {
         let api = session.api
         let toast = Toast()
+        // Decide from what Home Assistant says now, not the last poll (up to 8 s old, or an
+        // unconfirmed change still shown): "turn it off" on a stale "off" did nothing.
+        await home.refresh(api: api)
         func named(_ word: String) -> HAEntity? { home.entities.first { $0.name.lowercased().contains(word) } }
         let lamp = home.entity(WakeAlarm.lampEntity)
         let living = home.entity("light.living_room") ?? named("living room")
         let copper = named("copper")
         let targets: [HAEntity] = command.room == .williams ? [lamp].compactMap { $0 } : [copper, living].compactMap { $0 }
+        // Nothing was said, so a failure has to show on the wall.
+        defer {
+            if targets.isEmpty { voice.musicNotice = home.loadError ?? "Can't see the lights right now." }
+            else if toast.isError, let message = toast.message { voice.musicNotice = message }
+        }
         for e in targets {
             switch command.action {
-            case .off: if e.isOn { await home.toggle(e, api: api, toast: toast) }
-            case .on: if !e.isOn { await home.toggle(e, api: api, toast: toast) }
+            // A light is set on or off outright, so a wrong idea of its state can't flip it the
+            // other way. The plug only toggles.
+            case .off:
+                if e.control == .light { await home.setLight(e, .init(on: false), api: api, toast: toast) }
+                else if e.isOn { await home.toggle(e, api: api, toast: toast) }
+            case .on:
+                if e.control == .light { await home.setLight(e, .init(on: true), api: api, toast: toast) }
+                else if !e.isOn { await home.toggle(e, api: api, toast: toast) }
             case .down, .up:
                 // Only real lights dim; the Copper Lights plug has no brightness.
                 guard e.control == .light else { continue }
@@ -561,7 +575,7 @@ struct DashboardView: View {
     private func cardHeight(screen: CGFloat) -> CGFloat {
         var fixed: CGFloat = Self.edge * 2 + Self.spacing // padding, and the gap between the two sections
         let automations = (home.state?.automations).map { $0.scenes + $0.scripts } ?? []
-        if !automations.isEmpty || music.needsConnect { fixed += Self.pillRow + Self.spacing }
+        if !automations.isEmpty || music.offersConnect { fixed += Self.pillRow + Self.spacing }
         let height = (screen - fixed) / 2
         return max(height.rounded(.down), 180)
     }
@@ -652,14 +666,14 @@ struct DashboardView: View {
             }
         }
         let automations = (home.state?.automations).map { $0.scenes + $0.scripts } ?? []
-        if !automations.isEmpty || music.needsConnect {
+        if !automations.isEmpty || music.offersConnect {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    if music.needsConnect {
+                    if music.offersConnect {
                         Button {
                             Task { await music.connect(api: session.api, toast: toast) }
                         } label: {
-                            BrickPill(text: "Connect Spotify", icon: "music.note")
+                            BrickPill(text: music.needsConnect ? "Connect Spotify" : "Reconnect Spotify", icon: "music.note")
                         }
                         .buttonStyle(CardPressStyle())
                     }
