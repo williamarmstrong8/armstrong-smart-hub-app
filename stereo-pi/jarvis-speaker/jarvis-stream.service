@@ -1,0 +1,18 @@
+[Unit]
+Description=Jarvis live voice stream to the stereo (WebSocket :8091)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/jarvis-speaker/stream.py
+User=williamarmstrong8
+SupplementaryGroups=audio
+Nice=-5
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+
+[Service]
+Environment=STREAM_GAIN_DB=-14
