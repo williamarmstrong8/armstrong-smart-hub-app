@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#161412">
+<title>Sign the wall</title>
+<style>
+  :root {
+    --bg: #161412; --ink: #f6f3ec; --muted: rgba(246,243,236,.58); --accent: #f2c14e;
+    --cardW: min(84vw, 50vh);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  body { background: radial-gradient(120% 70% at 50% 38%, #2a2622 0%, #161412 62%, #0e0d0c 100%);
+    display: flex; flex-direction: column; align-items: center;
+    padding: max(14px, env(safe-area-inset-top)) 18px max(16px, env(safe-area-inset-bottom)); }
+  header { text-align: center; min-height: 64px; }
+  h1 { margin: 6px 0 2px; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+  header p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  .stage { flex: 1; display: flex; align-items: center; justify-content: center; width: 100%;
+    perspective: 1400px; min-height: 0; }
+
+  /* ---- the Polaroid ---- */
+  .pol { position: relative; width: var(--cardW); transition: transform .7s cubic-bezier(.2,.8,.2,1), opacity .6s; }
+  .pol::before { content: ""; display: block; padding-top: 121.5909%; }  /* 1284 / 1056 */
+  .flip { position: absolute; inset: 0; transform-style: preserve-3d; -webkit-transform-style: preserve-3d;
+    transition: transform .9s cubic-bezier(.3,.7,.2,1); }
+  .pol.flipped .flip { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden;
+    border-radius: 1.3%; box-shadow: 0 18px 40px rgba(0,0,0,.55), 0 3px 8px rgba(0,0,0,.4); }
+  .back { transform: rotateY(180deg); }
+  .face > img.frame, .face > canvas.full { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .window { position: absolute; left: 5.1136%; top: 5.6075%; width: 89.7727%; height: 73.8318%;
+    background: #23211f; overflow: hidden; }
+  .window img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .window img.develop { animation: develop 5.5s ease-out forwards; }
+  @keyframes develop {
+    0%   { filter: sepia(.5) saturate(0) brightness(1.9) contrast(.35) blur(1.5px); }
+    35%  { filter: sepia(.45) saturate(.4) brightness(1.4) contrast(.6) blur(.6px); }
+    100% { filter: none; }
+  }
+  .camera { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px;
+    align-items: center; justify-content: center; color: rgba(246,243,236,.55); font-size: 15px; }
+  .camera svg { width: 22%; opacity: .7; }
+  .strip { position: absolute; left: 0; top: 79.4393%; width: 100%; height: 20.5607%; }
+  .strip canvas, .notepad { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    pointer-events: none; transition: opacity .3s; font-style: italic; }
+  .strip .hint { color: rgba(40,36,30,.35); font-size: 17px; }
+  .strip.live::after { content: ""; position: absolute; left: 7%; right: 7%; bottom: 26%;
+    border-bottom: 1.5px dashed rgba(40,36,30,.25); pointer-events: none; }
+  .back .hint { color: rgba(230,232,236,.3); font-size: 18px; }
+  .hint.gone { opacity: 0; }
+
+  /* ---- controls ---- */
+  footer { width: 100%; max-width: 460px; display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+  .row { display: flex; gap: 10px; justify-content: center; align-items: center; }
+  button { font: inherit; border: 0; border-radius: 999px; padding: 15px 22px; cursor: pointer;
+    transition: transform .12s, opacity .2s, background .2s; }
+  button:active { transform: scale(.97); }
+  button:disabled { opacity: .35; }
+  .primary { background: var(--ink); color: #1a1714; font-weight: 650; font-size: 18px; width: 100%; }
+  .ghost { background: rgba(246,243,236,.1); color: var(--ink); font-size: 15px; padding: 11px 16px; }
+  .link { background: none; color: var(--muted); font-size: 15px; padding: 8px; }
+  .inks { display: flex; gap: 12px; }
+  .ink { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid transparent;
+    box-shadow: inset 0 0 0 2px rgba(0,0,0,.35); }
+  .ink.on { border-color: var(--ink); }
+  .hidden { display: none !important; }
+  .toast { position: fixed; left: 50%; top: max(18px, env(safe-area-inset-top)); transform: translate(-50%, -140%);
+    background: #b3261e; color: #fff; padding: 11px 18px; border-radius: 14px; font-size: 15px;
+    transition: transform .35s, opacity .35s; z-index: 9; max-width: 90vw; text-align: center; opacity: 0; }
+  .toast.show { transform: translate(-50%, 0); opacity: 1; }
+  .pol.away { transform: translateY(-115vh) rotate(-8deg); }
+  .spin { display: inline-block; width: 16px; height: 16px; border: 2.5px solid rgba(26,23,20,.25);
+    border-top-color: #1a1714; border-radius: 50%; animation: r .8s linear infinite; vertical-align: -3px; margin-right: 8px; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Sign the wall</h1>
+  <p id="sub">Take a photo, sign it, leave a note. It goes up on the TV.</p>
+</header>
+
+<div class="stage">
+  <div class="pol" id="pol">
+    <div class="flip">
+      <div class="face front">
+        <div class="window" id="window">
+          <div class="camera" id="camera">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>
+            <span>Your photo goes here</span>
+          </div>
+        </div>
+        <img class="frame" src="/static/front.png" alt="">
+        <div class="strip" id="strip">
+          <canvas id="nameCanvas"></canvas>
+          <div class="hint hidden" id="nameHint">Sign your name here</div>
+        </div>
+      </div>
+      <div class="face back">
+        <img class="frame" src="/static/back.png" alt="">
+        <canvas class="notepad" id="noteCanvas"></canvas>
+        <div class="hint" id="noteHint">Write a note</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <!-- start -->
+  <div id="stepStart">
+    <button class="primary" id="takeBtn">Take a selfie</button>
+    <div class="row"><button class="link" id="pickBtn">or choose a photo</button></div>
+  </div>
+  <!-- sign -->
+  <div id="stepSign" class="hidden">
+    <div class="row" style="margin-bottom:10px">
+      <button class="ghost" id="nameUndo">Undo</button>
+      <button class="ghost" id="nameClear">Clear</button>
+      <button class="ghost" id="retake">New photo</button>
+    </div>
+    <button class="primary" id="toNote" disabled>Next: a note on the back</button>
+  </div>
+  <!-- note -->
+  <div id="stepNote" class="hidden">
+    <div class="row" style="margin-bottom:10px">
+      <div class="inks" id="inks"></div>
+      <button class="ghost" id="noteUndo">Undo</button>
+      <button class="ghost" id="flipFront">Front</button>
+    </div>
+    <button class="primary" id="send">Pin it to the wall</button>
+  </div>
+  <!-- done -->
+  <div id="stepDone" class="hidden">
+    <button class="primary" id="again">Add someone else</button>
+  </div>
+</footer>
+
+<input type="file" id="selfie" accept="image/*" capture="user">
+<input type="file" id="library" accept="image/*">
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const pol = $("pol");
+
+  // ---------- a finger-drawing pad ----------
+  // Strokes are kept as points so Undo can redraw. Width thins a little as the finger speeds up,
+  // like a felt pen, and points are joined with curves through their midpoints.
+  class Pad {
+    constructor(canvas, w, h, opts) {
+      this.c = canvas; this.c.width = w; this.c.height = h;
+      this.g = canvas.getContext("2d"); this.o = opts; this.strokes = []; this.cur = null; this.enabled = false;
+      this.g.lineCap = "round"; this.g.lineJoin = "round";
+      canvas.addEventListener("pointerdown", (e) => this.down(e));
+      canvas.addEventListener("pointermove", (e) => this.move(e));
+      ["pointerup", "pointercancel", "pointerleave"].forEach((t) => canvas.addEventListener(t, () => this.up()));
+    }
+    pt(e) {
+      const r = this.c.getBoundingClientRect();
+      return { x: (e.clientX - r.left) * this.c.width / r.width, y: (e.clientY - r.top) * this.c.height / r.height, t: performance.now() };
+    }
+    down(e) {
+      if (!this.enabled) return;
+      e.preventDefault(); this.c.setPointerCapture?.(e.pointerId);
+      const p = this.pt(e); p.w = this.o.width;
+      this.cur = { color: this.o.color, pts: [p] }; this.strokes.push(this.cur);
+      this.dot(p, this.cur.color); this.o.onChange?.();
+    }
+    move(e) {
+      if (!this.cur) return;
+      e.preventDefault();
+      const pts = this.cur.pts, last = pts[pts.length - 1], p = this.pt(e);
+      const d = Math.hypot(p.x - last.x, p.y - last.y);
+      if (d < this.o.width * 0.15) return;
+      const v = d / Math.max(1, p.t - last.t);              // canvas px per ms
+      const target = this.o.width * Math.max(0.55, Math.min(1.15, 1.25 - v * 0.09));
+      p.w = last.w + (target - last.w) * 0.35;
+      pts.push(p); this.seg(pts, pts.length - 1, this.cur.color);
+    }
+    up() { this.cur = null; }
+    dot(p, color) { const g = this.g; g.fillStyle = color; g.beginPath(); g.arc(p.x, p.y, p.w / 2, 0, Math.PI * 2); g.fill(); }
+    seg(pts, i, color) {
+      const g = this.g, a = pts[i - 2] || pts[i - 1], b = pts[i - 1], c = pts[i];
+      const m1 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, m2 = { x: (b.x + c.x) / 2, y: (b.y + c.y) / 2 };
+      g.strokeStyle = color; g.lineWidth = (b.w + c.w) / 2;
+      g.beginPath(); g.moveTo(i < 2 ? b.x : m1.x, i < 2 ? b.y : m1.y); g.quadraticCurveTo(b.x, b.y, m2.x, m2.y); g.stroke();
+    }
+    redraw() {
+      this.g.clearRect(0, 0, this.c.width, this.c.height);
+      for (const s of this.strokes) { this.dot(s.pts[0], s.color); for (let i = 1; i < s.pts.length; i++) this.seg(s.pts, i, s.color); }
+      this.o.onChange?.();
+    }
+    undo() { this.strokes.pop(); this.redraw(); }
+    clear() { this.strokes = []; this.redraw(); }
+    get empty() { return this.strokes.length === 0; }
+    png() { return this.c.toDataURL("image/png"); }
+  }
+
+  // The strip is 1056 x 264 in card pixels and the back is the whole 1056 x 1284 card;
+  // both are drawn at 1.5x so the ink stays crisp when the TV shows a card full screen.
+  const namePad = new Pad($("nameCanvas"), 1584, 396, {
+    color: "rgba(22,20,24,.93)", width: 13,
+    onChange: () => { $("nameHint").classList.toggle("gone", !namePad.empty); $("toNote").disabled = namePad.empty; }
+  });
+  const notePad = new Pad($("noteCanvas"), 1584, 1926, {
+    color: "#e4e7ec", width: 11,
+    onChange: () => $("noteHint").classList.toggle("gone", !notePad.empty)
+  });
+
+  const INKS = [["#e4e7ec", "Silver"], ["#efc861", "Gold"], ["#ff9bb5", "Pink"], ["#93d2ee", "Blue"]];
+  for (const [color, label] of INKS) {
+    const b = document.createElement("button");
+    b.className = "ink" + (color === notePad.o.color ? " on" : ""); b.style.background = color; b.ariaLabel = label;
+    b.onclick = () => { notePad.o.color = color; document.querySelectorAll(".ink").forEach((x) => x.classList.toggle("on", x === b)); };
+    $("inks").appendChild(b);
+  }
+
+  // ---------- steps ----------
+  let photo = null, thumb = null;
+  function step(name) {
+    for (const s of ["Start", "Sign", "Note", "Done"]) $("step" + s).classList.toggle("hidden", s !== name);
+    namePad.enabled = name === "Sign"; notePad.enabled = name === "Note";
+    $("strip").classList.toggle("live", name === "Sign");
+    $("nameHint").classList.toggle("hidden", name !== "Sign" && namePad.empty);
+    pol.classList.toggle("flipped", name === "Note");
+    const text = {
+      Start: ["Sign the wall", "Take a photo, sign it, leave a note. It goes up on the TV."],
+      Sign: ["Sign your name", "Use your finger on the white strip, like a real Polaroid."],
+      Note: ["Leave a note", "On the back. Say hi, draw something, or skip it."],
+      Done: ["You're on the wall!", "Look at the TV."],
+    }[name];
+    $("title").textContent = text[0]; $("sub").textContent = text[1];
+  }
+
+  function toast(msg) {
+    const t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 3500);
+  }
+
+  // Crop the picture to a centred square: a big one for the TV's full-screen view, a small one for the wall.
+  function square(img, size, quality) {
+    const s = Math.min(img.naturalWidth, img.naturalHeight);
+    const c = document.createElement("canvas"); c.width = c.height = size;
+    const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+    g.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+    return c.toDataURL("image/jpeg", quality);
+  }
+
+  function usePhoto(file) {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      photo = square(img, 1200, 0.86); thumb = square(img, 420, 0.82);
+      URL.revokeObjectURL(url);
+      const shown = new Image(); shown.src = photo; shown.className = "develop"; shown.alt = "";
+      const win = $("window"); win.querySelector("img")?.remove(); $("camera").classList.add("hidden"); win.appendChild(shown);
+      step("Sign");
+    };
+    img.onerror = () => toast("Couldn't open that photo. Try another one.");
+    img.src = url;
+  }
+
+  $("takeBtn").onclick = () => $("selfie").click();
+  $("pickBtn").onclick = () => $("library").click();
+  $("retake").onclick = () => $("selfie").click();
+  $("selfie").onchange = (e) => { usePhoto(e.target.files[0]); e.target.value = ""; };
+  $("library").onchange = (e) => { usePhoto(e.target.files[0]); e.target.value = ""; };
+  $("nameUndo").onclick = () => namePad.undo();
+  $("nameClear").onclick = () => namePad.clear();
+  $("noteUndo").onclick = () => notePad.undo();
+  $("toNote").onclick = () => step("Note");
+  $("flipFront").onclick = () => step("Sign");
+
+  $("send").onclick = async () => {
+    const btn = $("send"); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Pinning…';
+    try {
+      const body = { photo, thumb, name: namePad.png(), note: notePad.empty ? null : notePad.png() };
+      const r = await fetch("/api/cards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Something went wrong");
+      pol.classList.remove("flipped");
+      setTimeout(() => pol.classList.add("away"), 650);
+      step("Done");
+    } catch (e) {
+      toast(e.message === "Failed to fetch" ? "Couldn't reach the wall. Are you on the home Wi-Fi?" : e.message);
+    } finally { btn.disabled = false; btn.textContent = "Pin it to the wall"; }
+  };
+
+  $("again").onclick = () => {
+    namePad.clear(); notePad.clear(); photo = thumb = null;
+    $("window").querySelector("img")?.remove(); $("camera").classList.remove("hidden");
+    pol.style.transition = "none"; pol.classList.remove("away"); pol.style.opacity = "0";
+    requestAnimationFrame(() => { pol.style.transition = ""; pol.style.opacity = "1"; });
+    step("Start");
+  };
+
+  step("Start");
+})();
+</script>
+</body>
+</html>

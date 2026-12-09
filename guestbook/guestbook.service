@@ -1,0 +1,14 @@
+[Unit]
+Description=Guestbook: Polaroid wall of visitors (HTTP :8095, home Wi-Fi only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=-/etc/guestbook.env
+ExecStart=/usr/bin/python3 /opt/guestbook/server.py
+User=williamarmstrong8
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
