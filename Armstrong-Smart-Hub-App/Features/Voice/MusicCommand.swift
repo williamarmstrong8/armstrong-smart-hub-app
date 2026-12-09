@@ -65,8 +65,8 @@ nonisolated enum MusicCommand: Equatable, Sendable {
             let digits = t[m].split(separator: " ").compactMap { Int($0) }.last
             if let n = digits { return .volume(min(max(n, 0), 100)) }
         }
-        if any(["turn \(music) up\(bit)", "turn up \(music)\(bit)", "turn (the )?volume up\(bit)", "turn up the volume\(bit)", "volume up\(bit)", "louder", "(a )?(bit|little) louder", "crank it( up)?", "up"]) { return .volumeUp }
-        if any(["turn \(music) down\(bit)", "turn down \(music)\(bit)", "turn (the )?volume down\(bit)", "turn down the volume\(bit)", "volume down\(bit)", "quieter", "softer", "(a )?(bit|little) (quieter|softer)", "lower \(music)", "down"]) { return .volumeDown }
+        if any(["turn \(music) up\(bit)", "turn up \(music)\(bit)", "turn (the )?volume up\(bit)", "turn up the volume\(bit)", "volume up\(bit)", "louder", "(a )?(bit|little) louder", "crank it( up)?", "up", "turn up", "turn it up( loud(er)?)?", "louder please", "pump it up", "(make it|make the music) louder"]) { return .volumeUp }
+        if any(["turn \(music) down\(bit)", "turn down \(music)\(bit)", "turn (the )?volume down\(bit)", "turn down the volume\(bit)", "volume down\(bit)", "quieter", "softer", "(a )?(bit|little) (quieter|softer)", "lower \(music)", "down", "turn down", "(make it|make the music) quieter"]) { return .volumeDown }
         return nil
     }
 }

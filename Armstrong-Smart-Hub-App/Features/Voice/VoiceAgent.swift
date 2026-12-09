@@ -74,6 +74,9 @@ final class VoiceAgent {
 
     /// "Open the record player" (true) / "close the player" (false): the wall's full-screen player.
     var onPlayer: ((Bool) -> Void)?
+    /// "Turn it up": "music+15", "music-15" or "music=40", applied to wherever the music is
+    /// playing. Answers why it couldn't, or nil.
+    var onMusicVolume: ((String) async -> String?)?
     /// "Start the record player": open it, and play the music if it's stopped.
     var onStartPlayer: (() -> Void)?
     /// A plain light command: the wall changes the lights itself, with no model and no answer.
@@ -567,8 +570,13 @@ final class VoiceAgent {
                 musicNotice = error.localizedDescription
             }
         }
+        // The wall knows where the music is playing (the stereo, or Spotify somewhere else).
         func level(_ c: String) async {
-            if await StereoSpeaker.shared.music(c) == nil { musicNotice = "Can't reach the stereo right now." }
+            if let onMusicVolume {
+                if let problem = await onMusicVolume(c) { musicNotice = problem }
+            } else if await StereoSpeaker.shared.music(c) == nil {
+                musicNotice = "Can't reach the stereo right now."
+            }
         }
         switch command {
         case .pause:

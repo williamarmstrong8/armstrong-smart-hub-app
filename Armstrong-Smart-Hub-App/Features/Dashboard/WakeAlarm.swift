@@ -5,7 +5,8 @@ import Observation
 import SwiftUI
 
 /// Tomorrow's wake-up, set from the iPad each evening: an alarm (plus an optional second one five
-/// minutes later) that the wall rings itself, full screen, until it's tapped. Jarvis is switched
+/// minutes later) that the wall rings itself, full screen, until it's tapped. The sound plays on
+/// the living-room stereo (see AlarmSound). Jarvis is switched
 /// off while it rings, so nothing but a finger on the glass can stop it.
 ///
 /// AlarmKit alarms are scheduled at the same times as a backup, for a morning the app isn't
@@ -132,8 +133,9 @@ final class WakeAlarm {
             try? AlarmManager.shared.stop(id: ids[index])
             try? AlarmManager.shared.cancel(id: ids[index])
         }
+        // Still ringing from the first alarm: it just keeps going.
+        if ringing == nil { sound.start() }
         ringing = time
-        sound.start()
     }
 
     /// A tap on the ringing screen: the only way it stops.
@@ -210,32 +212,46 @@ final class WakeAlarm {
     }
 }
 
-/// The alarm's own sound: a looping beep-beep-beep-beep on the iPad's speaker, at full volume.
-/// It checks every second that it's still playing and starts again if anything took the audio.
+/// The alarm's sound: birdsong, then a slow piano coming in (WakeSound.m4a, made by
+/// stereo-pi/alarm-sound/make_alarm.py), fading in from very soft over two minutes.
+///
+/// It plays on the living-room stereo (the audio Pi's speak.py, :8090), which fades it itself.
+/// Every few seconds the wall checks the stereo is still ringing and starts it again if not (the
+/// Pi restarted). If the stereo can't be reached, the same sound plays on the iPad instead, with
+/// the same fade, and starts again if anything takes the audio from it.
 @MainActor
 final class AlarmSound {
+    static let stereo = URL(string: "http://192.168.1.209:8090")!
+    static let rampSeconds: TimeInterval = 120
+
     private var player: AVAudioPlayer?
     private var keeper: Task<Void, Never>?
+    private var onStereo = false
 
     func start() {
         stop()
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, options: [])
-        try? session.setActive(true)
-        guard let player = try? AVAudioPlayer(data: Self.beeps) else { return }
-        player.numberOfLoops = -1
-        player.volume = 1
-        player.play()
-        self.player = player
         keeper = Task { [weak self] in
+            var misses = 0
+            var first = true
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard let self, let player = self.player, !Task.isCancelled else { return }
-                if !player.isPlaying {
+                guard let self else { return }
+                if self.player == nil {
+                    // On the stereo: start it (a no-op if it's already ringing).
+                    if await Self.stereoCall("alarm/start") {
+                        self.onStereo = true
+                        misses = 0
+                    } else {
+                        misses += 1
+                        // The first try gets one more chance; after that, the iPad rings.
+                        if !first || misses >= 2 { self.playHere() }
+                    }
+                } else if !(self.player?.isPlaying ?? true) {
                     try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
                     try? AVAudioSession.sharedInstance().setActive(true)
-                    player.play()
+                    self.player?.play()
                 }
+                first = false
+                try? await Task.sleep(for: .seconds(self.player == nil ? 5 : 1))
             }
         }
     }
@@ -243,13 +259,51 @@ final class AlarmSound {
     func stop() {
         keeper?.cancel()
         keeper = nil
+        if onStereo {
+            onStereo = false
+            // A few tries: the tap must stop it.
+            Task {
+                for _ in 0..<5 {
+                    if await Self.stereoCall("alarm/stop") { return }
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
+        }
         guard let player else { return }
         player.stop()
         self.player = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    /// Four short 880 Hz beeps and a pause, as a 16-bit mono WAV.
+    /// The iPad's own speaker, fading in like the stereo does.
+    private func playHere() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [])
+        try? session.setActive(true)
+        let made: AVAudioPlayer? = {
+            if let url = Bundle.main.url(forResource: "WakeSound", withExtension: "m4a") {
+                return try? AVAudioPlayer(contentsOf: url)
+            }
+            return try? AVAudioPlayer(data: Self.beeps)
+        }()
+        guard let made else { return }
+        made.numberOfLoops = -1
+        made.volume = 0.02
+        made.play()
+        made.setVolume(1, fadeDuration: Self.rampSeconds)
+        player = made
+    }
+
+    /// POSTs to the audio Pi; true when it answered.
+    private static func stereoCall(_ path: String) async -> Bool {
+        var request = URLRequest(url: stereo.appending(path: path), timeoutInterval: 3)
+        request.httpMethod = "POST"
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    /// The last resort, if the sound file is missing: four short 880 Hz beeps and a pause, as a
+    /// 16-bit mono WAV.
     private static let beeps: Data = {
         let rate = 44_100
         var samples: [Int16] = []

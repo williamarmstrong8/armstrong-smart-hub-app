@@ -159,6 +159,7 @@ struct DashboardTab: View {
                 }
                 // "Open the record player": the wall becomes the song until told to close.
                 voice.onPlayer = { shown in music.setPlayer(shown) }
+                voice.onMusicVolume = { command in await musicVolume(command).problem }
                 voice.onStartPlayer = {
                     music.setPlayer(true)
                     guard music.playing?.isPlaying != true else { return }
@@ -352,10 +353,31 @@ struct DashboardTab: View {
         else if args?.change == "up" { command = "music+15" }
         else if args?.change == "down" { command = "music-15" }
         else { return (["error": "Say a level from 0 to 100, or up or down."], nil) }
-        guard let level = await StereoSpeaker.shared.music(command) else {
-            return (["error": "Can't reach the stereo right now."], nil)
+        let result = await musicVolume(command)
+        if let problem = result.problem { return (["error": problem], nil) }
+        return (["ok": true, "level": result.level as Any], nil)
+    }
+
+    /// Changes the music's volume where it's playing. On the Stereo (Spotify or AirPlay) that's
+    /// the audio Pi's music level, which Jarvis also ducks; Spotify on another device (the phone,
+    /// the TV) gets its own Spotify volume moved instead, since the stereo's level can't reach it.
+    private func musicVolume(_ command: String) async -> (level: Int?, problem: String?) {
+        if let p = music.playing, p.isPlaying, let device = p.device, device.lowercased() != "stereo" {
+            struct Body: Encodable { let op = "volume"; let change: Int?; let percent: Int? }
+            struct Reply: Decodable { let percent: Int? }
+            let amount = Int(command.dropFirst(6)) ?? 0
+            let body: Body = command.hasPrefix("music=")
+                ? Body(change: nil, percent: amount)
+                : Body(change: command.hasPrefix("music-") ? -abs(amount) : abs(amount), percent: nil)
+            do {
+                let reply: Reply = try await session.api.post("/api/mobile/spotify", body: body)
+                return (reply.percent ?? (command.hasPrefix("music=") ? amount : nil), nil)
+            } catch {
+                return (nil, error.localizedDescription)
+            }
         }
-        return (["ok": true, "level": level], nil)
+        guard let level = await StereoSpeaker.shared.music(command) else { return (nil, "Can't reach the stereo right now.") }
+        return (level, nil)
     }
 
     private func setAlarm(_ arguments: String) async -> (output: [String: Any], view: VoiceView?) {

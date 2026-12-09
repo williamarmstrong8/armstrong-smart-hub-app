@@ -74,7 +74,7 @@ window.onSpotifyWebPlaybackSDKReady = async () => {
   const player = new Spotify.Player({
     name: "William's Room Speaker",
     getOAuthToken: (cb) => { freshToken().then(cb); },
-    volume: 0.25, // starts quiet; the hub also sets 25% whenever music moves here
+    volume: 1.0, // full: how loud the stereo plays is the audio Pi's "Music" level, which Jarvis sets and ducks
   });
   const report = (body) => fetch("/device", { method: "POST", body: JSON.stringify(body) }).catch(() => {});
   player.addListener("ready", ({ device_id }) => { deviceId = device_id; log("ready " + device_id); report({ deviceId: device_id }); });
