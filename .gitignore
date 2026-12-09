@@ -24,3 +24,4 @@ Armstrong-Smart-Hub-App/Features/Fitness/GymPass.txt
 
 # The commute card's home and office addresses (one per line), for the iPad wall
 Armstrong-Smart-Hub-App/Features/Dashboard/Commute.txt
+__pycache__/
