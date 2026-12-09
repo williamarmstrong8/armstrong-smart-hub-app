@@ -362,7 +362,9 @@ struct DashboardTab: View {
     /// the audio Pi's music level, which Jarvis also ducks; Spotify on another device (the phone,
     /// the TV) gets its own Spotify volume moved instead, since the stereo's level can't reach it.
     private func musicVolume(_ command: String) async -> (level: Int?, problem: String?) {
-        if let p = music.playing, p.isPlaying, let device = p.device, device.lowercased() != "stereo" {
+        // The audio Pi's Spotify speaker is "Stereo" (being renamed "William's Room Speaker").
+        let audioPi = ["stereo", "william's room speaker", "william’s room speaker"]
+        if let p = music.playing, p.isPlaying, let device = p.device, !audioPi.contains(device.lowercased()) {
             struct Body: Encodable { let op = "volume"; let change: Int?; let percent: Int? }
             struct Reply: Decodable { let percent: Int? }
             let amount = Int(command.dropFirst(6)) ?? 0
