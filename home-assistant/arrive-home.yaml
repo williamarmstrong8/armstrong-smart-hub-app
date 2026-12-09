@@ -3,8 +3,10 @@
 # To install: paste the item below into /config/automations.yaml on the Pi, then
 # Developer Tools > YAML > Reload automations (or `ha core reload`/service automation.reload).
 #
-# Check these three entity ids against Developer Tools > States before reloading:
-#   device_tracker.williams_iphone   the iPhone tracker from the Companion app
+# Checked against the Pi (2026-12-09): the tracker is device_tracker.williams_phone and the lamp exists, but HA has
+# NO Spotify integration and NO media_player.stereo (the Stereo is a Spotify Connect device the hub drives), so the
+# second action cannot work as written. Do not paste this in until the music half is decided. Original notes:
+#   device_tracker.williams_phone   the iPhone tracker from the Companion app
 #   media_player.stereo              the living-room Stereo
 #   spotify:playlist:REPLACE_ME      the "Jazz With Rain" playlist URI
 #     (Spotify app: playlist > ... > Share > Copy link; the id is the part after /playlist/)
@@ -13,7 +15,7 @@
   mode: single
   trigger:
     - platform: zone
-      entity_id: device_tracker.williams_iphone
+      entity_id: device_tracker.williams_phone
       zone: zone.home
       event: enter
   action:
