@@ -7,11 +7,13 @@ path, so Jarvis's ducking and the music level still apply.
 
 HTTP on :8094.
   From the hub (needs `Authorization: Bearer $STEREO_PLAYER_SECRET`):
-    POST /token  {"token": "...", "expiresAt": <epoch ms>}  -> {"deviceId": ... | null}
+    POST /token  {"token": "...", "expiresAt": <epoch ms>, "wake"?: true}  -> {"deviceId": ... | null}
+                 wake: Spotify doesn't list the Stereo, so the page reconnects.
     GET  /status                                             -> {"deviceId", "chromium", "tokenExpiresAt", "error"}
   From the page (localhost only):
     GET  /            the player page
     GET  /token       the newest token
+    GET  /wake        {"wake": n}; the page reconnects when n changes
     POST /device      {"deviceId": ... | null, "error"?}
     POST /event       {"log": "..."} (goes to the journal)
 
@@ -26,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE = os.environ.get("PLAYER_PROFILE", os.path.expanduser("~/.cache/spotify-stereo"))
 ALSA_DEVICE = os.environ.get("PLAYER_ALSA_DEVICE", "music")
 
-state = {"token": None, "expiresAt": 0, "deviceId": None, "error": None}
+state = {"token": None, "expiresAt": 0, "deviceId": None, "error": None, "wake": 0}
 lock = threading.Lock()
 chromium = None
 
@@ -105,6 +107,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/token" and self._local():
             with lock:
                 return self._send(200, {"token": state["token"], "expiresAt": state["expiresAt"]})
+        if self.path == "/wake" and self._local():
+            with lock:
+                return self._send(200, {"wake": state["wake"]})
         if self.path == "/status" and (self._hub() or self._local()):
             with lock:
                 return self._send(200, {
@@ -126,6 +131,11 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 if expires >= state["expiresAt"]:
                     state["token"], state["expiresAt"] = token, int(expires)
+                if body.get("wake"):
+                    # The page may still think it's connected after Spotify dropped it.
+                    state["wake"] += 1
+                    state["deviceId"] = None
+                    log("wake: the hub can't see the Stereo; reconnecting")
                 return self._send(200, {"deviceId": state["deviceId"]})
         if self.path == "/device" and self._local():
             body = self._json()
