@@ -70,6 +70,10 @@ final class PlaceMonitor {
     var homeLamp: Bool {
         didSet { UserDefaults.standard.set(homeLamp, forKey: "places.homeLamp") }
     }
+    /// Play the Jazz playlist on the living-room stereo 2 minutes after you get home.
+    var homeJazz: Bool {
+        didSet { UserDefaults.standard.set(homeJazz, forKey: "places.homeJazz") }
+    }
     /// Send the evening check-in when you get home.
     var homeCheckin: Bool {
         didSet {
@@ -84,6 +88,10 @@ final class PlaceMonitor {
 
     private static let monitorName = "places"
     private static let gymPromptsKey = "places.gymPrompts"
+    private static let homeAutomationKey = "places.homeAutomationAt"
+    /// GPS jitter at the edge of the circle can leave and re-enter; the lamp and music don't run again within this.
+    private static let homeCooldown: TimeInterval = 10 * 60
+    private static let jazzDelay: Duration = .seconds(120)
     private static let url = URL.applicationSupportDirectory.appending(path: "Places/places.json")
     static let defaultRadius: Double = 150
 
@@ -95,6 +103,7 @@ final class PlaceMonitor {
     init() {
         gymPrompts = UserDefaults.standard.object(forKey: Self.gymPromptsKey) as? Bool ?? true
         homeLamp = UserDefaults.standard.object(forKey: "places.homeLamp") as? Bool ?? true
+        homeJazz = UserDefaults.standard.object(forKey: "places.homeJazz") as? Bool ?? true
         homeCheckin = UserDefaults.standard.object(forKey: "places.homeCheckin") as? Bool ?? true
         guard !Demo.isOn, let data = try? Data(contentsOf: Self.url), let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         places = Dictionary(uniqueKeysWithValues: saved.places.compactMap { k, v in Kind(rawValue: k).map { ($0, v) } })
@@ -296,12 +305,18 @@ final class PlaceMonitor {
         GymPass.shared.code == nil ? "Start a workout?" : "Your pass is ready. Start a workout?"
     }
 
-    /// Home: William's room lamp on (through the hub, as the Home tab does) and the evening check-in.
+    /// Home: William's room lamp on right away (through the hub, as the Home tab does), the Jazz
+    /// playlist two minutes later, and the evening check-in. The lamp and music run once per
+    /// arrival, and not again within the cooldown.
     private func arrivedHome() {
+        let defaults = UserDefaults.standard
+        let last = defaults.object(forKey: Self.homeAutomationKey) as? Date
+        let cooledDown = last.map { Date.now.timeIntervalSince($0) > Self.homeCooldown } ?? true
+        if cooledDown, homeLamp || homeJazz { defaults.set(Date.now, forKey: Self.homeAutomationKey) }
         let task = UIApplication.shared.beginBackgroundTask(withName: "Arrived home")
         Task {
             defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
-            if homeLamp, let api = Self.api() {
+            if cooledDown, homeLamp, let api = Self.api() {
                 do {
                     let _: Empty? = try await api.run("setLight", [.string(WakeAlarm.lampEntity), .object(["on": .bool(true)])])
                 } catch {
@@ -309,6 +324,35 @@ final class PlaceMonitor {
                 }
             }
             if homeCheckin { await CheckinReminders.shared.arrivedHome() }
+        }
+        if cooledDown, homeJazz { playJazzSoon() }
+    }
+
+    /// Waits, then plays the Jazz playlist on the living-room stereo through the hub's Spotify
+    /// (the same call as Jarvis's "play X"). Skipped if you've gone out again by then. A
+    /// background activity session keeps the app running through the wait after a relaunch.
+    private func playJazzSoon() {
+        let activity = CLBackgroundActivitySession()
+        Task {
+            defer { activity.invalidate() }
+            try? await Task.sleep(for: Self.jazzDelay)
+            guard homeJazz, inside.contains(.home), let api = Self.api() else { return }
+            if let problem = await Self.playJazz(api) {
+                notify(category: Self.lampFailed, title: "Welcome home", body: "Couldn't play Jazz on the stereo: \(problem)")
+            }
+        }
+    }
+
+    /// Plays the Jazz playlist through the hub. Returns what went wrong, or nil.
+    private static func playJazz(_ api: APIClient) async -> String? {
+        struct Body: Encodable { let name: String; let arguments: String }
+        do {
+            let reply: VoiceToolReply = try await api.send(api.request(
+                "/api/mobile/voice/tool", method: "POST",
+                body: Body(name: "playMusic", arguments: #"{"query":"Jazz playlist"}"#), timeout: 60))
+            return reply.output.value["error"] as? String
+        } catch {
+            return error.localizedDescription
         }
     }
 
@@ -343,6 +387,10 @@ final class PlaceMonitor {
         case (.home, true):
             var result = "Lamp switch is off."
             if homeLamp { result = await testLamp() }
+            if homeJazz, let api = Self.api() {
+                let problem = await Self.playJazz(api)
+                result += problem.map { " Jazz didn't play: \($0)" } ?? " Jazz is playing (on arrival it starts 2 minutes later)."
+            }
             if homeCheckin {
                 await CheckinReminders.shared.sendTest(.home)
                 result += " Check-in arrives in 5 seconds."
