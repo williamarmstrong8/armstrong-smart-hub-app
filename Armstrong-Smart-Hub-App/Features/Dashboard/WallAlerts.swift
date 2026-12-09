@@ -112,7 +112,7 @@ struct WallPopup: View {
         ZStack(alignment: .topTrailing) {
             BrickLook.page.ignoresSafeArea()
             content
-                .frame(maxWidth: 640)
+                .frame(maxWidth: isWake ? 900 : 640)
                 .padding(40)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Button(action: onClose) {
@@ -129,6 +129,8 @@ struct WallPopup: View {
         // The wall tints with its ink, which is near white in dark mode; the hub's blue reads in both.
         .tint(Fit.action)
     }
+
+    private var isWake: Bool { if case .wake = alert { true } else { false } }
 
     private func headline(_ caps: String, _ title: String, _ note: String?) -> some View {
         VStack(spacing: 14) {
@@ -191,6 +193,7 @@ struct WallPopup: View {
                     onKeep()
                     Task { await alarm.cancel(home: home, api: session.api, toast: toast) }
                 }
+                .onAppear { alarm.resetPicker() }
                 .background(BrickLook.card, in: RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
             }
 

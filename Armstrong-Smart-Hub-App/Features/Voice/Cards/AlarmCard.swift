@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The wake-up Jarvis just set, big: the time, and when the lamp starts fading up. Or that it's
+/// The wake-up Jarvis just set, big: the time, and the second alarm if there is one. Or that it's
 /// off.
 struct AlarmCard: View {
     let data: AlarmCardData
@@ -34,9 +34,6 @@ struct AlarmCard: View {
     }
 
     private func note(_ time: Date) -> String {
-        let lamp = time.addingTimeInterval(-Double(WakeAlarm.rampMinutes) * 60)
-        var parts = ["Lamp fades up from \(lamp.formatted(date: .omitted, time: .shortened))"]
-        if data.secondAlarm { parts.append("second alarm \(WakeAlarm.followUpMinutes) min later") }
-        return parts.joined(separator: " · ")
+        data.secondAlarm ? "Second alarm \(WakeAlarm.followUpMinutes) min later" : "One alarm"
     }
 }

@@ -114,6 +114,25 @@ struct DashboardTab: View {
                 else { sleep.dim() }
             }
             .onChange(of: scenePhase) { _, phase in if phase == .active { sleep.wake() } }
+            // The alarm rings on the wall itself, over everything, until it's tapped. Jarvis is
+            // off the whole time (its mic took the audio from the alarm before, and "stop" must
+            // not be something it can do), and comes back once the alarm is tapped off.
+            .overlay {
+                if wake.ringing != nil {
+                    AlarmRingingView { wake.stopRinging() }
+                        .transition(.opacity)
+                }
+            }
+            .animation(.smooth(duration: 0.4), value: wake.ringing)
+            .task(id: wake.scheduled) { await wake.watch() }
+            .onChange(of: wake.ringing != nil) { _, ringing in
+                if ringing {
+                    voice.stop()
+                    sleep.wake()
+                } else {
+                    Task { await voice.start(api: session.api) }
+                }
+            }
             // Asleep after bedtime, "Hey Jarvis" does nothing until the wall wakes in the morning.
             .onChange(of: sleep.asleep) { _, asleep in voice.sleeping = asleep }
             // Home polls on its own; restarted whenever the app comes back to the front.
@@ -171,6 +190,8 @@ struct DashboardTab: View {
                     case "setMusicVolume":
                         return await setMusicVolume(arguments)
                     case "cancelWakeAlarm":
+                        // Only a tap stops a ringing alarm.
+                        if wake.ringing != nil { return (["error": "The alarm is ringing; only a tap on the screen stops it."], nil) }
                         await wake.cancel(home: home, api: session.api, toast: Toast())
                         return (["ok": wake.scheduled == nil], .alarm(AlarmCardData(time: nil, secondAlarm: false)))
                     default: return nil
@@ -344,8 +365,6 @@ struct DashboardTab: View {
             return (["error": toast.message ?? "Couldn't set the alarm. Alarms may be turned off for this app in Settings."], nil)
         }
         var output: [String: Any] = ["ok": true, "alarm": date.formatted(date: .omitted, time: .shortened), "secondAlarm": wake.followUpScheduled]
-        // The alarm is set even if the lamp couldn't be scheduled; say so.
-        if toast.isError, let message = toast.message { output["note"] = message }
         return (output, .alarm(AlarmCardData(time: date, secondAlarm: wake.followUpScheduled)))
     }
 
