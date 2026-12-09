@@ -209,7 +209,8 @@ class Handler(BaseHTTPRequestHandler):
         d.mkdir(parents=True)
         for kind, raw in parts.items():
             (d / FILES[kind]).write_bytes(raw)
-        (d / "card.json").write_text(json.dumps({"created": now, "hidden": False}))
+        label = str(body.get("label") or "").strip()[:60]   # what the strip says, as typed
+        (d / "card.json").write_text(json.dumps({"created": now, "hidden": False, "label": label}))
         return self.send(201, {"id": cid})
 
 

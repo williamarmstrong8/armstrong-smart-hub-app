@@ -3,20 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#161412">
+<meta name="theme-color" content="#5a3d24">
 <title>Sign the wall</title>
 <style>
   :root {
-    --bg: #161412; --ink: #f6f3ec; --muted: rgba(246,243,236,.58); --accent: #f2c14e;
+    --ink: #fffaf2; --muted: rgba(255,250,242,.78);
+    --hand: "Bradley Hand", "Noteworthy", "Segoe Print", "Segoe Script", "Comic Neue", cursive;
     --cardW: min(84vw, 50vh);
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
-    font: 17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-  body { background: radial-gradient(120% 70% at 50% 38%, #2a2622 0%, #161412 62%, #0e0d0c 100%);
+  /* Nothing on this page is text to select: long presses would otherwise select, show the
+     callout menu or the magnifier while someone is drawing their note. */
+  html, body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+  img { pointer-events: none; -webkit-user-drag: none; }
+  html, body { margin: 0; height: 100%; color: var(--ink); overflow: hidden;
+    font: 17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { background: linear-gradient(rgba(30,18,8,.55), rgba(30,18,8,0) 22%, rgba(30,18,8,0) 70%, rgba(30,18,8,.6)),
+      url(/static/cork.jpg) center / cover #a8784a;
     display: flex; flex-direction: column; align-items: center;
     padding: max(14px, env(safe-area-inset-top)) 18px max(16px, env(safe-area-inset-bottom)); }
-  header { text-align: center; min-height: 64px; }
+  header { text-align: center; min-height: 64px; text-shadow: 0 1px 6px rgba(0,0,0,.45); }
   h1 { margin: 6px 0 2px; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
   header p { margin: 0; color: var(--muted); font-size: 15px; }
 
@@ -26,15 +32,19 @@
   /* ---- the Polaroid ---- */
   .pol { position: relative; width: var(--cardW); transition: transform .7s cubic-bezier(.2,.8,.2,1), opacity .6s; }
   .pol::before { content: ""; display: block; padding-top: 121.5909%; }  /* 1284 / 1056 */
+  .pin { position: absolute; left: 50%; top: -2.2%; width: 7%; aspect-ratio: 1; transform: translateX(-50%); z-index: 3;
+    border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff8a80, #d32f2f 55%, #8e1b1b);
+    box-shadow: 0 3px 4px rgba(0,0,0,.45); transition: opacity .3s; }
+  .pol.flipped .pin { opacity: 0; }
   .flip { position: absolute; inset: 0; transform-style: preserve-3d; -webkit-transform-style: preserve-3d;
     transition: transform .9s cubic-bezier(.3,.7,.2,1); }
   .pol.flipped .flip { transform: rotateY(180deg); }
   .face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden;
-    border-radius: 1.3%; box-shadow: 0 18px 40px rgba(0,0,0,.55), 0 3px 8px rgba(0,0,0,.4); }
+    border-radius: 1.3%; box-shadow: 0 18px 36px rgba(40,22,8,.55), 0 3px 8px rgba(40,22,8,.4); }
   .back { transform: rotateY(180deg); }
-  .face > img.frame, .face > canvas.full { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .face > img.frame { position: absolute; inset: 0; width: 100%; height: 100%; }
   .window { position: absolute; left: 5.1136%; top: 5.6075%; width: 89.7727%; height: 73.8318%;
-    background: #23211f; overflow: hidden; }
+    background: #2a2622; overflow: hidden; }
   .window img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .window img.develop { animation: develop 5.5s ease-out forwards; }
   @keyframes develop {
@@ -45,14 +55,20 @@
   .camera { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px;
     align-items: center; justify-content: center; color: rgba(246,243,236,.55); font-size: 15px; }
   .camera svg { width: 22%; opacity: .7; }
-  .strip { position: absolute; left: 0; top: 79.4393%; width: 100%; height: 20.5607%; }
-  .strip canvas, .notepad { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
-  .hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    pointer-events: none; transition: opacity .3s; font-style: italic; }
-  .strip .hint { color: rgba(40,36,30,.35); font-size: 17px; }
-  .strip.live::after { content: ""; position: absolute; left: 7%; right: 7%; bottom: 26%;
+
+  /* The strip: what's typed shows in handwriting, slightly askew, exactly as it will be saved. */
+  .strip { position: absolute; left: 0; top: 79.4393%; width: 100%; height: 20.5607%; z-index: 2; }
+  .strip input { position: absolute; left: 6%; right: 6%; top: 8%; bottom: 8%; width: 88%; border: 0; outline: 0;
+    background: transparent; text-align: center; font-family: var(--hand); font-weight: 700; color: #1d1a1f;
+    transform: rotate(-1.5deg); -webkit-user-select: text; user-select: text; padding: 0; caret-color: #1d1a1f; }
+  .strip input::placeholder { color: rgba(40,36,30,.32); font-weight: 400; font-style: italic; }
+  .strip input:disabled { -webkit-text-fill-color: #1d1a1f; opacity: 1; }
+  .strip.live::after { content: ""; position: absolute; left: 9%; right: 9%; bottom: 22%;
     border-bottom: 1.5px dashed rgba(40,36,30,.25); pointer-events: none; }
-  .back .hint { color: rgba(230,232,236,.3); font-size: 18px; }
+
+  .notepad { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    pointer-events: none; transition: opacity .3s; font-family: var(--hand); font-size: 22px; color: rgba(230,232,236,.32); }
   .hint.gone { opacity: 0; }
 
   /* ---- controls ---- */
@@ -61,22 +77,23 @@
   button { font: inherit; border: 0; border-radius: 999px; padding: 15px 22px; cursor: pointer;
     transition: transform .12s, opacity .2s, background .2s; }
   button:active { transform: scale(.97); }
-  button:disabled { opacity: .35; }
-  .primary { background: var(--ink); color: #1a1714; font-weight: 650; font-size: 18px; width: 100%; }
-  .ghost { background: rgba(246,243,236,.1); color: var(--ink); font-size: 15px; padding: 11px 16px; }
-  .link { background: none; color: var(--muted); font-size: 15px; padding: 8px; }
+  button:disabled { opacity: .4; }
+  .primary { background: #fffaf2; color: #2b1b0e; font-weight: 650; font-size: 18px; width: 100%;
+    box-shadow: 0 6px 18px rgba(40,22,8,.35); }
+  .ghost { background: rgba(30,18,8,.55); color: var(--ink); font-size: 15px; padding: 11px 16px; }
+  .link { background: none; color: var(--ink); font-size: 15px; padding: 8px; text-shadow: 0 1px 4px rgba(0,0,0,.5); }
   .inks { display: flex; gap: 12px; }
   .ink { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid transparent;
     box-shadow: inset 0 0 0 2px rgba(0,0,0,.35); }
   .ink.on { border-color: var(--ink); }
   .hidden { display: none !important; }
   .toast { position: fixed; left: 50%; top: max(18px, env(safe-area-inset-top)); transform: translate(-50%, -140%);
-    background: #b3261e; color: #fff; padding: 11px 18px; border-radius: 14px; font-size: 15px;
-    transition: transform .35s, opacity .35s; z-index: 9; max-width: 90vw; text-align: center; opacity: 0; }
+    background: #b3261e; color: #fff; padding: 11px 18px; border-radius: 14px; font-size: 15px; opacity: 0;
+    transition: transform .35s, opacity .35s; z-index: 9; max-width: 90vw; text-align: center; }
   .toast.show { transform: translate(-50%, 0); opacity: 1; }
   .pol.away { transform: translateY(-115vh) rotate(-8deg); }
-  .spin { display: inline-block; width: 16px; height: 16px; border: 2.5px solid rgba(26,23,20,.25);
-    border-top-color: #1a1714; border-radius: 50%; animation: r .8s linear infinite; vertical-align: -3px; margin-right: 8px; }
+  .spin { display: inline-block; width: 16px; height: 16px; border: 2.5px solid rgba(43,27,14,.25);
+    border-top-color: #2b1b0e; border-radius: 50%; animation: r .8s linear infinite; vertical-align: -3px; margin-right: 8px; }
   @keyframes r { to { transform: rotate(360deg); } }
   input[type=file] { display: none; }
 </style>
@@ -84,11 +101,12 @@
 <body>
 <header>
   <h1 id="title">Sign the wall</h1>
-  <p id="sub">Take a photo, sign it, leave a note. It goes up on the TV.</p>
+  <p id="sub">Take a photo, write your name, leave a note. It goes up on the TV.</p>
 </header>
 
 <div class="stage">
   <div class="pol" id="pol">
+    <div class="pin"></div>
     <div class="flip">
       <div class="face front">
         <div class="window" id="window">
@@ -99,35 +117,28 @@
         </div>
         <img class="frame" src="/static/front.png" alt="">
         <div class="strip" id="strip">
-          <canvas id="nameCanvas"></canvas>
-          <div class="hint hidden" id="nameHint">Sign your name here</div>
+          <input id="label" maxlength="32" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next"
+                 placeholder="Your name, or the occasion" disabled>
         </div>
       </div>
       <div class="face back">
         <img class="frame" src="/static/back.png" alt="">
         <canvas class="notepad" id="noteCanvas"></canvas>
-        <div class="hint" id="noteHint">Write a note</div>
+        <div class="hint" id="noteHint">Leave a note…</div>
       </div>
     </div>
   </div>
 </div>
 
 <footer>
-  <!-- start -->
   <div id="stepStart">
     <button class="primary" id="takeBtn">Take a selfie</button>
     <div class="row"><button class="link" id="pickBtn">or choose a photo</button></div>
   </div>
-  <!-- sign -->
-  <div id="stepSign" class="hidden">
-    <div class="row" style="margin-bottom:10px">
-      <button class="ghost" id="nameUndo">Undo</button>
-      <button class="ghost" id="nameClear">Clear</button>
-      <button class="ghost" id="retake">New photo</button>
-    </div>
+  <div id="stepName" class="hidden">
+    <div class="row" style="margin-bottom:10px"><button class="ghost" id="retake">New photo</button></div>
     <button class="primary" id="toNote" disabled>Next: a note on the back</button>
   </div>
-  <!-- note -->
   <div id="stepNote" class="hidden">
     <div class="row" style="margin-bottom:10px">
       <div class="inks" id="inks"></div>
@@ -136,7 +147,6 @@
     </div>
     <button class="primary" id="send">Pin it to the wall</button>
   </div>
-  <!-- done -->
   <div id="stepDone" class="hidden">
     <button class="primary" id="again">Add someone else</button>
   </div>
@@ -149,9 +159,10 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const pol = $("pol");
+  const pol = $("pol"), label = $("label");
+  const HAND = getComputedStyle(document.documentElement).getPropertyValue("--hand").trim();
 
-  // ---------- a finger-drawing pad ----------
+  // ---------- the note: a finger-drawing pad ----------
   // Strokes are kept as points so Undo can redraw. Width thins a little as the finger speeds up,
   // like a felt pen, and points are joined with curves through their midpoints.
   class Pad {
@@ -161,7 +172,9 @@
       this.g.lineCap = "round"; this.g.lineJoin = "round";
       canvas.addEventListener("pointerdown", (e) => this.down(e));
       canvas.addEventListener("pointermove", (e) => this.move(e));
-      ["pointerup", "pointercancel", "pointerleave"].forEach((t) => canvas.addEventListener(t, () => this.up()));
+      ["pointerup", "pointercancel"].forEach((t) => canvas.addEventListener(t, () => this.up()));
+      // iOS starts selection / the magnifier from touch events, not pointer events: stop them here.
+      for (const t of ["touchstart", "touchmove", "touchend"]) canvas.addEventListener(t, (e) => e.preventDefault(), { passive: false });
     }
     pt(e) {
       const r = this.c.getBoundingClientRect();
@@ -180,7 +193,7 @@
       const pts = this.cur.pts, last = pts[pts.length - 1], p = this.pt(e);
       const d = Math.hypot(p.x - last.x, p.y - last.y);
       if (d < this.o.width * 0.15) return;
-      const v = d / Math.max(1, p.t - last.t);              // canvas px per ms
+      const v = d / Math.max(1, p.t - last.t);
       const target = this.o.width * Math.max(0.55, Math.min(1.15, 1.25 - v * 0.09));
       p.w = last.w + (target - last.w) * 0.35;
       pts.push(p); this.seg(pts, pts.length - 1, this.cur.color);
@@ -204,40 +217,65 @@
     png() { return this.c.toDataURL("image/png"); }
   }
 
-  // The strip is 1056 x 264 in card pixels and the back is the whole 1056 x 1284 card;
-  // both are drawn at 1.5x so the ink stays crisp when the TV shows a card full screen.
-  const namePad = new Pad($("nameCanvas"), 1584, 396, {
-    color: "rgba(22,20,24,.93)", width: 13,
-    onChange: () => { $("nameHint").classList.toggle("gone", !namePad.empty); $("toNote").disabled = namePad.empty; }
-  });
+  // The back is the whole 1056 x 1284 card, drawn at 1.5x so the ink stays crisp full screen on the TV.
   const notePad = new Pad($("noteCanvas"), 1584, 1926, {
     color: "#e4e7ec", width: 11,
     onChange: () => $("noteHint").classList.toggle("gone", !notePad.empty)
   });
 
   const INKS = [["#e4e7ec", "Silver"], ["#efc861", "Gold"], ["#ff9bb5", "Pink"], ["#93d2ee", "Blue"]];
-  for (const [color, label] of INKS) {
+  for (const [color, name] of INKS) {
     const b = document.createElement("button");
-    b.className = "ink" + (color === notePad.o.color ? " on" : ""); b.style.background = color; b.ariaLabel = label;
+    b.className = "ink" + (color === notePad.o.color ? " on" : ""); b.style.background = color; b.ariaLabel = name;
     b.onclick = () => { notePad.o.color = color; document.querySelectorAll(".ink").forEach((x) => x.classList.toggle("on", x === b)); };
     $("inks").appendChild(b);
   }
 
+  // ---------- the name, in handwriting ----------
+  // The strip is 1056 x 264 card pixels; the saved image is 1.5x that. Text shrinks to fit.
+  const STRIP_W = 1584, STRIP_H = 396;
+  function fitSize(text, maxW, maxSize) {
+    const g = document.createElement("canvas").getContext("2d");
+    let size = maxSize;
+    g.font = `700 ${size}px ${HAND}`;
+    const w = g.measureText(text || "M").width;
+    if (w > maxW) size = Math.max(maxSize * 0.38, size * maxW / w);
+    return size;
+  }
+  function sizeLabel() {
+    const r = label.getBoundingClientRect();
+    label.style.fontSize = fitSize(label.value || label.placeholder, r.width * 0.96, r.height * 0.78) + "px";
+    $("toNote").disabled = !label.value.trim();
+  }
+  function labelPng() {
+    const c = document.createElement("canvas"); c.width = STRIP_W; c.height = STRIP_H;
+    const g = c.getContext("2d"), text = label.value.trim();
+    const size = fitSize(text, STRIP_W * 0.84, STRIP_H * 0.56);
+    g.translate(STRIP_W / 2, STRIP_H / 2); g.rotate(-1.5 * Math.PI / 180);
+    g.font = `700 ${size}px ${HAND}`; g.fillStyle = "rgba(29,26,31,.94)";
+    g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 0, 0);
+    return c.toDataURL("image/png");
+  }
+  label.addEventListener("input", sizeLabel);
+  label.addEventListener("keydown", (e) => { if (e.key === "Enter" && label.value.trim()) { label.blur(); step("Note"); } });
+  window.addEventListener("resize", sizeLabel);
+
   // ---------- steps ----------
   let photo = null, thumb = null;
   function step(name) {
-    for (const s of ["Start", "Sign", "Note", "Done"]) $("step" + s).classList.toggle("hidden", s !== name);
-    namePad.enabled = name === "Sign"; notePad.enabled = name === "Note";
-    $("strip").classList.toggle("live", name === "Sign");
-    $("nameHint").classList.toggle("hidden", name !== "Sign" && namePad.empty);
+    for (const s of ["Start", "Name", "Note", "Done"]) $("step" + s).classList.toggle("hidden", s !== name);
+    notePad.enabled = name === "Note";
+    label.disabled = name !== "Name";
+    $("strip").classList.toggle("live", name === "Name");
     pol.classList.toggle("flipped", name === "Note");
     const text = {
-      Start: ["Sign the wall", "Take a photo, sign it, leave a note. It goes up on the TV."],
-      Sign: ["Sign your name", "Use your finger on the white strip, like a real Polaroid."],
-      Note: ["Leave a note", "On the back. Say hi, draw something, or skip it."],
+      Start: ["Sign the wall", "Take a photo, write your name, leave a note. It goes up on the TV."],
+      Name: ["Write on the Polaroid", "Your name, or what the night was. Tap the white strip."],
+      Note: ["Leave a note", "On the back, with your finger. Say hi, draw something, or skip it."],
       Done: ["You're on the wall!", "Look at the TV."],
     }[name];
     $("title").textContent = text[0]; $("sub").textContent = text[1];
+    if (name === "Name") { sizeLabel(); setTimeout(() => label.focus(), 350); }
   }
 
   function toast(msg) {
@@ -263,7 +301,7 @@
       URL.revokeObjectURL(url);
       const shown = new Image(); shown.src = photo; shown.className = "develop"; shown.alt = "";
       const win = $("window"); win.querySelector("img")?.remove(); $("camera").classList.add("hidden"); win.appendChild(shown);
-      step("Sign");
+      step("Name");
     };
     img.onerror = () => toast("Couldn't open that photo. Try another one.");
     img.src = url;
@@ -274,28 +312,25 @@
   $("retake").onclick = () => $("selfie").click();
   $("selfie").onchange = (e) => { usePhoto(e.target.files[0]); e.target.value = ""; };
   $("library").onchange = (e) => { usePhoto(e.target.files[0]); e.target.value = ""; };
-  $("nameUndo").onclick = () => namePad.undo();
-  $("nameClear").onclick = () => namePad.clear();
   $("noteUndo").onclick = () => notePad.undo();
-  $("toNote").onclick = () => step("Note");
-  $("flipFront").onclick = () => step("Sign");
+  $("toNote").onclick = () => { label.blur(); step("Note"); };
+  $("flipFront").onclick = () => step("Name");
 
   $("send").onclick = async () => {
     const btn = $("send"); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Pinning…';
     try {
-      const body = { photo, thumb, name: namePad.png(), note: notePad.empty ? null : notePad.png() };
+      const body = { photo, thumb, name: labelPng(), label: label.value.trim(), note: notePad.empty ? null : notePad.png() };
       const r = await fetch("/api/cards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Something went wrong");
-      pol.classList.remove("flipped");
-      setTimeout(() => pol.classList.add("away"), 650);
       step("Done");
+      setTimeout(() => pol.classList.add("away"), 650);
     } catch (e) {
       toast(e.message === "Failed to fetch" ? "Couldn't reach the wall. Are you on the home Wi-Fi?" : e.message);
     } finally { btn.disabled = false; btn.textContent = "Pin it to the wall"; }
   };
 
   $("again").onclick = () => {
-    namePad.clear(); notePad.clear(); photo = thumb = null;
+    notePad.clear(); label.value = ""; photo = thumb = null;
     $("window").querySelector("img")?.remove(); $("camera").classList.remove("hidden");
     pol.style.transition = "none"; pol.classList.remove("away"); pol.style.opacity = "0";
     requestAnimationFrame(() => { pol.style.transition = ""; pol.style.opacity = "1"; });
