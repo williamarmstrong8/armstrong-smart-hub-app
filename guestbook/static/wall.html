@@ -293,7 +293,7 @@
       const list = (await r.json()).cards;
       $("offline").style.display = "none";
       const ids = list.map((c) => c.id).join();
-      if (ids === cards.map((c) => c.id).join()) return;
+      if (seen && ids === cards.map((c) => c.id).join()) return;
       const fresh = seen ? list.filter((c) => !seen.has(c.id)) : [];
       seen = new Set(list.map((c) => c.id));
       const prevId = cards[focus] && cards[focus].id;
