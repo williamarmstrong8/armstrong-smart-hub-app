@@ -6,7 +6,7 @@ import Foundation
 /// "main room" is the Copper Lights and the living room lamp together.
 nonisolated struct LightCommand: Equatable, Sendable {
     enum Action: Equatable, Sendable { case off, on, down, up, level(Int), color([Int]), kelvin(Int) }
-    enum Room: Equatable, Sendable { case williams, main }
+    enum Room: Equatable, Sendable { case williams, main, all }
     let action: Action
     let room: Room
 
@@ -19,13 +19,25 @@ nonisolated struct LightCommand: Equatable, Sendable {
         for lead in ["hey jarvis ", "jarvis ", "okay ", "ok ", "please ", "can you ", "could you "] where t.hasPrefix(lead) {
             t.removeFirst(lead.count)
         }
-        for tail in [" please", " jarvis", " thanks", " thank you"] where t.hasSuffix(tail) {
-            t.removeLast(tail.count)
+        // Filler at either end doesn't change the command ("and turn the main room lights on now").
+        for _ in 0..<2 {
+            for tail in [" please", " jarvis", " thanks", " thank you", " now", " right now", " for me", " as well", " too", " again"] where t.hasSuffix(tail) {
+                t.removeLast(tail.count)
+            }
         }
         t = t.trimmingCharacters(in: .whitespaces)
+        for lead in ["and ", "also ", "now ", "go ahead and ", "jarvis "] where t.hasPrefix(lead) {
+            t.removeFirst(lead.count)
+        }
+        // "Turn the lights off in the main room" is "turn main room lights off".
+        for phrase in [" in the main room", " in main room"] where t.contains(phrase) {
+            t = t.replacingOccurrences(of: phrase, with: "")
+            t = t.replacingOccurrences(of: "\\b(the |my )?(lights?|lamps?)\\b", with: "main room lights", options: .regularExpression)
+        }
 
         let bit = "( (a )?(bit|little|little bit|touch|notch|some))?"
         let rooms: [(Room, String)] = [
+            (.all, "(all (of )?(the |my )?lights?|every light|all lights?)( in the (house|apartment))?"),
             (.main, "(the |my )?main room( lights?| lamps?)?"),
             (.williams, "(my |the |william s |williams )?(room )?(lights?|lamp)"),
         ]

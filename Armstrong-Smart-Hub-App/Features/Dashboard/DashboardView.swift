@@ -405,14 +405,21 @@ struct DashboardTab: View {
     private func lights(_ command: LightCommand) async {
         let api = session.api
         let toast = Toast()
-        // Decide from what Home Assistant says now, not the last poll (up to 8 s old, or an
-        // unconfirmed change still shown): "turn it off" on a stale "off" did nothing.
-        await home.refresh(api: api)
-        func named(_ word: String) -> HAEntity? { home.entities.first { $0.name.lowercased().contains(word) } }
+        // On and off are set outright (plugs too), so they go at once from what's on screen.
+        // Brighter/dimmer works from the current level, so those ask Home Assistant first.
+        switch command.action {
+        case .down, .up: await home.refresh(api: api)
+        default: if home.entities.isEmpty { await home.refresh(api: api) }
+        }
         let lamp = home.entity(WakeAlarm.lampEntity)
-        let living = home.entity("light.living_room") ?? named("living room")
-        let copper = named("copper")
-        let targets: [HAEntity] = command.room == .williams ? [lamp].compactMap { $0 } : [copper, living].compactMap { $0 }
+        let living = home.entity("light.living_room_lamp") ?? home.entities.first { $0.id.hasPrefix("light.") && $0.name.lowercased().contains("living room") }
+        // The Copper Lights plug: by id, never by "copper", which also finds its indicator LED.
+        let copper = home.entity("switch.a_c") ?? home.entities.first { $0.name.lowercased() == "copper lights" }
+        let targets: [HAEntity] = switch command.room {
+        case .williams: [lamp].compactMap { $0 }
+        case .main: [copper, living].compactMap { $0 }
+        case .all: [copper, living, lamp].compactMap { $0 }
+        }
         // Nothing was said, so a failure has to show on the wall.
         defer {
             if targets.isEmpty { voice.musicNotice = home.loadError ?? "Can't see the lights right now." }
@@ -420,14 +427,12 @@ struct DashboardTab: View {
         }
         for e in targets {
             switch command.action {
-            // A light is set on or off outright, so a wrong idea of its state can't flip it the
-            // other way. The plug only toggles.
+            // Set on or off outright, light or plug, so a wrong idea of its state can't flip it
+            // the other way.
             case .off:
-                if e.control == .light { await home.setLight(e, .init(on: false), api: api, toast: toast) }
-                else if e.isOn { await home.toggle(e, api: api, toast: toast) }
+                await home.setLight(e, .init(on: false), api: api, toast: toast)
             case .on:
-                if e.control == .light { await home.setLight(e, .init(on: true), api: api, toast: toast) }
-                else if !e.isOn { await home.toggle(e, api: api, toast: toast) }
+                await home.setLight(e, .init(on: true), api: api, toast: toast)
             case .down, .up:
                 // Only real lights dim; the Copper Lights plug has no brightness.
                 guard e.control == .light else { continue }
@@ -436,13 +441,13 @@ struct DashboardTab: View {
                 await home.setLight(e, .init(on: true, brightnessPct: next), api: api, toast: toast)
             case .level(let pct):
                 if e.control == .light { await home.setLight(e, .init(on: true, brightnessPct: pct), api: api, toast: toast) }
-                else if !e.isOn { await home.toggle(e, api: api, toast: toast) }
+                else { await home.setLight(e, .init(on: true), api: api, toast: toast) }
             case .color(let rgb):
                 if e.control == .light { await home.setLight(e, .init(on: true, rgb: rgb), api: api, toast: toast) }
-                else if !e.isOn { await home.toggle(e, api: api, toast: toast) }
+                else { await home.setLight(e, .init(on: true), api: api, toast: toast) }
             case .kelvin(let k):
                 if e.control == .light { await home.setLight(e, .init(on: true, kelvin: k), api: api, toast: toast) }
-                else if !e.isOn { await home.toggle(e, api: api, toast: toast) }
+                else { await home.setLight(e, .init(on: true), api: api, toast: toast) }
             }
         }
     }
