@@ -159,6 +159,15 @@ struct DashboardTab: View {
                 }
                 // "Open the record player": the wall becomes the song until told to close.
                 voice.onPlayer = { shown in music.setPlayer(shown) }
+                voice.onStartPlayer = {
+                    music.setPlayer(true)
+                    guard music.playing?.isPlaying != true else { return }
+                    Task {
+                        let toast = Toast()
+                        await music.control("play", api: session.api, toast: toast)
+                        if toast.isError, let message = toast.message { voice.musicNotice = message }
+                    }
+                }
                 voice.onLights = { command in Task { await lights(command) } }
                 // "Close that": Jarvis closes its own card; this closes what's under it.
                 voice.onDismiss = { what in

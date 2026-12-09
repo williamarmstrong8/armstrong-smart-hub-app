@@ -74,6 +74,8 @@ final class VoiceAgent {
 
     /// "Open the record player" (true) / "close the player" (false): the wall's full-screen player.
     var onPlayer: ((Bool) -> Void)?
+    /// "Start the record player": open it, and play the music if it's stopped.
+    var onStartPlayer: (() -> Void)?
     /// A plain light command: the wall changes the lights itself, with no model and no answer.
     var onLights: ((LightCommand) -> Void)?
     /// "Close that" with no card of Jarvis's up: the wall closes what's in front of it.
@@ -133,6 +135,8 @@ final class VoiceAgent {
     private var turnAnswered = false
     /// A tool that changes something ran in this conversation (a timer, an event, a to-do).
     private var actedThisConversation = false
+    /// playMusic or playMyMusic was called in this turn.
+    private var musicAskedThisTurn = false
 
     /// How long it keeps listening after Jarvis finishes speaking. Starting to talk in that
     /// window keeps the conversation going.
@@ -432,6 +436,7 @@ final class VoiceAgent {
     private func beginTurn() {
         turn += 1
         turnAnswered = false
+        musicAskedThisTurn = false
         toolViewThisTurn = false
         responseHadCalls = false
         responseFinished = false
@@ -548,7 +553,7 @@ final class VoiceAgent {
     /// Calls that wait for the transcript first: if it was a plain command the wall runs itself
     /// ("open the record player", "pause"), the model's guess at it is dropped. playMusic is
     /// here because "start the record player" otherwise reached Spotify as a search.
-    private static let musicTools: Set<String> = ["playMusic", "controlMusic", "setMusicVolume", "setLights"]
+    private static let musicTools: Set<String> = ["playMusic", "controlMusic", "setMusicVolume", "setLights", "openPlayer"]
 
     /// A plain music command, done straight away on the iPad: Spotify through the Pi's hub,
     /// the level through the stereo's socket.
@@ -578,6 +583,7 @@ final class VoiceAgent {
         case .volume(let n): await level("music=\(n)")
         case .showPlayer: onPlayer?(true)
         case .hidePlayer: onPlayer?(false)
+        case .startPlayer: onStartPlayer?()
         }
     }
 
@@ -585,6 +591,7 @@ final class VoiceAgent {
     var musicNotice: String?
 
     private func call(_ name: String, callId: String, arguments: String) {
+        if name == "playMusic" || name == "playMyMusic" { musicAskedThisTurn = true }
         if !name.hasPrefix("show"), !["findTitle", "nowPlaying", "recall", "appChangeStatus", "closeScreen"].contains(name) {
             actedThisConversation = true
         }
@@ -612,6 +619,13 @@ final class VoiceAgent {
                 output = refusal
             } else if name == "closeScreen" {
                 output = closeScreen(arguments)
+            } else if name == "openPlayer" {
+                // The record player is the wall's own: Jarvis asks, the wall opens it.
+                struct Args: Decodable { let play: Bool? }
+                let play = (try? JSONDecoder().decode(Args.self, from: Data(arguments.utf8)))?.play ?? false
+                // With a song asked for this turn, that's what plays: no resuming the old one first.
+                if play, !musicAskedThisTurn { onStartPlayer?() } else { onPlayer?(true) }
+                output = JSONObject(["ok": true]).jsonString
             } else if let local = await localTool?(name, arguments) {
                 if let v = local.view {
                     toolViewThisTurn = true

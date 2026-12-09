@@ -9,6 +9,8 @@ nonisolated enum MusicCommand: Equatable, Sendable {
     case volumeUp, volumeDown
     case volume(Int)
     case showPlayer, hidePlayer
+    /// "Start the record player": the player, and the music too if it's stopped.
+    case startPlayer
 
     static func parse(_ transcript: String) -> MusicCommand? {
         var t = transcript.lowercased()
@@ -20,10 +22,16 @@ nonisolated enum MusicCommand: Equatable, Sendable {
         for lead in ["hey jarvis ", "jarvis ", "okay ", "ok ", "please ", "can you ", "could you "] where t.hasPrefix(lead) {
             t.removeFirst(lead.count)
         }
-        for tail in [" please", " jarvis", " thanks", " thank you"] where t.hasSuffix(tail) {
-            t.removeLast(tail.count)
+        // Filler on the end doesn't change it either ("start the record player as well").
+        for _ in 0..<2 {
+            for tail in [" please", " jarvis", " thanks", " thank you", " as well", " too", " now", " for me", " right now"] where t.hasSuffix(tail) {
+                t.removeLast(tail.count)
+            }
         }
         t = t.trimmingCharacters(in: .whitespaces)
+        for lead in ["and ", "also ", "now "] where t.hasPrefix(lead) {
+            t.removeFirst(lead.count)
+        }
 
         func any(_ patterns: [String]) -> Bool {
             patterns.contains { t.range(of: "^(\($0))$", options: .regularExpression) != nil }
@@ -38,7 +46,10 @@ nonisolated enum MusicCommand: Equatable, Sendable {
         let surface = "(music|record|vinyl|turntable|jukebox|spotify|now playing|what s (playing|on)|album|player|song)"
         let opener = "(open|show|show me|bring up|pull up|put up|launch|go to|switch to|display|full ?screen)"
         let closer = "(close|hide|exit|dismiss|get rid of|put away|minimi[sz]e|back out of)"
-        if any(["\(opener)( up)?( the| my| a)? .*\(surface).*", "start (the )?(record player|turntable|jukebox)",
+        // "Start", "turn on", "fire up", "put on" the record player: open it, and play if it's stopped.
+        if any(["(start|turn on|fire up|spin up|put on|crank up|get)( up)?( the| my| a)? (record player|turntable|jukebox|vinyl( player)?|record)( up| going| on)?",
+                "(start|turn on|fire up)( the| my)? (music|record) player( up| going)?"]) { return .startPlayer }
+        if any(["\(opener)( up)?( the| my| a)? .*\(surface).*",
                 "(the )?(record|music) player", "now playing", "album (art|view|mode)"]) { return .showPlayer }
         if any(["\(closer)( the| my)? .*(player|view|screen|mode|album|now playing|spotify|record|vinyl|music|turntable|jukebox).*",
                 "close( it| that| this)?", "exit", "go home", "(go )?back to (the )?(wall|dashboard|home( screen)?)",
