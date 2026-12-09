@@ -4,7 +4,7 @@
 <body>
 <pre id="log"></pre>
 <script>
-// The "Stereo" Spotify Connect speaker: Spotify's own Web Playback SDK running in
+// The "William's Room Speaker" Spotify Connect speaker: Spotify's own Web Playback SDK running in
 // headless Chromium on the audio Pi. The hub pushes access tokens to server.py;
 // this page reads the newest one from it and tells it when Spotify is ready.
 const log = (m) => {
@@ -72,7 +72,7 @@ window.onSpotifyWebPlaybackSDKReady = async () => {
   await freshToken();
   started = true;
   const player = new Spotify.Player({
-    name: "Stereo",
+    name: "William's Room Speaker",
     getOAuthToken: (cb) => { freshToken().then(cb); },
     volume: 0.25, // starts quiet; the hub also sets 25% whenever music moves here
   });

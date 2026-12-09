@@ -19,7 +19,7 @@ struct PiDetailView: View {
                     if main.audio != nil {
                         Picker("Pi", selection: $showAudio) {
                             Text("Pi 5 · Server").tag(false)
-                            Text("Pi 4 · Stereo").tag(true)
+                            Text("Pi 4 · Speaker").tag(true)
                         }
                         .pickerStyle(.segmented)
                     }

@@ -194,7 +194,7 @@ struct PiStatus: Decodable, Equatable, Sendable {
     let available: Bool
     let reason: String?
     let host: String?
-    /// "Pi 5 · Server", "Pi 4 · Stereo".
+    /// "Pi 5 · Server", "Pi 4 · Speaker".
     let name: String?
     /// "Raspberry Pi 5 Model B Rev 1.0".
     let model: String?
@@ -244,7 +244,7 @@ struct PiStatus: Decodable, Equatable, Sendable {
     /// Pi 4 (stereo) or Pi 5 (server), from the model, else the name.
     var isPi4: Bool { (model ?? name ?? "").contains("Pi 4") || (host ?? "").hasSuffix("pi-4") }
     var boardImage: String { isPi4 ? "Pi4Board" : "Pi5Board" }
-    var title: String { name ?? (isPi4 ? "Pi 4 · Stereo" : "Pi 5 · Server") }
+    var title: String { name ?? (isPi4 ? "Pi 4 · Speaker" : "Pi 5 · Server") }
     /// What's wrong on the stereo Pi, for Home's one line; nil when it's fine or not reported.
     var audioProblem: String? {
         guard let a = audio else { return nil }

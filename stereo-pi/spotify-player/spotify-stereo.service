@@ -1,5 +1,5 @@
 [Unit]
-Description=Spotify Connect speaker "Stereo" (Spotify Web Playback SDK in headless Chromium, :8094)
+Description=Spotify Connect speaker "William's Room Speaker" (Spotify Web Playback SDK in headless Chromium, :8094)
 Wants=network-online.target
 After=network-online.target sound.target
 

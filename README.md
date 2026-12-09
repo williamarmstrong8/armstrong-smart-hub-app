@@ -69,7 +69,7 @@ Spotify Premium.
 
 With no Spotify app open anywhere, "play X" (or Play) still works: the audio Pi runs its own Spotify client,
 Spotify's Web Playback SDK in headless Chromium (`stereo-pi/spotify-player`, service `spotify-stereo` on :8094).
-When the hub can't see the "Stereo" speaker it pushes that player an access token, waits for "Stereo" to appear,
+When the hub can't see the "William's Room Speaker" speaker it pushes that player an access token, waits for "William's Room Speaker" to appear,
 and plays there; it also pushes each refreshed token so the player stays signed in. The hub and the Pi share
 `STEREO_PLAYER_SECRET` (hub `.env`, Pi `/etc/spotify-stereo.env`). Spotify must be connected with the
 `streaming` scope (connect it again on the iPad if it was connected before that scope was added). librespot was

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The "Stereo" Spotify Connect speaker, as a real Spotify client.
+"""The "William's Room Speaker" Spotify Connect speaker, as a real Spotify client.
 
 librespot kept getting its audio keys refused, so this runs Spotify's own Web Playback
 SDK (player.html) in headless Chromium instead. Chromium plays through the ALSA "music"
@@ -8,7 +8,7 @@ path, so Jarvis's ducking and the music level still apply.
 HTTP on :8094.
   From the hub (needs `Authorization: Bearer $STEREO_PLAYER_SECRET`):
     POST /token  {"token": "...", "expiresAt": <epoch ms>, "wake"?: true}  -> {"deviceId": ... | null}
-                 wake: Spotify doesn't list the Stereo, so the page reconnects.
+                 wake: Spotify doesn't list the speaker, so the page reconnects.
     GET  /status                                             -> {"deviceId", "chromium", "tokenExpiresAt", "error"}
   From the page (localhost only):
     GET  /            the player page
@@ -135,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
                     # The page may still think it's connected after Spotify dropped it.
                     state["wake"] += 1
                     state["deviceId"] = None
-                    log("wake: the hub can't see the Stereo; reconnecting")
+                    log("wake: the hub can't see the speaker; reconnecting")
                 return self._send(200, {"deviceId": state["deviceId"]})
         if self.path == "/device" and self._local():
             body = self._json()
