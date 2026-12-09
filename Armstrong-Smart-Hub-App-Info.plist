@@ -46,7 +46,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Reads the video part of a Live Photo you pick so it can play as the app's background.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Turns what you say you ate into a meal in the diet log. It's transcribed on this phone.</string>
+	<string>Lets you wake Jarvis by just saying "Jarvis", and turns what you say you ate into a meal in the diet log. It's all transcribed on this device.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

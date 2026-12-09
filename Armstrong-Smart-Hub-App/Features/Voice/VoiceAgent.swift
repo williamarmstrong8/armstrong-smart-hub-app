@@ -65,7 +65,10 @@ final class VoiceAgent {
     /// Called after a tool changed something, so the dashboard can refresh that section.
     var onAction: ((VoiceView.Kind) -> Void)?
     /// The wall is asleep after bedtime: the wake word is ignored until it wakes in the morning.
-    var sleeping = false
+    var sleeping = false {
+        // No listening for the name all night; "Hey Jarvis" stays ignored the same way.
+        didSet { if started, phase == .idle { spotter?.setEnabled(!sleeping) } }
+    }
     /// Every tool the hub ran for Jarvis, by name, once it answered.
     var onToolRan: ((String) -> Void)?
 
@@ -94,6 +97,8 @@ final class VoiceAgent {
     private var health: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var detector: WakeWordDetector?
+    /// Plain "Jarvis" (Apple's on-device speech recognition); nil without permission or a model.
+    private var spotter: NameSpotter?
     private var client: RealtimeClient?
     private let pipe = StreamPipe()
     private var prefetched: VoiceSession?
@@ -170,7 +175,15 @@ final class VoiceAgent {
             }
         }
 
+        // "Jarvis" on its own, next to "Hey Jarvis".
+        if spotter == nil, await NameSpotter.available() {
+            let spotter = NameSpotter()
+            spotter.onName = { [weak self] since in self?.heardName(since) }
+            self.spotter = spotter
+        }
+
         await startAudio()
+        spotter?.setEnabled(!sleeping)
         prefetchSession()
 
         // Every few seconds: is the mic still feeding the wake word? An interruption, the app
@@ -186,6 +199,7 @@ final class VoiceAgent {
 
     func stop() {
         end(immediately: true)
+        spotter?.setEnabled(false)
         health?.cancel()
         audio.stop()
         prefetchTask?.cancel()
@@ -210,8 +224,10 @@ final class VoiceAgent {
             fresh.stereo = StereoSpeaker.shared
         }
         let detector = detector
+        let spotter = spotter
         let pipe = pipe
         fresh.onWakeAudio = { samples in detector?.process(samples) }
+        fresh.onMicBuffer = { buffer in spotter?.append(buffer) }
         fresh.onStreamAudio = { data in pipe.send(data) }
         do {
             // Activating the audio session blocks, so keep it off the main thread.
@@ -311,7 +327,13 @@ final class VoiceAgent {
         activate()
     }
 
-    func activate() {
+    /// Plain "Jarvis", `since` seconds after it was said: what came after it is kept.
+    private func heardName(_ since: Double) {
+        guard !sleeping else { return }
+        activate(since: since)
+    }
+
+    func activate(since: Double? = nil) {
         guard phase == .idle else { return }
         followUp?.cancel()
         followUp = nil
@@ -339,9 +361,10 @@ final class VoiceAgent {
             view = nil
         }
         detector?.setEnabled(false)
+        spotter?.setEnabled(false)
         // Mic audio (from just before the wake word) buffers until the socket opens.
         pipe.reset()
-        audio.beginStreaming()
+        audio.beginStreaming(since: since)
         beginTurn()
 
         Task {
@@ -827,6 +850,7 @@ final class VoiceAgent {
         events = nil
         pendingCalls = 0
         detector?.setEnabled(true)
+        if started, !sleeping { spotter?.setEnabled(true) }
         guessedTurn = nil
         guard presented || phase != .idle else { return }
         withAnimation(.smooth(duration: immediately ? 0.2 : 0.6)) {

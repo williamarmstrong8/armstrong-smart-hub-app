@@ -12,6 +12,8 @@ import Foundation
 nonisolated final class VoiceAudio: @unchecked Sendable {
     /// 16 kHz samples in Int16 range, for the wake word.
     var onWakeAudio: (@Sendable ([Float]) -> Void)?
+    /// The mic's own buffers, for the "Jarvis" spotter (Apple's speech recognition).
+    var onMicBuffer: (@Sendable (AVAudioPCMBuffer) -> Void)?
     /// 24 kHz little-endian PCM16, for the socket. Only called while streaming.
     var onStreamAudio: (@Sendable (Data) -> Void)?
 
@@ -42,10 +44,12 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     private let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: streamRate, channels: 1, interleaved: false)!
 
     private var streaming = false
-    /// The last ~600 ms of 24 kHz audio not yet sent: before the wake word, or held back while
-    /// Jarvis talks. Whenever sending starts it goes first, so your first word isn't clipped.
+    /// The last ~1.5 s of 24 kHz audio not yet sent: before the wake word, or held back while
+    /// Jarvis talks. Whenever sending starts its tail goes first, so your first word isn't clipped.
     private var preroll = Data()
-    private static let prerollBytes = Int(streamRate * 0.6) * 2
+    private static let prerollBytes = Int(streamRate * 1.5) * 2
+    /// A barge-in sends the last 0.6 s of it.
+    private static let bargeInPrerollBytes = Int(streamRate * 0.6) * 2
     private static let wakePrerollBytes = Int(streamRate * 0.3) * 2
     private var queuedBuffers = 0
 
@@ -183,12 +187,14 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    /// Starts forwarding mic audio to `onStreamAudio`, beginning with the pre-roll.
-    func beginStreaming() {
+    /// Starts forwarding mic audio to `onStreamAudio`, beginning with the pre-roll: the last
+    /// 0.3 s after "Hey Jarvis" (more would carry it in), or, after a plain "Jarvis", everything
+    /// since the name ended (`since` seconds, up to 1.5), which can already hold the request.
+    func beginStreaming(since: Double? = nil) {
+        let bytes = since.map { Int(Self.streamRate * min(max($0, 0), 1.5)) * 2 } ?? Self.wakePrerollBytes
         let head: Data = lock.withLock {
             streaming = true
-            // Only the last 0.3 s after the wake word, as before: more would carry "Jarvis" in.
-            let d = preroll.suffix(Self.wakePrerollBytes)
+            let d = preroll.suffix(bytes)
             preroll = Data()
             return Data(d)
         }
@@ -287,6 +293,7 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
     // MARK: Mic
 
     private func handleMic(_ buffer: AVAudioPCMBuffer) {
+        onMicBuffer?(buffer)
         let level = Self.level(buffer)
         lock.withLock {
             micLevel = micLevel * 0.6 + level * 0.4
@@ -323,7 +330,7 @@ nonisolated final class VoiceAudio: @unchecked Sendable {
                 return streaming ? Data(count: data.count) : nil
             }
             // Audio held back while Jarvis spoke is mostly its echo; only a barge-in sends it.
-            let head = speaking ? preroll : Data()
+            let head = speaking ? Data(preroll.suffix(Self.bargeInPrerollBytes)) : Data()
             preroll = Data()
             return head + data
         }
