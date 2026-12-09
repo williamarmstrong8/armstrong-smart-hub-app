@@ -13,11 +13,12 @@ import OnnxRuntimeBindings
 /// processed on a private serial queue.
 nonisolated final class WakeWordDetector: @unchecked Sendable {
     /// One frame this sure is a wake. openWakeWord suggests 0.5, but across the room or over
-    /// music a real "Hey Jarvis" often peaks at 0.3–0.45, and was missed.
-    var threshold: Float = 0.4
+    /// music a real "Hey Jarvis" often peaks at 0.25–0.45, and at 0.4 most were missed
+    /// (2026-12-09). If false wakes start, raise `sustained` first.
+    var threshold: Float = 0.3
     /// Or two frames in a row at least this sure: a real wake word scores for a few frames,
     /// where a noise that looks like it spikes for one.
-    var sustained: Float = 0.25
+    var sustained: Float = 0.15
     /// Called on the main actor with the score that crossed the threshold.
     var onWake: (@MainActor @Sendable (Float) -> Void)?
 

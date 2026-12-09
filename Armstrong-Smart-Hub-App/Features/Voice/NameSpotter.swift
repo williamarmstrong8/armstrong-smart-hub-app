@@ -36,8 +36,8 @@ nonisolated final class NameSpotter: @unchecked Sendable {
         queue.qualityOfService = .userInitiated
         recognizer?.queue = queue
     }
-    /// "Jarvis", and what the recognizer sometimes hears for it.
-    private static let name = try! NSRegularExpression(pattern: "\\b(jarvis|jarvas|jervis|jarvus)\\b", options: .caseInsensitive)
+    /// "Jarvis", and what the recognizer sometimes hears for it across the room.
+    private static let name = try! NSRegularExpression(pattern: "\\b(jarvis|jarvas|jervis|jarvus|jarvi|jarvie|jarvy|jarvice|javis|jarbis|garvis|charvis|jar vis)\\b", options: .caseInsensitive)
 
     /// On-device recognition is there and allowed. Asks the first time.
     static func available() async -> Bool {
@@ -76,7 +76,7 @@ nonisolated final class NameSpotter: @unchecked Sendable {
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = true
         request.addsPunctuation = false
-        request.contextualStrings = ["Jarvis", "Hey Jarvis"]
+        request.contextualStrings = ["Jarvis", "Hey Jarvis", "OK Jarvis", "Jarvis,"]
         generation += 1
         let id = generation
         counted = 0
@@ -100,9 +100,16 @@ nonisolated final class NameSpotter: @unchecked Sendable {
         lock.withLock {
             guard id == generation, enabled else { return }
             if let result {
-                let transcription = result.bestTranscription
-                let text = transcription.formattedString
-                let matches = Self.name.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+                // The best guess, or any of the recognizer's other readings: across the room
+                // "Jarvis" is often only the second guess, and was missed.
+                let count = { (t: SFTranscription) in
+                    Self.name.numberOfMatches(in: t.formattedString, range: NSRange(t.formattedString.startIndex..., in: t.formattedString))
+                }
+                let transcription = result.transcriptions.max { count($0) < count($1) } ?? result.bestTranscription
+                let matches = count(transcription)
+                // A partial result can take the name back ("Jarvis" revised to "service"); then the
+                // next one has to count again, not wait to beat the old total.
+                if matches < counted { counted = matches }
                 if matches > counted {
                     counted = matches
                     // Where the name ended, from its segment's timing when the recognizer gives it.
