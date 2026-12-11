@@ -149,10 +149,25 @@ enum BrickEngine {
     /// clearing the store lifts them all.
     static func apply(_ p: BrickProfile, to store: ManagedSettingsStore) {
         let s = p.selection
+        if p.allowList {
+            // Dumb Phone: everything is shielded but the allowed apps and sites. Phone, Settings and
+            // a few other system apps are never shielded by iOS.
+            store.shield.applications = nil
+            store.shield.applicationCategories = .all(except: s.applicationTokens)
+            store.shield.webDomains = nil
+            store.shield.webDomainCategories = .all(except: s.webDomainTokens)
+            applyRestrictions(p, to: store)
+            return
+        }
         store.shield.applications = s.applicationTokens.isEmpty ? nil : s.applicationTokens
         store.shield.applicationCategories = s.categoryTokens.isEmpty ? nil : .specific(s.categoryTokens)
         store.shield.webDomains = s.webDomainTokens.isEmpty ? nil : s.webDomainTokens
         store.shield.webDomainCategories = s.categoryTokens.isEmpty ? nil : .specific(s.categoryTokens)
+        applyRestrictions(p, to: store)
+    }
+
+    /// The mode's Content & Privacy limits. nil leaves a setting as the user has it.
+    private static func applyRestrictions(_ p: BrickProfile, to store: ManagedSettingsStore) {
         let r = p.restrictions
         func on(_ v: Bool) -> Bool? { v ? true : nil }
         store.webContent.blockedByFilter = r.adultWebsites ? .auto() : nil

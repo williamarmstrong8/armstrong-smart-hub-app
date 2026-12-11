@@ -17,6 +17,8 @@ struct WorkoutWidgetsBundle: WidgetBundle {
         BodyBatteryWidget()
         StepsWidget()
         BrickWidget()
+        DumbLauncherWidget()
+        DumbClockWidget()
     }
 }
 

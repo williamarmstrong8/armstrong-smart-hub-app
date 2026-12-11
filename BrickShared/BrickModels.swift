@@ -20,13 +20,16 @@ struct BrickProfile: Codable, Identifiable {
     var restrictions = BrickRestrictions()
     /// A lockdown runs alongside a Brick, isn't counted as Brick time, and only its own tag ends it.
     var lockdown = false
+    /// Dumb Phone: `selection` is what stays open, and every other app and site is shielded.
+    var allowList = false
 
     var blockedCount: Int {
         selection.applicationTokens.count + selection.categoryTokens.count + selection.webDomainTokens.count
     }
 
     /// Nothing to block and nothing to restrict, so bricking would do nothing.
-    var isEmpty: Bool { blockedCount == 0 && restrictions.count == 0 }
+    /// A Dumb Phone mode blocks everything it doesn't allow, so it's never empty.
+    var isEmpty: Bool { !allowList && blockedCount == 0 && restrictions.count == 0 }
 
     init(name: String, strict: Bool = true, timerMinutes: Int? = nil) {
         self.name = name
@@ -44,6 +47,7 @@ struct BrickProfile: Codable, Identifiable {
         timerMinutes = try c.decodeIfPresent(Int.self, forKey: .timerMinutes)
         restrictions = try c.decodeIfPresent(BrickRestrictions.self, forKey: .restrictions) ?? BrickRestrictions()
         lockdown = try c.decodeIfPresent(Bool.self, forKey: .lockdown) ?? false
+        allowList = try c.decodeIfPresent(Bool.self, forKey: .allowList) ?? false
     }
 }
 

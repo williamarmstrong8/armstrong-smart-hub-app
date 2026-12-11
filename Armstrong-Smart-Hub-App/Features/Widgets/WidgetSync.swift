@@ -150,6 +150,7 @@ enum WidgetSync {
         guard BrickGlance.read() != next else { return }
         next.write()
         WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.brick)
+        WidgetCenter.shared.reloadTimelines(ofKind: "DumbClockWidget")
     }
     #endif
 

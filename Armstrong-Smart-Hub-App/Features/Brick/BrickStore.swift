@@ -141,6 +141,52 @@ final class BrickStore: NSObject {
         return p.id
     }
 
+    /// The first Dumb Phone mode, if there is one.
+    var dumbPhoneProfile: BrickProfile? { profiles.first { $0.allowList } }
+
+    /// Makes a Dumb Phone mode, or returns the one there is. It starts with nothing allowed, so only
+    /// the apps iOS never blocks (Phone, Settings) stay open until some are picked.
+    @discardableResult
+    func addDumbPhone() -> UUID {
+        if let p = dumbPhoneProfile { return p.id }
+        var p = BrickProfile(name: "Dumb Phone", strict: false)
+        p.allowList = true
+        profiles.append(p)
+        save(profiles, "brick.profiles")
+        return p.id
+    }
+
+    /// Starts or ends a mode from an iOS Focus filter. A Focus never ends a strict mode, so the tag still has
+    /// to; and it only ends what a Focus started.
+    func focusFilter(_ id: UUID?) -> String {
+        check()
+        guard authorized else { return "Allow Screen Time access first." }
+        let started = BrickEngine.defaults.string(forKey: "brick.focusStarted").flatMap(UUID.init(uuidString:))
+        guard let id, let p = profiles.first(where: { $0.id == id }) else {
+            guard let started, isOn(started), let p = profiles.first(where: { $0.id == started }) else { return "" }
+            BrickEngine.defaults.removeObject(forKey: "brick.focusStarted")
+            if p.strict { return "\(p.name) is strict, so it stays on until you tap its tag." }
+            end(started)
+            return "Ended \(p.name)."
+        }
+        if isOn(p.id) { return "\(p.name) is already on." }
+        if !p.lockdown, isBlocking { return "\(blockingProfile?.name ?? "A Brick") is on already." }
+        start(p)
+        guard isOn(p.id) else { return message ?? "Couldn't start \(p.name)." }
+        BrickEngine.defaults.set(p.id.uuidString, forKey: "brick.focusStarted")
+        return "\(p.name) on."
+    }
+
+    /// Ends a non-strict mode from Shortcuts.
+    func unlockFromShortcut(_ id: UUID) -> String {
+        guard let p = profiles.first(where: { $0.id == id }), isOn(id), !p.strict else { return "Can't end that here." }
+        if BrickEngine.defaults.string(forKey: "brick.focusStarted") == id.uuidString {
+            BrickEngine.defaults.removeObject(forKey: "brick.focusStarted")
+        }
+        end(id)
+        return "Ended \(p.name)."
+    }
+
     func delete(_ profile: BrickProfile) {
         guard !isOn(profile.id) else { message = "Turn it off first."; return }
         profiles.removeAll { $0.id == profile.id }

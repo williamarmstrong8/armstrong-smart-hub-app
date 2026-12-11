@@ -46,7 +46,8 @@ struct BrickModesPage: View {
     }
 
     private func modeSummary(_ p: BrickProfile) -> String {
-        var parts = [p.blockedCount == 1 ? "Blocks 1 app" : "Blocks \(p.blockedCount) apps"]
+        var parts = [p.allowList ? (p.blockedCount == 1 ? "Dumb Phone, allows 1 app" : "Dumb Phone, allows \(p.blockedCount) apps")
+                                 : p.blockedCount == 1 ? "Blocks 1 app" : "Blocks \(p.blockedCount) apps"]
         if p.restrictions.count > 0 { parts.append("\(p.restrictions.count) restrictions") }
         if p.lockdown { parts.append(store.isOn(p.id) ? "Lockdown on" : "Lockdown") }
         if p.strict { parts.append("Strict") }
@@ -76,8 +77,8 @@ struct BrickModePage: View {
                             .font(.system(size: 18)).padding(.vertical, 20)
                         BrickDivider()
                         Button { picking = true } label: {
-                            BrickRow(icon: "apps.iphone", title: "Apps and sites",
-                                     value: p.blockedCount == 0 ? "Choose" : "\(p.blockedCount)")
+                            BrickRow(icon: "apps.iphone", title: p.allowList ? "Apps that stay open" : "Apps and sites",
+                                     value: p.blockedCount == 0 ? (p.allowList ? "None" : "Choose") : "\(p.blockedCount)")
                         }
                         .buttonStyle(.plain)
                         BrickDivider()
@@ -88,6 +89,18 @@ struct BrickModePage: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 24)
+                }
+                BrickCard {
+                    Toggle(isOn: Binding(get: { p.allowList }, set: { var q = p; q.allowList = $0; store.update(q) })) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Dumb Phone").font(.system(size: 18))
+                            Text(p.allowList
+                                 ? "Blocks every app and site except the ones you pick. Phone and Settings always stay open."
+                                 : "Flip it so the apps you pick are the only ones that stay open.")
+                                .font(.system(size: 15)).foregroundStyle(BrickLook.soft)
+                        }
+                    }
+                    .tint(BrickLook.bar)
                 }
                 BrickCard {
                     Toggle(isOn: Binding(get: { p.lockdown }, set: { var q = p; q.lockdown = $0; store.update(q) })) {

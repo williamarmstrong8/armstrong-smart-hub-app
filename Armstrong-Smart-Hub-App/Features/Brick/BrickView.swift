@@ -5,7 +5,7 @@ import FamilyControls
 
 /// Where the Brick page can go. Everything lives under the one page; these open on top of it.
 enum BrickRoute: Hashable {
-    case modes, mode(UUID), restrictions(UUID), schedules, schedule(UUID), activity, screenTime, tag, tagDetail(String), emergency
+    case modes, mode(UUID), restrictions(UUID), schedules, schedule(UUID), activity, screenTime, tag, tagDetail(String), emergency, dumbPhone
 }
 
 /// Brick's app on one page: the device sheet on top, then screen time, today, and settings.
@@ -70,6 +70,7 @@ struct BrickView: View {
                 case .tag: BrickTagPage(store: store, path: $path)
                 case .tagDetail(let id): BrickTagDetailPage(store: store, id: id)
                 case .emergency: BrickEmergencyPage(store: store)
+                case .dumbPhone: DumbPhonePage(store: store, path: $path)
                 }
             }
         }
@@ -114,6 +115,11 @@ struct BrickView: View {
         VStack(spacing: HubLayout.sectionGap) {
             BrickCard(padding: 0) {
                 VStack(spacing: 0) {
+                    NavigationLink(value: BrickRoute.dumbPhone) {
+                        BrickRow(icon: "candybarphone", title: "Dumb Phone",
+                                 value: store.dumbPhoneProfile.map { store.isOn($0.id) ? "On" : "Set up" } ?? "Set up")
+                    }
+                    BrickDivider()
                     NavigationLink(value: BrickRoute.tag) {
                         BrickRow(icon: "wave.3.right", title: Demo.copy("My Bricks", "My Tags"),
                                  value: store.tags.isEmpty ? "Set up" : store.tags.count == 1 ? "1 tag" : "\(store.tags.count) tags",
