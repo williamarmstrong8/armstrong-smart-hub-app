@@ -43,6 +43,9 @@ nonisolated final class LocalDB: @unchecked Sendable {
         exec("pragma journal_mode = wal")
         exec("pragma foreign_keys = on")
         LocalSchema.migrate(self)
+        // Every change to a synced table is noted for iCloud (LocalSyncStore), whichever
+        // process makes it: the app, a widget or an extension.
+        LocalSyncStore.installTriggers(self)
     }
 
     deinit { sqlite3_close_v2(handle) }
@@ -97,6 +100,31 @@ nonisolated final class LocalDB: @unchecked Sendable {
         let step = sqlite3_step(stmt)
         if step != SQLITE_DONE && step != SQLITE_ROW { report(sql) }
         return Int(sqlite3_changes(handle))
+    }
+
+    /// Runs a write and answers whether it worked (`run` only logs a failure).
+    @discardableResult
+    func attempt(_ sql: String, _ args: [Any?] = []) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let stmt = prepare(sql, args) else { return false }
+        defer { sqlite3_finalize(stmt) }
+        let step = sqlite3_step(stmt)
+        return step == SQLITE_DONE || step == SQLITE_ROW
+    }
+
+    /// Writes rows that came from the other device: in one transaction, with foreign keys off
+    /// (a habit's completions can arrive before the habit) and without noting the writes as
+    /// local changes to send back.
+    func applyingRemote<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock(); defer { lock.unlock() }
+        exec("pragma foreign_keys = off")
+        exec("create temp table if not exists sync_applying (x)")
+        exec("insert into temp.sync_applying values (1)")
+        defer {
+            exec("delete from temp.sync_applying")
+            exec("pragma foreign_keys = on")
+        }
+        return try transaction(body)
     }
 
     /// How many `transaction` calls are open on this thread's hold of the lock; only the outermost begins and commits.

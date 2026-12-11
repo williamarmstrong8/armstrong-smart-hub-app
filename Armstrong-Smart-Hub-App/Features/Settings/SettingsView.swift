@@ -32,6 +32,7 @@ struct SettingsView: View {
                         Text("Opens the hub's Calendar page in Safari, where Google is linked. Reconnect to let Jarvis add events.")
                     }
                 }
+                ICloudSyncSettings()
                 PhoneFeaturesSettings()
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     WakeRecordingSettings()
@@ -180,6 +181,32 @@ private struct TeachVoiceView: View {
                 }
             }
             step = .done
+        }
+    }
+}
+
+/// Where iCloud sync between the phone and the wall stands.
+private struct ICloudSyncSettings: View {
+    @State private var sync = LocalSync.shared
+
+    var body: some View {
+        GlassSection {
+            LabeledContent("Status", value: statusText)
+            if sync.pending > 0 { LabeledContent("Waiting to send", value: "\(sync.pending)") }
+            Button("Sync now", systemImage: "arrow.triangle.2.circlepath") { Task { await sync.syncNow() } }
+        } header: {
+            Text("iCloud sync")
+        } footer: {
+            Text("Keeps the phone and the wall the same: money, habits, to-dos, drinks, diet, workouts, check-ins and Jarvis's memory. Encrypted so only your devices can read it. Watch readings by the minute and settings stay on each device.")
+        }
+    }
+
+    private var statusText: String {
+        switch sync.status {
+        case .off(let why): why
+        case .syncing: "Syncing…"
+        case .upToDate(let at): "Up to date, \(at.formatted(date: .omitted, time: .shortened))"
+        case .failed(let why): why
         }
     }
 }

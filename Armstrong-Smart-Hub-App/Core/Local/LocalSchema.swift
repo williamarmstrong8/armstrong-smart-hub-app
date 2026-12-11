@@ -224,6 +224,17 @@ nonisolated enum LocalSchema {
         """
         alter table habit_completions add column slots text;
         """,
+        // 13: iCloud sync between the phone and the wall (LocalSyncStore). sync_changes holds rows
+        // changed here and not yet sent; sync_records maps each CloudKit record to its row and keeps
+        // the record's server fields, so the next save of it isn't a conflict.
+        """
+        create table if not exists sync_changes (
+          tbl text not null, pk text not null, deleted integer not null default 0, at text not null,
+          queued integer not null default 0, primary key (tbl, pk)
+        ) without rowid;
+        create index if not exists sync_changes_queued on sync_changes (queued);
+        create table if not exists sync_records (name text primary key, tbl text not null, pk text not null, system blob);
+        """,
     ]
 
     static func migrate(_ db: LocalDB) {

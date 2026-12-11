@@ -11,6 +11,8 @@ struct HubApp: App {
     init() {
         // The iPad wall reads the phone's fitness data from the Pi instead of its own database.
         LocalHub.isWall = UIDevice.current.userInterfaceIdiom == .pad
+        // The phone's and the wall's databases stay the same through iCloud.
+        LocalSync.shared.start()
         // Lock screen and widget buttons run here, even when they wake the app in the background.
         WorkoutActions.handler = { WorkoutStore.shared.handle($0) }
         TVActions.handler = { await TVActivityController.shared.handle($0) }
@@ -37,6 +39,8 @@ struct HubApp: App {
                 #endif
                 // Brick timers and schedules, whichever tab is open.
                 .onChange(of: scenePhase, initial: true) { _, p in if p == .active { BrickStore.shared.check() } }
+                // Catch up with the other device whenever the app comes to the front.
+                .onChange(of: scenePhase) { _, p in if p == .active { Task { await LocalSync.shared.syncNow() } } }
                 // What's playing on the TV, checked while the app is open.
                 .onChange(of: scenePhase, initial: true) { _, p in
                     guard session.isSignedIn else { return }
