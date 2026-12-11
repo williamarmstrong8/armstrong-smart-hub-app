@@ -98,12 +98,15 @@ struct BrickPlus: View {
 }
 
 /// Page background and title for every nested page.
+/// `locked` greys out the controls but still lets the page scroll.
 struct BrickPage<Content: View>: View {
     var title: String
+    var locked = false
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView(.vertical) {
             LazyVStack(spacing: HubLayout.sectionGap) { content }
+                .disabled(locked)
                 .padding(.horizontal, HubLayout.gutter)
                 .padding(.top, HubLayout.topInset)
                 .padding(.bottom, HubLayout.bottomInset)
@@ -115,6 +118,56 @@ struct BrickPage<Content: View>: View {
         .hubPageStyle()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A full-width glass capsule button, red for a destructive one.
+struct BrickGlassButton: View {
+    var title: String
+    var destructive = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(destructive ? Color.red : BrickLook.ink)
+                .frame(maxWidth: .infinity).padding(.vertical, 18)
+                .glassGlare(.regular.interactive(), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// − and + as glass circles, in place of the system stepper.
+struct BrickGlassStepper<Label: View>: View {
+    @Binding var value: Int
+    var range: ClosedRange<Int>
+    var step: Int
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        HStack(spacing: 12) {
+            label
+            Spacer(minLength: 8)
+            circle("minus", enabled: value > range.lowerBound) { value = max(range.lowerBound, value - step) }
+            circle("plus", enabled: value < range.upperBound) { value = min(range.upperBound, value + step) }
+        }
+    }
+
+    private func circle(_ icon: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(BrickLook.ink)
+                .frame(width: 44, height: 44)
+                .glassGlare(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
     }
 }
 

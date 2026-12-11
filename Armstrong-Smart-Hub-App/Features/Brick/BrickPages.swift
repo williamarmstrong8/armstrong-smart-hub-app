@@ -69,7 +69,7 @@ struct BrickModePage: View {
     private var locked: Bool { store.isOn(id) }
 
     var body: some View {
-        BrickPage(title: profile?.name ?? "Mode") {
+        BrickPage(title: profile?.name ?? "Mode", locked: locked) {
             if let p = profile {
                 BrickCard(padding: 0) {
                     VStack(spacing: 0) {
@@ -122,9 +122,9 @@ struct BrickModePage: View {
                     }
                     .tint(BrickLook.bar)
                     BrickDivider().padding(.vertical, 18)
-                    Stepper(value: Binding(get: { p.timerMinutes ?? 0 },
-                                           set: { var q = p; q.timerMinutes = $0 > 0 ? $0 : nil; store.update(q) }),
-                            in: 0...480, step: 15) {
+                    BrickGlassStepper(value: Binding(get: { p.timerMinutes ?? 0 },
+                                                     set: { var q = p; q.timerMinutes = $0 > 0 ? $0 : nil; store.update(q) }),
+                                      range: 0...480, step: 15) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Auto-unbrick").font(.system(size: 18))
                             Text(p.timerMinutes.map { "After \(brickDuration(Double($0) * 60))" } ?? "Off, until you tap")
@@ -133,12 +133,11 @@ struct BrickModePage: View {
                     }
                 }
                 if store.profiles.count > 1 {
-                    Button("Delete mode", role: .destructive) { store.delete(p); dismiss() }
-                        .font(.system(size: 17)).padding(.top, 12)
+                    BrickGlassButton(title: "Delete mode", destructive: true) { store.delete(p); dismiss() }
+                        .padding(.top, 12)
                 }
             }
         }
-        .disabled(locked)
         .familyActivityPicker(isPresented: $picking, selection: Binding(
             get: { profile?.selection ?? FamilyActivitySelection() },
             set: { new in
@@ -157,7 +156,7 @@ struct BrickRestrictionsPage: View {
     private var profile: BrickProfile? { store.profiles.first { $0.id == id } }
 
     var body: some View {
-        BrickPage(title: "Restrictions") {
+        BrickPage(title: "Restrictions", locked: store.isOn(id)) {
             if let p = profile {
                 BrickCard {
                     toggle(p, \.adultWebsites, "Block adult websites", "Filters adult sites in Safari and other browsers.")
@@ -182,7 +181,6 @@ struct BrickRestrictionsPage: View {
                     .padding(.horizontal, 4)
             }
         }
-        .disabled(store.isOn(id))
     }
 
     private func toggle(_ p: BrickProfile, _ key: WritableKeyPath<BrickRestrictions, Bool>, _ title: String, _ detail: String) -> some View {
@@ -245,9 +243,11 @@ struct BrickSchedulePage: View {
                             } label: {
                                 Text(Calendar.current.veryShortWeekdaySymbols[d - 1])
                                     .font(.system(size: 15, weight: .medium))
-                                    .frame(maxWidth: .infinity).frame(height: 40)
-                                    .background(on ? BrickLook.bar : BrickLook.track, in: Circle())
+                                    .frame(width: 40, height: 40)
+                                    .glassGlare(on ? .regular.tint(BrickLook.bar).interactive() : .regular.interactive(), in: Circle())
                                     .foregroundStyle(on ? Color.white : BrickLook.ink)
+                                    .frame(maxWidth: .infinity)
+                                    .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -263,8 +263,8 @@ struct BrickSchedulePage: View {
                          ? "Starts within an hour of the start time while the app is open or next opened. A tag ends it."
                          : "Starts at the start time, or whenever the app next opens before the end, and lifts at the end time. A tag can still end it early.")
                     .padding(.horizontal, 4)
-                Button("Delete schedule", role: .destructive) { store.delete(s); dismiss() }
-                    .font(.system(size: 17)).padding(.top, 12)
+                BrickGlassButton(title: "Delete schedule", destructive: true) { store.delete(s); dismiss() }
+                    .padding(.top, 12)
             }
         }
     }
@@ -467,7 +467,7 @@ struct BrickTagDetailPage: View {
     private var tag: BrickTag? { store.tags.first { $0.id == id } }
 
     var body: some View {
-        BrickPage(title: tag?.name ?? "Tag") {
+        BrickPage(title: tag?.name ?? "Tag", locked: tag.map(store.isKey) ?? true) {
             if let tag {
                 BrickCard(padding: 0) {
                     VStack(spacing: 0) {
@@ -497,15 +497,14 @@ struct BrickTagDetailPage: View {
                     Text("\(tag.name) would end something that's on, so it can't change until that's off.")
                         .font(.footnote).foregroundStyle(BrickLook.soft)
                 }
-                Button("Remove tag", role: .destructive) { confirming = true }
-                    .font(.system(size: 17)).padding(.top, 12)
+                BrickGlassButton(title: "Remove tag", destructive: true) { confirming = true }
+                    .padding(.top, 12)
                     .confirmationDialog("Remove \(tag.name)? It will stop working as a key.", isPresented: $confirming,
                                         titleVisibility: .visible) {
                         Button("Remove", role: .destructive) { store.delete(tag); dismiss() }
                     }
             }
         }
-        .disabled(tag.map(store.isKey) ?? true)
     }
 
     /// A mode as a card with a circle; the filled one is what this tag starts and ends.
