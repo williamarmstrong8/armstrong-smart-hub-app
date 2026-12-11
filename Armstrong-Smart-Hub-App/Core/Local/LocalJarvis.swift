@@ -15,7 +15,7 @@ nonisolated enum LocalJarvis {
     static let localTools: Set<String> = [
         "showFinance", "showCalendar", "addCalendarEvent", "editCalendarEvent", "deleteCalendarEvent",
         "showHabits", "setHabit", "showWeather", "showFitness", "remember", "forget", "recall",
-        "showTodos", "addTodos", "checkTodo", "removeTodo", "clearDoneTodos",
+        "showTodos", "addTodos", "checkTodo", "removeTodo", "clearDoneTodos", "askHub",
     ]
 
     static func registerMaybe(_ r: inout [String: LocalHub.MaybeHandler]) {
@@ -28,6 +28,7 @@ nonisolated enum LocalJarvis {
                 }
                 args = parsed
             }
+            if name == "askHub" { return .ok(await askHub(args as? [String: Any] ?? [:], template: req.original)) }
             return .ok(await run(name, args as? [String: Any] ?? [:]))
         }
         r["POST /api/mobile/voice/session"] = { req in
@@ -58,6 +59,49 @@ nonisolated enum LocalJarvis {
     // MARK: Tools
 
     struct Failure: Error { let message: String }
+
+    /// The realtime model handed over a question about William's data: the phone's own agent
+    /// (LocalAgent) answers it from the database, in a sentence or two to be said aloud.
+    static func askHub(_ a: [String: Any], template: URLRequest) async -> [String: Any] {
+        guard let question = (a["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), question.count >= 3 else {
+            return ["output": ["error": "No question to answer."]]
+        }
+        final class Collected: @unchecked Sendable {
+            let lock = NSLock()
+            var text = ""
+            var error: String?
+        }
+        let got = Collected()
+        let work = Task {
+            try await LocalAgent.turn(history: [["role": "user", "content": question]], model: LocalAgent.voiceModel, template: template, voice: true) { event in
+                got.lock.withLock {
+                    switch event["t"] as? String {
+                    // Only the last step's words are the answer; anything before a tool call was preamble.
+                    case "tool": got.text = ""
+                    case "text": got.text += event["d"] as? String ?? ""
+                    case "error": got.error = event["m"] as? String
+                    default: break
+                    }
+                }
+            }
+        }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(45))
+            work.cancel()
+        }
+        let failed: String? = await {
+            do {
+                try await work.value
+                return nil
+            } catch {
+                return work.isCancelled ? "It took too long to work out." : error.localizedDescription
+            }
+        }()
+        timeout.cancel()
+        let (text, error) = got.lock.withLock { (got.text.trimmingCharacters(in: .whitespacesAndNewlines), got.error) }
+        if !text.isEmpty { return ["output": ["answer": text]] }
+        return ["output": ["error": error ?? failed ?? "No answer came back."]]
+    }
 
     static func run(_ name: String, _ a: [String: Any]) async -> [String: Any] {
         do {

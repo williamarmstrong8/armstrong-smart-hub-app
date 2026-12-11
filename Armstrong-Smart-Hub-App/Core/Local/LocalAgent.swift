@@ -11,6 +11,8 @@ import SQLite3
 /// so AgentStore reads it the same way.
 nonisolated enum LocalAgent {
     static let maxSteps = 16
+    /// The model that answers the wall's askHub questions: quick, and good at SQL.
+    static let voiceModel = "anthropic/claude-haiku-5.5"
 
     /// One turn. `template` is any request built by the app's APIClient (it carries the Pi's address and session).
     static func stream(history: [[String: String]], model: String, template: URLRequest) -> AsyncThrowingStream<String, Error> {
@@ -32,17 +34,19 @@ nonisolated enum LocalAgent {
         }
     }
 
-    static func turn(history: [[String: String]], model: String, template: URLRequest, send: ([String: Any]) -> Void) async throws {
+    /// `voice`: a question the wall's Jarvis handed over (askHub). Data tools only, an answer
+    /// meant to be said aloud, and fewer steps.
+    static func turn(history: [[String: String]], model: String, template: URLRequest, voice: Bool = false, send: ([String: Any]) -> Void) async throws {
         var messages: [[String: Any]] = history.map { ["role": $0["role"] ?? "user", "content": $0["content"] ?? ""] }
-        let device = await deviceTools(template)
+        let device = voice ? (tools: [String: Any](), skills: "") : await deviceTools(template)
         var tools = localTools
         for (name, def) in device.tools { tools[name] = def }
-        let system = instructions(skills: device.skills)
+        let system = instructions(skills: device.skills, voice: voice)
 
-        for _ in 0..<maxSteps {
+        for _ in 0..<(voice ? 8 : maxSteps) {
             try Task.checkCancellation()
             var request = try relayRequest(template, body: [
-                "model": model, "system": system, "messages": messages, "tools": tools, "tags": ["agent", "iphone"],
+                "model": model, "system": system, "messages": messages, "tools": tools, "tags": voice ? ["voice", "ask"] : ["agent", "iphone"],
             ])
             request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
@@ -236,7 +240,7 @@ nonisolated enum LocalAgent {
         - Use only columns that exist in the schema above. If a query errors, read the message and fix it. If data is missing or thin, say so rather than guessing.
         """
 
-    static func instructions(skills: String) -> String {
+    static func instructions(skills: String, voice: Bool = false) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US")
         f.timeZone = LocalCalendar.timeZone
@@ -244,7 +248,7 @@ nonisolated enum LocalAgent {
         f.timeStyle = .short
         let tz = LocalCalendar.timeZone.identifier
         return """
-        You are Jarvis, the data analyst inside William's personal hub, answering on his iPhone. It is \(f.string(from: Date())) (\(tz)).
+        You are Jarvis, the data analyst inside William's personal hub, \(voice ? "answering a question he asked out loud to the wall's voice assistant, which will say your answer" : "answering on his iPhone"). It is \(f.string(from: Date())) (\(tz)).
 
         The phone stores his money, fitness (Garmin watch), workouts, sleep, habits, check-ins, drinks, diet and todos in a SQLite database. You can query it with queryDatabase, and you can also use the other tools (finance summary, transactions, calendar, smart home, media).
 
@@ -255,12 +259,21 @@ nonisolated enum LocalAgent {
         - Answer questions about his data and trends by querying it. Think about what to measure, write the SQL, check the result, and explain what it means in plain words. Run several queries when the question needs it (a trend, a comparison, a correlation).
         \(dataNotes)
         - Say which period and how many data points a conclusion rests on. Separate what the data shows from a guess about why. With only a few points, don't claim a trend.
-        - Be concise: lead with the answer, then the supporting numbers. The phone renders only inline markdown (bold, italics, code), so use short lines and "- " bullets, never tables or # headings. Don't paste SQL unless asked.
-        - You can do things too (lights, TV), but for those act on clear requests only. You are read-only on the database.
+        \(voice ? voiceStyle : phoneStyle)
         \(skills.isEmpty ? "" : "\nSkills (call loadSkill to read one before the task it covers):\n\(skills)")
         """
     }
 }
+
+private let phoneStyle = """
+- Be concise: lead with the answer, then the supporting numbers. The phone renders only inline markdown (bold, italics, code), so use short lines and "- " bullets, never tables or # headings. Don't paste SQL unless asked.
+- You can do things too (lights, TV), but for those act on clear requests only. You are read-only on the database.
+"""
+
+private let voiceStyle = """
+- Your answer is read aloud. Reply in one or two plain sentences: the answer, with the one or two numbers that matter, rounded the way a person says them ("about four hundred dollars", "seven and a half hours"). No markdown, lists, SQL or ids.
+- Work quickly: as few queries as the question needs. You are read-only on the database.
+"""
 
 /// The agent's window onto the database: a separate read-only connection, one SELECT at a time,
 /// capped rows and a time limit. Credentials and settings tables are left out.

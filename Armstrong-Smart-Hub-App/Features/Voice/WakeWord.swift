@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import OnnxRuntimeBindings
 
@@ -36,6 +37,12 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
     private let mel: Model
     private let embedding: Model
     private let wake: Model
+    /// A head trained on William's voice (scripts/wake-train), used instead of `wake` when the
+    /// iPad has one in Documents/WakeModel/jarvis.json. It covers plain "Jarvis" too.
+    private let custom: CustomHead?
+    var usesCustomModel: Bool { custom != nil }
+
+    static let customModelURL = URL.documentsDirectory.appending(path: "WakeModel/jarvis.json")
 
     private var samples: [Float] = []
     private var pending = 0
@@ -77,6 +84,14 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
         mel = try load("melspectrogram")
         embedding = try load("embedding_model")
         wake = try load("hey_jarvis_v0.1")
+
+        // Make the folder, so it shows in Files for dropping a model in.
+        try? FileManager.default.createDirectory(at: Self.customModelURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        custom = CustomHead(url: Self.customModelURL)
+        if let custom {
+            threshold = custom.threshold
+            sustained = custom.sustained
+        }
     }
 
     /// Pauses detection (while a conversation is running) and drops buffered audio.
@@ -148,7 +163,8 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
         guard features.count >= Self.featureWindow else { return (nil, false) }
 
         // 3. Score the last 16 embeddings.
-        let score = try run(wake, features.suffix(Self.featureWindow).flatMap { $0 }, shape: [1, Self.featureWindow, Self.embeddingSize]).first ?? 0
+        let window = features.suffix(Self.featureWindow).flatMap { $0 }
+        let score = try custom?.score(window) ?? run(wake, window, shape: [1, Self.featureWindow, Self.embeddingSize]).first ?? 0
         let now = Date()
         let previous = lastScore
         lastScore = score
@@ -174,5 +190,53 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
             out.getBytes(buffer.baseAddress!, length: count * MemoryLayout<Float>.size)
             initialized = count
         }
+    }
+}
+
+/// The trained wake-word head: 1536 → 64 → 64 → 1 (ReLU, ReLU, sigmoid), weights from the
+/// JSON train_wake.py writes. Small enough to run by hand every 80 ms.
+nonisolated struct CustomHead: Sendable {
+    let threshold: Float
+    let sustained: Float
+    private let layers: [(w: [Float], b: [Float], inputs: Int)]
+
+    init?(url: URL) {
+        guard let data = try? Data(contentsOf: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["version"] as? Int == 1,
+              let shapes = json["shapes"] as? [String: [Int]] else { return nil }
+        func floats(_ key: String) -> [Float]? { (json[key] as? [NSNumber])?.map(\.floatValue) }
+        var layers: [(w: [Float], b: [Float], inputs: Int)] = []
+        var inputs = 16 * 96
+        for i in 1...3 {
+            guard let w = floats("w\(i)"), let b = floats("b\(i)"), let shape = shapes["w\(i)"], shape.count == 2,
+                  shape[1] == inputs, w.count == shape[0] * shape[1], b.count == shape[0] else { return nil }
+            layers.append((w, b, inputs))
+            inputs = shape[0]
+        }
+        guard inputs == 1 else { return nil }
+        self.layers = layers
+        threshold = (json["threshold"] as? NSNumber)?.floatValue ?? 0.5
+        sustained = (json["sustained"] as? NSNumber)?.floatValue ?? threshold * 0.7
+    }
+
+    func score(_ input: [Float]) -> Float {
+        var x = input
+        for (i, layer) in layers.enumerated() {
+            let outputs = layer.b.count
+            var y = layer.b
+            layer.w.withUnsafeBufferPointer { w in
+                x.withUnsafeBufferPointer { xs in
+                    for o in 0..<outputs {
+                        var dot: Float = 0
+                        vDSP_dotpr(w.baseAddress! + o * layer.inputs, 1, xs.baseAddress!, 1, &dot, vDSP_Length(layer.inputs))
+                        y[o] += dot
+                    }
+                }
+            }
+            if i < layers.count - 1 { for o in 0..<outputs { y[o] = max(y[o], 0) } }
+            x = y
+        }
+        return 1 / (1 + exp(-x[0]))
     }
 }

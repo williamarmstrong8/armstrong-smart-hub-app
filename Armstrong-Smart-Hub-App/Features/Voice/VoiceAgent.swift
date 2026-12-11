@@ -193,8 +193,9 @@ final class VoiceAgent {
             }
         }
 
-        // "Jarvis" on its own, next to "Hey Jarvis".
-        if spotter == nil, await NameSpotter.available() {
+        // "Jarvis" on its own, next to "Hey Jarvis". A model trained on your voice covers both,
+        // and the spotter (any speech that sounds like the name) was the main cause of false wakes.
+        if spotter == nil, detector?.usesCustomModel != true, await NameSpotter.available() {
             let spotter = NameSpotter()
             spotter.onName = { [weak self] since in self?.heardName(since) }
             self.spotter = spotter
@@ -346,13 +347,13 @@ final class VoiceAgent {
 
     /// The wake word fired (ignored while the wall sleeps after bedtime).
     private func woke(_ score: Float) {
-        guard !sleeping else { return }
+        guard !sleeping, !WakeRecorder.shared.isEnrolling else { return }
         activate()
     }
 
     /// Plain "Jarvis", `since` seconds after it was said: what came after it is kept.
     private func heardName(_ since: Double) {
-        guard !sleeping else { return }
+        guard !sleeping, !WakeRecorder.shared.isEnrolling else { return }
         if phase == .idle, detector?.recorder != nil { WakeRecorder.shared.heardName(since: since) }
         activate(since: since)
     }
@@ -619,7 +620,7 @@ final class VoiceAgent {
 
     private func call(_ name: String, callId: String, arguments: String) {
         if name == "playMusic" || name == "playMyMusic" { musicAskedThisTurn = true }
-        if !name.hasPrefix("show"), !["findTitle", "nowPlaying", "recall", "appChangeStatus", "closeScreen"].contains(name) {
+        if !name.hasPrefix("show"), !["findTitle", "nowPlaying", "recall", "appChangeStatus", "closeScreen", "askHub"].contains(name) {
             actedThisConversation = true
         }
         responseHadCalls = true

@@ -60,6 +60,17 @@ nonisolated final class WakeRecorder: @unchecked Sendable {
     private var lastAmbientAt = 0
     /// The clip that started the current conversation, waiting for its outcome.
     private var pendingId: String?
+    /// An enrolment clip being recorded: its kind, and the sample count it ends at.
+    private var pendingEnroll: (kind: String, endsAt: Int, seconds: Double)?
+
+    /// Main-thread view of enrolment and whether audio is arriving.
+    private let stateLock = NSLock()
+    private var _enrolling = false
+    private var lastFeedAt = Date.distantPast
+    /// "Teach Jarvis your voice" is open: wakes are ignored and every word is a training clip.
+    var isEnrolling: Bool { stateLock.withLock { _enrolling } }
+    /// The wake word's audio reached the recorder in the last second (the mic is on and idle).
+    var isHearing: Bool { stateLock.withLock { Date().timeIntervalSince(lastFeedAt) < 1 } }
     private var savesSinceTrim = 0
 
     private let iso: ISO8601DateFormatter = {
@@ -75,8 +86,31 @@ nonisolated final class WakeRecorder: @unchecked Sendable {
     /// One 80 ms chunk of 16 kHz audio in Int16 range, and the wake score it produced
     /// (nil until the detector has enough history to score).
     func feed(_ chunk: [Float], score: Float?, fired: Bool) {
-        guard Self.isEnabled else { return }
-        queue.async { self.consume(chunk, score: score, fired: fired) }
+        let enrolling = stateLock.withLock {
+            lastFeedAt = Date()
+            return _enrolling
+        }
+        guard Self.isEnabled || enrolling else { return }
+        queue.async { self.consume(chunk, score: score, fired: fired && !enrolling) }
+    }
+
+    func setEnrolling(_ on: Bool) {
+        stateLock.withLock { _enrolling = on }
+        if !on { queue.async { self.pendingEnroll = nil } }
+    }
+
+    /// Records the next `seconds` (plus 0.4 s before now) as one clip of you saying the wake word.
+    /// `kind` is "enroll-jarvis" or "enroll-hey".
+    func enroll(_ kind: String, seconds: Double = 2.6) {
+        queue.async {
+            self.pendingEnroll = (kind, self.total + Int(seconds * Double(Self.rate)), seconds + 0.4)
+        }
+    }
+
+    /// Enrolment clips saved so far, by kind.
+    static func enrolled() -> (jarvis: Int, hey: Int) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return (names.filter { $0.hasSuffix("_enroll-jarvis.wav") }.count, names.filter { $0.hasSuffix("_enroll-hey.wav") }.count)
     }
 
     /// The detector was paused (a conversation started) or resumed: whatever is buffered is stale.
@@ -137,6 +171,12 @@ nonisolated final class WakeRecorder: @unchecked Sendable {
         let rms = chunk.isEmpty ? 0 : (sum / Float(chunk.count)).squareRoot()
         chunksSinceAmbient += 1
         if rms > Self.quietRMS { loudChunks += 1 }
+
+        if let enroll = pendingEnroll, total >= enroll.endsAt {
+            pendingEnroll = nil
+            save(kind: enroll.kind, seconds: enroll.seconds, trigger: false)
+        }
+        if stateLock.withLock({ _enrolling }) { return }
 
         if let score {
             scores.append((total, score))

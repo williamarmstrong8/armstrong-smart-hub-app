@@ -98,11 +98,88 @@ private struct WakeRecordingSettings: View {
                 Label("Record wake-word moments", systemImage: "waveform.badge.mic")
             }
             LabeledContent("Saved", value: "\(summary.clips) clips, \(summary.megabytes) MB")
+            NavigationLink {
+                TeachVoiceView()
+            } label: {
+                Label("Teach Jarvis your voice", systemImage: "person.wave.2")
+            }
+            LabeledContent("Wake model", value: FileManager.default.fileExists(atPath: WakeWordDetector.customModelURL.path) ? "Trained on your voice" : "Stock")
         } header: {
             Text("Jarvis training")
         } footer: {
             Text("Keeps a few seconds of audio each time Jarvis wakes, nearly wakes, or is opened by hand, and a short sample of the room every 20 minutes. Conversations aren't recorded. It all stays on this iPad, in Files under On My iPad › Armstrong-Smart-Hub › WakeClips.")
         }
         .onAppear { summary = WakeRecorder.summary() }
+    }
+}
+
+/// Records William saying "Jarvis" and "Hey Jarvis", one clip each, for train_wake.py.
+private struct TeachVoiceView: View {
+    private static let perWord = 20
+    private enum Step: Equatable { case ready, prompt(String, Int), saved, done }
+
+    @State private var step: Step = .ready
+    @State private var counts = WakeRecorder.enrolled()
+    @State private var hearing = true
+    @State private var run: Task<Void, Never>?
+
+    var body: some View {
+        VStack(spacing: 28) {
+            Spacer()
+            switch step {
+            case .ready:
+                Text("Say each phrase when it shows, the way you'd say it to the wall.")
+                    .font(.title2).multilineTextAlignment(.center)
+                Text("20 of each. Move around: a few from the couch, a few quiet, a few with the TV on.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("Start") { start() }.buttonStyle(.borderedProminent).controlSize(.large)
+            case .prompt(let phrase, let n):
+                Text(phrase).font(.system(size: 64, weight: .semibold)).transition(.scale.combined(with: .opacity))
+                Text("\(n) of \(Self.perWord)").foregroundStyle(.secondary)
+            case .saved:
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(.green)
+            case .done:
+                Text("Done").font(.largeTitle.weight(.semibold))
+                Text("Copy WakeClips to your Mac and run the training script (scripts/wake-train).")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            if !hearing {
+                Label("The microphone isn't listening. Close Settings, wait for the dashboard, and try again.", systemImage: "mic.slash")
+                    .foregroundStyle(.orange).multilineTextAlignment(.center)
+            }
+            Spacer()
+            Text("Recorded so far: \(counts.jarvis) \"Jarvis\", \(counts.hey) \"Hey Jarvis\"").font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(40)
+        .animation(.spring(duration: 0.3), value: step)
+        .navigationTitle("Teach Jarvis your voice")
+        .onAppear {
+            WakeRecorder.shared.setEnrolling(true)
+            hearing = WakeRecorder.shared.isHearing
+        }
+        .onDisappear {
+            run?.cancel()
+            WakeRecorder.shared.setEnrolling(false)
+        }
+    }
+
+    private func start() {
+        run?.cancel()
+        run = Task {
+            for (phrase, kind) in [("Jarvis", "enroll-jarvis"), ("Hey Jarvis", "enroll-hey")] {
+                for n in 1...Self.perWord {
+                    hearing = WakeRecorder.shared.isHearing
+                    step = .prompt(phrase, n)
+                    WakeRecorder.shared.enroll(kind)
+                    try? await Task.sleep(for: .seconds(2.9))
+                    if Task.isCancelled { return }
+                    step = .saved
+                    counts = WakeRecorder.enrolled()
+                    try? await Task.sleep(for: .seconds(0.8))
+                    if Task.isCancelled { return }
+                }
+            }
+            step = .done
+        }
     }
 }
