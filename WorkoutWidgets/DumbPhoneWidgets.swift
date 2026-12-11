@@ -116,7 +116,9 @@ private struct DumbLauncherView: View {
                 Text("Hold to pick apps").font(.system(size: 22, weight: .light)).foregroundStyle(.white.opacity(0.6))
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { _, app in
-                Link(destination: app.url) {
+                // A Link in a widget always opens this app first; the system's open-URL intent goes
+                // straight to the other app.
+                Button(intent: OpenURLIntent(app.url)) {
                     Text(app.name)
                         .font(.system(size: family == .systemLarge ? 30 : 24, weight: .light))
                         .foregroundStyle(.white)
@@ -124,6 +126,7 @@ private struct DumbLauncherView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 22)

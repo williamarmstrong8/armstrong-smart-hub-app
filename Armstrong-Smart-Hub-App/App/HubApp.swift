@@ -138,6 +138,7 @@ struct MainTabView: View {
     /// Notification taps: which tab to show.
     @State private var router = AppRouter.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
     @State private var tab: HubTab = {
         #if DEBUG
         if Demo.isOn {
@@ -228,6 +229,11 @@ struct MainTabView: View {
             if let request { tab = request.tab }
         }
         .onOpenURL { url in
+            // Dumb Phone's launcher: a link to another app that landed here goes on to that app.
+            if let scheme = url.scheme, scheme != "armstronghub", !scheme.hasPrefix("com.googleusercontent") {
+                openURL(url)
+                return
+            }
             guard url.scheme == "armstronghub" else { return }
             switch url.host() {
             case "home": tab = .home
