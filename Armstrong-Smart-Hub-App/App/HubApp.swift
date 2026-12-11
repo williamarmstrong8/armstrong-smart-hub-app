@@ -92,6 +92,7 @@ struct HubApp: App {
 /// Signed in shows the tabs; signed out shows the login screen.
 struct RootView: View {
     @Environment(AppSession.self) private var session
+    @Environment(\.openURL) private var openURL
 
     #if DEBUG
     /// BRICK_PREVIEW=1 opens straight on the Brick tab with sample data, for screenshots.
@@ -118,6 +119,12 @@ struct RootView: View {
             }
         }
         .tint(HubDesign.action)
+        // Dumb Phone's launcher: a widget's link always opens the hub, so another app's link that lands here
+        // goes straight on to that app. Here rather than on the tabs, so it works signed out or mid-launch too.
+        .onOpenURL { url in
+            guard let scheme = url.scheme, scheme != "armstronghub", !scheme.hasPrefix("com.googleusercontent") else { return }
+            openURL(url)
+        }
         // No scroll bars anywhere; pages scroll without the indicator popping up.
         .scrollIndicators(.hidden)
     }
@@ -138,7 +145,6 @@ struct MainTabView: View {
     /// Notification taps: which tab to show.
     @State private var router = AppRouter.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
     @State private var tab: HubTab = {
         #if DEBUG
         if Demo.isOn {
@@ -229,11 +235,6 @@ struct MainTabView: View {
             if let request { tab = request.tab }
         }
         .onOpenURL { url in
-            // Dumb Phone's launcher: a link to another app that landed here goes on to that app.
-            if let scheme = url.scheme, scheme != "armstronghub", !scheme.hasPrefix("com.googleusercontent") {
-                openURL(url)
-                return
-            }
             guard url.scheme == "armstronghub" else { return }
             switch url.host() {
             case "home": tab = .home
