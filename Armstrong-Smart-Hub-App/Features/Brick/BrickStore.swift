@@ -166,12 +166,12 @@ final class BrickStore: NSObject {
             guard let started, isOn(started), let p = profiles.first(where: { $0.id == started }) else { return "" }
             BrickEngine.defaults.removeObject(forKey: "brick.focusStarted")
             if p.strict { return "\(p.name) is strict, so it stays on until you tap its tag." }
-            end(started)
+            end(started, fromFocus: true)
             return "Ended \(p.name)."
         }
         if isOn(p.id) { return "\(p.name) is already on." }
         if !p.lockdown, isBlocking { return "\(blockingProfile?.name ?? "A Brick") is on already." }
-        start(p)
+        start(p, fromFocus: true)
         guard isOn(p.id) else { return message ?? "Couldn't start \(p.name)." }
         BrickEngine.defaults.set(p.id.uuidString, forKey: "brick.focusStarted")
         return "\(p.name) on."
@@ -526,7 +526,8 @@ final class BrickStore: NSObject {
     // MARK: Blocking
 
     /// Starts a mode: a lockdown in its own store, or the Brick. `until` overrides the mode's timer (a schedule's end).
-    private func start(_ p: BrickProfile, until: Date? = nil, tagID: String? = nil) {
+    /// `fromFocus`: the Focus filter started it, so the Focus is already on.
+    private func start(_ p: BrickProfile, until: Date? = nil, tagID: String? = nil, fromFocus: Bool = false) {
         guard BrickEngine.start(p, until: until, tagID: tagID) else {
             message = "Pick apps or restrictions for \(p.name) first."
             return
@@ -534,14 +535,47 @@ final class BrickStore: NSObject {
         now = Date()
         reload()
         WidgetSync.brick(self)
+        if p.allowList, !fromFocus { runFocusShortcut(on: true) }
     }
 
-    /// Ends whichever kind of mode this is.
-    private func end(_ id: UUID, byTimer: Bool = false) {
+    /// Ends whichever kind of mode this is. `fromFocus`: the Focus ending ended it, so it's off already.
+    private func end(_ id: UUID, byTimer: Bool = false, fromFocus: Bool = false) {
+        let dumb = profiles.first { $0.id == id }?.allowList == true
         BrickEngine.end(id, byTimer: byTimer)
+        if BrickEngine.defaults.string(forKey: "brick.focusStarted") == id.uuidString {
+            BrickEngine.defaults.removeObject(forKey: "brick.focusStarted")
+        }
         now = Date()
         reload()
         WidgetSync.brick(self)
+        if dumb, !fromFocus { runFocusShortcut(on: false) }
+    }
+
+    // MARK: Dumb Focus
+
+    /// The two shortcuts a Dumb Phone mode runs, which just set the Dumb Focus on and off.
+    static let focusOnShortcut = "Dumb Focus On"
+    static let focusOffShortcut = "Dumb Focus Off"
+
+    /// Whether starting and ending Dumb Phone here also runs those shortcuts. iOS doesn't let an app set a Focus,
+    /// but Shortcuts can, and an app can open a shortcut by name while it's on screen.
+    var switchesFocus: Bool {
+        get { access(keyPath: \.switchesFocus); return BrickEngine.defaults.bool(forKey: "brick.switchesFocus") }
+        set {
+            withMutation(keyPath: \.switchesFocus) { BrickEngine.defaults.set(newValue, forKey: "brick.switchesFocus") }
+        }
+    }
+
+    /// Opens the shortcut, which comes back here when it's done. Only while the app is on screen: from a
+    /// schedule or a Shortcuts automation iOS won't open another app, so those set the Focus themselves.
+    private func runFocusShortcut(on: Bool) {
+        guard switchesFocus, UIApplication.shared.applicationState == .active else { return }
+        var c = URLComponents(string: "shortcuts://x-callback-url/run-shortcut")!
+        c.queryItems = [URLQueryItem(name: "name", value: on ? Self.focusOnShortcut : Self.focusOffShortcut),
+                        URLQueryItem(name: "x-success", value: "armstronghub://brick")]
+        guard let url = c.url else { return }
+        // After the tag sheet has gone, or the open is ignored.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { UIApplication.shared.open(url) }
     }
 
     /// Timers and schedules are checked while the app runs and each time it opens.

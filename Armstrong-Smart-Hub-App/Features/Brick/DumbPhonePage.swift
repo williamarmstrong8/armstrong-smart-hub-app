@@ -37,6 +37,17 @@ struct DumbPhonePage: View {
                 .padding(.horizontal, 24)
             }
 
+            BrickCard {
+                Toggle(isOn: Binding(get: { store.switchesFocus }, set: { store.switchesFocus = $0 })) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Switch the Dumb Focus too").font(.system(size: 18))
+                        Text("Bricking or unbricking Dumb Phone in the app runs your \(BrickStore.focusOnShortcut) or \(BrickStore.focusOffShortcut) shortcut, so the home screen changes with it. Shortcuts flashes up for a moment. Make the shortcuts first (step 6).")
+                            .font(.system(size: 15)).foregroundStyle(BrickLook.soft)
+                    }
+                }
+                .tint(BrickLook.bar)
+            }
+
             step(1, "Pick what stays open",
                  "Open the mode and choose Apps that stay open. Phone and Settings are never blocked. Tie it to a tag on My Bricks if you want a tap to start it.")
             step(2, "Make a Dumb Focus",
@@ -47,8 +58,10 @@ struct DumbPhonePage: View {
                  "Back in the Dumb Focus: Customize Screens → Home Screen → pick only that page. Turn on Hide Notification Badges too.")
             step(5, "Go gray",
                  "Shortcuts → Automation → + → Focus → Dumb, When Turning On, Run Immediately → Set Color Filters On. Add a second one for When Turning Off → Off. Color Filters must be set to Grayscale in Accessibility → Display & Text Size.")
-            step(6, "Start it from anywhere",
-                 "Shortcuts has Toggle Dumb Phone, so you can put it on the Action button or in Control Center. Or schedule it on Schedules.")
+            step(6, "Let bricking switch the Focus",
+                 "iOS doesn't let apps turn a Focus on, but Shortcuts can. In Shortcuts make one called \(BrickStore.focusOnShortcut) with a single Set Focus → Dumb → Turn On action, and one called \(BrickStore.focusOffShortcut) with Set Focus → Dumb → Turn Off. Then turn on Switch the Dumb Focus too, above.")
+            step(7, "Tags and schedules outside the app",
+                 "A tag tapped through a Shortcuts automation, or a schedule, runs while the app is closed, and iOS won't let it open Shortcuts. For a tag, add Set Focus → Dumb → Toggle to the tag's automation. Easiest of all: start Dumb Phone from the Focus (Control Center or the Action button), since the Focus starts the mode.")
         }
     }
 
