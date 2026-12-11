@@ -33,6 +33,9 @@ struct SettingsView: View {
                     }
                 }
                 PhoneFeaturesSettings()
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    WakeRecordingSettings()
+                }
                 GlassSection {
                     NavigationLink {
                         TestFeaturesView()
@@ -78,5 +81,28 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+    }
+}
+
+/// The wall's wake-word recordings, kept on this iPad to train Jarvis on your voice.
+private struct WakeRecordingSettings: View {
+    @State private var on = WakeRecorder.isEnabled
+    @State private var summary = WakeRecorder.summary()
+
+    var body: some View {
+        GlassSection {
+            Toggle(isOn: Binding(get: { on }, set: { value in
+                on = value
+                WakeRecorder.isEnabled = value
+            })) {
+                Label("Record wake-word moments", systemImage: "waveform.badge.mic")
+            }
+            LabeledContent("Saved", value: "\(summary.clips) clips, \(summary.megabytes) MB")
+        } header: {
+            Text("Jarvis training")
+        } footer: {
+            Text("Keeps a few seconds of audio each time Jarvis wakes, nearly wakes, or is opened by hand, and a short sample of the room every 20 minutes. Conversations aren't recorded. It all stays on this iPad, in Files under On My iPad › Armstrong-Smart-Hub › WakeClips.")
+        }
+        .onAppear { summary = WakeRecorder.summary() }
     }
 }

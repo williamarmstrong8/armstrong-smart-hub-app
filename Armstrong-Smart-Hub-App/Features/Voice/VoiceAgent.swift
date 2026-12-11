@@ -146,6 +146,15 @@ final class VoiceAgent {
     private static let followUpSeconds: Double = 1
     /// End right after this reply instead of listening for a follow-up (bedtime).
     private var endAfterReply = false
+    /// The wake clip that opened this conversation got its outcome (WakeRecorder).
+    private var wakeLabelled = true
+
+    /// Labels the clip that opened this conversation, once.
+    private func labelWake(_ outcome: String, transcript: String? = nil) {
+        guard !wakeLabelled else { return }
+        wakeLabelled = true
+        if detector?.recorder != nil { WakeRecorder.shared.outcome(outcome, transcript: transcript) }
+    }
 
     /// Ends the conversation as soon as Jarvis finishes its current reply.
     func finishAfterReply() { endAfterReply = true }
@@ -176,6 +185,8 @@ final class VoiceAgent {
             do {
                 let detector = try WakeWordDetector()
                 detector.onWake = { [weak self] score in self?.woke(score) }
+                // The wall keeps its wake-word moments to train a model on your voice.
+                if UIDevice.current.userInterfaceIdiom == .pad { detector.recorder = .shared }
                 self.detector = detector
             } catch {
                 setupError = error.localizedDescription
@@ -271,7 +282,12 @@ final class VoiceAgent {
 
     /// Tap-to-talk, and dismissing by tapping away.
     func toggle() {
-        if presented { end() } else { activate() }
+        if presented {
+            end()
+        } else {
+            if phase == .idle, detector?.recorder != nil { WakeRecorder.shared.tapped() }
+            activate()
+        }
     }
 
     // MARK: Session tokens
@@ -337,6 +353,7 @@ final class VoiceAgent {
     /// Plain "Jarvis", `since` seconds after it was said: what came after it is kept.
     private func heardName(_ since: Double) {
         guard !sleeping else { return }
+        if phase == .idle, detector?.recorder != nil { WakeRecorder.shared.heardName(since: since) }
         activate(since: since)
     }
 
@@ -347,6 +364,7 @@ final class VoiceAgent {
         notice = nil
         endAfterReply = false
         actedThisConversation = false
+        wakeLabelled = false
         activatedAt = .now
         lastActivity = .now
         socketOpen = false
@@ -467,6 +485,7 @@ final class VoiceAgent {
         case "input-transcription-completed":
             let text = (event.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
+            labelWake(DismissCommand.parse(text) != nil ? "dismissed" : "spoke", transcript: text)
             // "Close that", "cancel", "never mind": closes what's in front, with no answer.
             // Right after Jarvis did something, "cancel that" means undo it: that's the model's.
             if let dismiss = DismissCommand.parse(text), !(actedThisConversation && text.lowercased().contains("cancel")) {
@@ -857,6 +876,8 @@ final class VoiceAgent {
     /// Closes the overlay and cancels the conversation: the socket closes and anything Jarvis
     /// was still saying stops at once.
     func end(immediately: Bool = false) {
+        // Closed before anything was said: a false wake, unless the service never answered.
+        if presented { labelWake(notice != nil ? "error" : "silent") }
         audio.flushPlayback()
         followUp?.cancel()
         followUp = nil

@@ -21,6 +21,8 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
     var sustained: Float = 0.15
     /// Called on the main actor with the score that crossed the threshold.
     var onWake: (@MainActor @Sendable (Float) -> Void)?
+    /// Gets every chunk and its score, to save wake-word moments for training (iPad only).
+    var recorder: WakeRecorder?
 
     private static let chunk = 1280 // 80 ms at 16 kHz
     private static let melContext = 160 * 3 // extra samples so each chunk yields 8 full frames
@@ -82,6 +84,7 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
         queue.async {
             self.enabled = on
             if !on { self.reset() }
+            self.recorder?.reset()
         }
     }
 
@@ -112,7 +115,9 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
             let start = max(0, end - Self.chunk - Self.melContext)
             guard end - start == Self.chunk + Self.melContext else { continue }
             do {
-                try step(Array(samples[start..<end]))
+                let window = Array(samples[start..<end])
+                let (score, fired) = try step(window)
+                recorder?.feed(Array(window.suffix(Self.chunk)), score: score, fired: fired)
             } catch {
                 #if DEBUG
                 print("Wake word step failed:", error)
@@ -121,7 +126,9 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
         }
     }
 
-    private func step(_ window: [Float]) throws {
+    /// Runs the models on one chunk: its wake score (nil until there's enough history) and
+    /// whether that woke Jarvis.
+    private func step(_ window: [Float]) throws -> (Float?, Bool) {
         // 1. Mel frames for this chunk.
         let melOut = try run(mel, window, shape: [1, window.count])
         let frameCount = melOut.count / Self.melBins
@@ -130,15 +137,15 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
             melFrames.append(frame)
         }
         if melFrames.count > 120 { melFrames.removeFirst(melFrames.count - 120) }
-        guard melFrames.count >= Self.embeddingWindow else { return }
+        guard melFrames.count >= Self.embeddingWindow else { return (nil, false) }
 
         // 2. One embedding from the latest 76 frames.
         let melWindow = melFrames.suffix(Self.embeddingWindow).flatMap { $0 }
         let emb = try run(embedding, melWindow, shape: [1, Self.embeddingWindow, Self.melBins, 1])
-        guard emb.count >= Self.embeddingSize else { return }
+        guard emb.count >= Self.embeddingSize else { return (nil, false) }
         features.append(Array(emb.prefix(Self.embeddingSize)))
         if features.count > 32 { features.removeFirst(features.count - 32) }
-        guard features.count >= Self.featureWindow else { return }
+        guard features.count >= Self.featureWindow else { return (nil, false) }
 
         // 3. Score the last 16 embeddings.
         let score = try run(wake, features.suffix(Self.featureWindow).flatMap { $0 }, shape: [1, Self.featureWindow, Self.embeddingSize]).first ?? 0
@@ -152,7 +159,9 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
             features.removeAll(keepingCapacity: true)
             let handler = onWake
             Task { @MainActor in handler?(score) }
+            return (score, true)
         }
+        return (score, false)
     }
 
     private func run(_ model: Model, _ values: [Float], shape: [Int]) throws -> [Float] {
