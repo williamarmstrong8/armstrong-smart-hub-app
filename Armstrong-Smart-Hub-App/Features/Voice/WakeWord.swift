@@ -164,7 +164,19 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
 
         // 3. Score the last 16 embeddings.
         let window = features.suffix(Self.featureWindow).flatMap { $0 }
-        let score = try custom?.score(window) ?? run(wake, window, shape: [1, Self.featureWindow, Self.embeddingSize]).first ?? 0
+        let score: Float
+        if let custom, custom.gate == nil {
+            score = custom.score(window)
+        } else {
+            let stock = try run(wake, window, shape: [1, Self.featureWindow, Self.embeddingSize]).first ?? 0
+            // With a gate, the trained model only judges what the stock one already found
+            // "Jarvis"-like: it tells his voice from the TV's, never wakes on room noise alone.
+            if let custom, let gate = custom.gate {
+                score = stock >= gate ? custom.score(window) : 0
+            } else {
+                score = stock
+            }
+        }
         let now = Date()
         let previous = lastScore
         lastScore = score
@@ -198,6 +210,8 @@ nonisolated final class WakeWordDetector: @unchecked Sendable {
 nonisolated struct CustomHead: Sendable {
     let threshold: Float
     let sustained: Float
+    /// When set, the stock model's score must reach this before this head is asked.
+    let gate: Float?
     private let layers: [(w: [Float], b: [Float], inputs: Int)]
 
     init?(url: URL) {
@@ -218,6 +232,7 @@ nonisolated struct CustomHead: Sendable {
         self.layers = layers
         threshold = (json["threshold"] as? NSNumber)?.floatValue ?? 0.5
         sustained = (json["sustained"] as? NSNumber)?.floatValue ?? threshold * 0.7
+        gate = (json["gate"] as? NSNumber)?.floatValue
     }
 
     func score(_ input: [Float]) -> Float {

@@ -360,13 +360,14 @@ class Head:
             if epoch % 10 == 9 or epoch == epochs - 1:
                 print(f"  epoch {epoch + 1}: loss {loss_sum / len(x):.4f}")
 
-    def export(self, threshold: float, info: dict) -> dict:
+    def export(self, threshold: float, info: dict, gate: float | None = None) -> dict:
         return {
             "version": 1,
             "input": [FEAT_WIN, 96],
             "threshold": round(threshold, 3),
-            # Two windows in a row this high also count (as in WakeWord.swift).
-            "sustained": round(threshold * 0.7, 3),
+            # Two windows in a row this high also count (as in WakeWord.swift); off when gated.
+            "sustained": 1.01 if gate else round(threshold * 0.7, 3),
+            **({"gate": gate} if gate else {}),
             "info": info,
             **{k: [round(float(a), 6) for a in v.reshape(-1)] for k, v in self.p.items()},
             "shapes": {k: list(v.shape) for k, v in self.p.items()},
@@ -405,12 +406,12 @@ def evaluate(scores: np.ndarray, w: Windows, clips: list[Clip], threshold: float
     return recall, per_hour, false_wakes
 
 
-def pick_threshold(scores: np.ndarray, w: Windows, clips: list[Clip], max_per_hour: float) -> float:
+def pick_threshold(scores: np.ndarray, w: Windows, clips: list[Clip], max_per_hour: float, sustained: float | None = None) -> float:
     """The threshold that catches the most wakes within the false-wake budget; of equals, the
     highest (the most margin against sounds it hasn't heard yet)."""
     best, best_recall = 0.9, -1.0
     for thr in np.arange(0.9, 0.14, -0.05):
-        recall, per_hour, _ = evaluate(scores, w, clips, float(thr))
+        recall, per_hour, _ = evaluate(scores, w, clips, float(thr), sustained)
         if per_hour <= max_per_hour and recall > best_recall + 1e-9:
             best, best_recall = float(thr), recall
     return round(best, 2)
@@ -459,15 +460,18 @@ def train(clips: list[Clip], out: Path, args, rng: np.random.Generator, syntheti
     head.fit(tw.x, tw.y, rng, epochs=args.epochs)
 
     vw = all_windows(feats, val_clips, rng)
-    new = head.score(vw.x)
-    threshold = pick_threshold(new, vw, val_clips, args.max_false_per_hour)
-    recall, per_hour, fw = evaluate(new, vw, val_clips, threshold)
     stock = feats.stock_scores(vw.x)
+    new = head.score(vw.x)
+    if args.gate:
+        # Only where the stock model already heard something like it (see WakeWord.swift).
+        new = np.where(stock >= args.gate, new, 0.0)
+    threshold = pick_threshold(new, vw, val_clips, args.max_false_per_hour, 9 if args.gate else None)
+    recall, per_hour, fw = evaluate(new, vw, val_clips, threshold, 9 if args.gate else None)
     s_recall, s_per_hour, s_fw = evaluate(stock, vw, val_clips, 0.3, 0.15)
     neg_hours = sum(len(c.samples) for c in val_clips if not c.label) / RATE / 3600
     print("\nOn clips held back from training:")
     print(f"  stock model (0.3):  catches {s_recall:.0%} of your wakes, {s_fw} false wakes ({s_per_hour:.1f}/hour)")
-    print(f"  your model ({threshold:.2f}): catches {recall:.0%} of your wakes, {fw} false wakes ({per_hour:.1f}/hour)")
+    print(f"  your model ({threshold:.2f}{f', after stock {args.gate}' if args.gate else ''}): catches {recall:.0%} of your wakes, {fw} false wakes ({per_hour:.1f}/hour)")
     print(f"  over {neg_hours * 60:.1f} minutes of not-wake audio")
 
     # Final model on everything, with the threshold the held-out check chose.
@@ -480,7 +484,7 @@ def train(clips: list[Clip], out: Path, args, rng: np.random.Generator, syntheti
     final.fit(everything.x, everything.y, rng, epochs=args.epochs)
     info = {"yes": len(positives), "no": len(negatives), "heldOutRecall": round(recall, 3), "heldOutFalsePerHour": round(per_hour, 2),
             "stockRecall": round(s_recall, 3), "stockFalsePerHour": round(s_per_hour, 2)}
-    model = final.export(threshold, info)
+    model = final.export(threshold, info, args.gate or None)
     out.write_text(json.dumps(model, separators=(",", ":")))
     print(f"\nWrote {out} ({out.stat().st_size // 1024} KB). Threshold {threshold:.2f}.")
     return info
@@ -543,6 +547,8 @@ def main() -> None:
         q.add_argument("--max-false-per-hour", type=float, default=0.5)
         q.add_argument("--seed", type=int, default=1)
         q.add_argument("--voices", type=int, default=40, help="other macOS voices to say Jarvis and words like it")
+        q.add_argument("--gate", type=float, default=0.05,
+                       help="the stock model's score needed before this one is asked; 0 to run it alone")
     t.add_argument("--no-synthetic", action="store_true", help="skip other voices from macOS say")
     args = p.parse_args()
     {"train": cmd_train, "smoke": cmd_smoke}[args.cmd](args)
