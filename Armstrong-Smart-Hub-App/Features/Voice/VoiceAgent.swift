@@ -582,10 +582,12 @@ final class VoiceAgent {
     /// the level through the stereo's socket.
     private func runMusic(_ command: MusicCommand) async {
         struct Control: Encodable { let op = "control"; let action: String }
+        struct Reply: Decodable { let newSession: Bool? }
         func control(_ action: String) async {
             guard let api else { return }
             do {
-                let _: Empty = try await api.post("/api/mobile/spotify", body: Control(action: action))
+                let reply: Reply = try await api.post("/api/mobile/spotify", body: Control(action: action))
+                if reply.newSession == true { await startLevel() }
             } catch {
                 musicNotice = error.localizedDescription
             }
@@ -612,6 +614,16 @@ final class VoiceAgent {
         case .showPlayer: onPlayer?(true)
         case .hidePlayer: onPlayer?(false)
         case .startPlayer: onStartPlayer?()
+        }
+    }
+
+    /// Music Jarvis starts from nothing (a new session on the stereo) always begins at 20%,
+    /// whatever the level was left at last time.
+    static let newSessionLevel = 20
+
+    private func startLevel() async {
+        if await StereoSpeaker.shared.music("music=\(Self.newSessionLevel)") == nil {
+            musicNotice = "Can't reach the stereo to set the volume."
         }
     }
 
@@ -676,6 +688,8 @@ final class VoiceAgent {
                     }
                     output = result.output.jsonString
                     onToolRan?(name)
+                    // Music started from nothing on the stereo: start it at 20%.
+                    if result.output.value["newSession"] as? Bool == true { await startLevel() }
                     // Stopping the music puts the record player away too.
                     if name == "controlMusic", arguments.contains("pause"), result.output.value["error"] == nil {
                         onPlayer?(false)
