@@ -344,7 +344,7 @@ struct DashboardTab: View {
         return f.date(from: s)
     }
 
-    /// "Turn the music down": the stereo's music level on the audio Pi (AirPlay and Spotify alike).
+    /// "Turn the music down": the stereo's music level on the audio Pi.
     private func setMusicVolume(_ arguments: String) async -> (output: [String: Any], view: VoiceView?) {
         struct Args: Decodable { let level: Double?; let change: String? }
         let args = try? JSONDecoder().decode(Args.self, from: Data(arguments.utf8))
@@ -358,7 +358,7 @@ struct DashboardTab: View {
         return (["ok": true, "level": result.level as Any], nil)
     }
 
-    /// Changes the music's volume where it's playing. On the Stereo (Spotify or AirPlay) that's
+    /// Changes the music's volume where it's playing. On the Stereo that's
     /// the audio Pi's music level, which Jarvis also ducks; Spotify on another device (the phone,
     /// the TV) gets its own Spotify volume moved instead, since the stereo's level can't reach it.
     private func musicVolume(_ command: String) async -> (level: Int?, problem: String?) {
@@ -456,7 +456,7 @@ struct DashboardTab: View {
     /// Jarvis says goodnight.
     private func bedtime() async -> (output: [String: Any], view: VoiceView?) {
         var output: [String: Any] = ["ok": true]
-        // Spotify, wherever it's playing (the Stereo speaker, or the iPad over AirPlay).
+        // Spotify, wherever it's playing (the Stereo speaker, the phone, the TV).
         struct Pause: Encodable { let op = "control"; let action = "pause" }
         let paused: Empty? = try? await session.api.post("/api/mobile/spotify", body: Pause())
         output["musicPaused"] = paused != nil

@@ -10,7 +10,7 @@ import array, asyncio, os, signal, sys, time
 import websockets
 
 PORT = int(os.environ.get("STREAM_PORT", "8091"))
-# Jarvis's own volume, separate from AirPlay music (which the phone controls).
+# Jarvis's own volume, separate from the music.
 # Set with STREAM_GAIN_DB in the unit, or live with a "gain:-10" text message.
 GAIN = 10 ** (float(os.environ.get("STREAM_GAIN_DB", "-14")) / 20)
 
@@ -58,16 +58,13 @@ class Player:
 player = Player()
 current = None
 
-# Ducking the AirPlay music (ALSA softvol "Music") while Jarvis is up.
+# Ducking the music (ALSA softvol "Music") while Jarvis is up.
 DUCK_DB = float(os.environ.get("DUCK_DB", "-14"))   # about 80% quieter
 ducked = False
 last_activity = 0.0
 duck_task = None
 
-# The music level Jarvis sets ("turn the music down"), 0-100, kept across restarts. It's a cut on
-# top of the source's own volume, so the last one touched wins: when the phone sets its AirPlay
-# volume (shairport-sync runs airplay-volume.sh, which touches AIRPLAY_FLAG, also on connect), the
-# cut goes back to 100 and the phone's slider has its whole range again.
+# The music level Jarvis sets ("turn the music down"), 0-100, kept across restarts.
 LEVEL_FILE = os.path.expanduser("~/.music_level")
 try:
     level = max(0, min(100, int(open(LEVEL_FILE).read().strip())))
@@ -111,23 +108,6 @@ def duck(on):
     base = level_db()
     low = max(base + DUCK_DB, -40.0)
     duck_task = asyncio.ensure_future(ramp(base, low, 0.08, 4) if on else ramp(low, base, 0.6, 12))
-
-AIRPLAY_FLAG = "/tmp/airplay-volume-set"
-
-def flag_time():
-    try: return os.stat(AIRPLAY_FLAG).st_mtime
-    except OSError: return 0.0
-
-async def airplay_watch():
-    seen = flag_time()
-    while True:
-        await asyncio.sleep(1)
-        t = flag_time()
-        if t != seen:
-            seen = t
-            if level != 100:
-                print(f"AirPlay volume set on the phone: music cut {level} -> 100", flush=True)
-                set_level(100)
 
 async def duck_watchdog():
     # If the iPad goes quiet without saying "unduck", bring the music back after a minute.
@@ -180,7 +160,6 @@ async def main():
                                 max_size=2**20, ping_interval=20, ping_timeout=20):
         await set_music(level_db())
         asyncio.ensure_future(duck_watchdog())
-        asyncio.ensure_future(airplay_watch())
         await asyncio.Future()
 
 if __name__ == "__main__":

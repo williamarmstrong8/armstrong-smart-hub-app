@@ -4,7 +4,7 @@
 POST /speak  body = raw audio bytes (mp3/wav/aac/m4a...)  -> plays it
 POST /speak  JSON {"url": "http://..."}                   -> plays that URL
 GET  /health                                              -> {"ok": true}
-Plays are queued one at a time; mixes over AirPlay music via ALSA dmix.
+Plays are queued one at a time; mixes over the music via ALSA dmix.
 
 The wake-up alarm (from the wall iPad):
 POST /alarm/start  -> loops alarm.m4a, fading in from very soft over two minutes

@@ -9,11 +9,11 @@ struct SpotifyPlaying: Decodable, Equatable {
     let album: String?
     let image: String?
     let durationMs: Int
-    let progressMs: Int
-    let isPlaying: Bool
+    var progressMs: Int
+    var isPlaying: Bool
     let device: String?
     let uri: String
-    let at: String
+    var at: String
 
     /// Where the song is now, running the clock on from when the hub read it.
     func progress(at now: Date) -> Double {
@@ -21,6 +21,15 @@ struct SpotifyPlaying: Decodable, Equatable {
         var ms = Double(progressMs)
         if isPlaying, let read = ISO.parse(at) { ms += now.timeIntervalSince(read) * 1000 }
         return min(max(ms / Double(durationMs), 0), 1)
+    }
+
+    /// The same song, played or paused from now: what the wall shows before Spotify confirms it.
+    func with(isPlaying playing: Bool, at now: Date = .now) -> SpotifyPlaying {
+        var next = self
+        next.progressMs = Int(progress(at: now) * Double(durationMs))
+        next.isPlaying = playing
+        next.at = now.ISO8601Format(.iso8601(timeZone: .gmt, includingFractionalSeconds: true))
+        return next
     }
 }
 
@@ -43,6 +52,10 @@ final class NowPlayingStore {
     private(set) var playerShown = false
 
     private var seenFirst = false
+    /// A play or pause the wall already shows. When Spotify plays on the phone, the command goes
+    /// through the phone's app, which reports the change a second or more late, so until Spotify
+    /// agrees (or a few seconds pass) a stale answer mustn't flip the cover back.
+    private var expected: (isPlaying: Bool, until: Date)?
     private var lastURI: String?
     private var popupTask: Task<Void, Never>?
     /// Puts the player away a few seconds after the music stops (not when a song merely ends).
@@ -80,7 +93,16 @@ final class NowPlayingStore {
         apply(state.playing)
     }
 
-    private func apply(_ next: SpotifyPlaying?) {
+    private func apply(_ incoming: SpotifyPlaying?) {
+        var next = incoming
+        if let e = expected {
+            if Date.now > e.until || incoming == nil || incoming?.isPlaying == e.isPlaying {
+                expected = nil
+            } else if let incoming {
+                // Spotify hasn't caught up: keep the wall's own clock for the same song.
+                next = playing?.uri == incoming.uri ? playing : incoming.with(isPlaying: e.isPlaying)
+            }
+        }
         // The music stopped while the player was up: put the player away. Opening it while
         // nothing plays leaves it alone, so you can press play on it.
         let wasPlaying = playing?.isPlaying == true
@@ -135,13 +157,28 @@ final class NowPlayingStore {
     private struct ControlBody: Encodable { let op = "control"; let action: String }
     private struct ControlReply: Decodable { let playing: SpotifyPlaying? }
 
-    /// play, pause, toggle, next or previous. Updates the card straight from the answer.
+    /// play, pause, toggle, next or previous. A play or pause shows on the wall at once; the
+    /// rest updates from the answer, then from a couple of quick looks, because a phone tells
+    /// Spotify about the change late.
     func control(_ action: String, api: APIClient, toast: Toast) async {
+        if let p = playing, ["play", "pause", "toggle"].contains(action) {
+            let want = action == "toggle" ? !p.isPlaying : action == "play"
+            expected = nil
+            apply(p.with(isPlaying: want))
+            expected = (want, .now + 6)
+        }
         do {
             let reply: ControlReply = try await api.post("/api/mobile/spotify", body: ControlBody(action: action))
             if let p = reply.playing { lastURI = p.uri; apply(p) }
         } catch {
+            expected = nil
             toast.error(error)
+            await load(api: api)
+            return
+        }
+        for wait in [0.8, 1.6] {
+            try? await Task.sleep(for: .seconds(wait))
+            await load(api: api)
         }
     }
 

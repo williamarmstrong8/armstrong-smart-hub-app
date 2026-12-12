@@ -4,7 +4,7 @@ import Foundation
 ///
 /// A WebSocket to the audio Pi (Pi 4, `jarvis-stream` on :8091) that stays open while
 /// the dashboard is up. Each 24 kHz PCM16 chunk of the reply is sent the moment it
-/// arrives and goes straight into the Pi's sound card, so it's live, not AirPlay.
+/// arrives and goes straight into the Pi's sound card, so it plays live.
 /// "flush" drops what the Pi still has queued when you talk over Jarvis.
 ///
 /// If the Pi can't be reached, `isConnected` is false and VoiceAudio plays on the
@@ -55,7 +55,7 @@ nonisolated final class StereoSpeaker: NSObject, URLSessionWebSocketDelegate, @u
         task.send(.string("flush")) { _ in }
     }
 
-    /// Lowers the stereo's music (AirPlay) while Jarvis is listening or talking; the Pi
+    /// Lowers the stereo's music while Jarvis is listening or talking; the Pi
     /// restores it on "unduck", if the socket drops, or after a minute of silence.
     func duck(_ on: Bool) {
         guard let task = lock.withLock({ open ? task : nil }) else { return }
