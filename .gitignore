@@ -25,3 +25,6 @@ Armstrong-Smart-Hub-App/Features/Fitness/GymPass.txt
 # The commute card's home and office addresses (one per line), for the iPad wall
 Armstrong-Smart-Hub-App/Features/Dashboard/Commute.txt
 __pycache__/
+
+# The guestbook wall's ADMIN_KEY (from /etc/guestbook.env on the Pi), for managing cards from Home
+Armstrong-Smart-Hub-App/Features/Home/GuestbookKey.txt

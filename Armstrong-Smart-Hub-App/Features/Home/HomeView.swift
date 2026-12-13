@@ -342,6 +342,12 @@ struct HomeView: View {
                     .accessibilityHidden(true)
             }
 
+            // The TV's Polaroid wall: see every card, hide one, or delete it from the Pi.
+            if !Demo.isOn {
+                NavigationLink { GuestbookView() } label: { GuestbookRow() }
+                    .buttonStyle(.plain)
+            }
+
             // Keep the actual control mounted: a fixed-height placeholder jumps at larger text sizes.
             MediaSearchBar { searching = true }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { searchBarY = $0 }

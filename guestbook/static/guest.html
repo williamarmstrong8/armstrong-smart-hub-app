@@ -54,8 +54,8 @@
   .face > img.frame { position: absolute; inset: 0; width: 100%; height: 100%; }
   .window { position: absolute; left: 5.1136%; top: 5.6075%; width: 89.7727%; height: 73.8318%;
     background: #2a2622; overflow: hidden; }
-  .window img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .window img.develop { animation: develop 5.5s ease-out forwards; }
+  .window img, .window video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .window .develop { animation: develop 5.5s ease-out forwards; }
   @keyframes develop {
     0%   { filter: sepia(.5) saturate(0) brightness(1.9) contrast(.35) blur(1.5px); }
     35%  { filter: sepia(.45) saturate(.4) brightness(1.4) contrast(.6) blur(.6px); }
@@ -111,7 +111,7 @@
 <button class="backbtn hidden" id="backBtn">‹ Back</button>
 <header>
   <h1 id="title">Sign the wall</h1>
-  <p id="sub">Take a photo, write your name, leave a note. It goes up on the TV.</p>
+  <p id="sub">Take a photo or a short video, write your name, leave a note. It goes up on the TV.</p>
 </header>
 
 <div class="stage">
@@ -123,7 +123,7 @@
         <div class="window" id="window">
           <div class="camera" id="camera">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>
-            <span>Your photo goes here</span>
+            <span>Your photo or video goes here</span>
           </div>
         </div>
         <img class="frame" src="/static/front.png" alt="">
@@ -144,10 +144,10 @@
 <footer>
   <div id="stepStart">
     <button class="primary" id="takeBtn">Take a selfie</button>
-    <div class="row"><button class="link" id="pickBtn">or choose a photo</button></div>
+    <div class="row"><button class="link" id="videoBtn">or a video</button><button class="link" id="pickBtn">or choose one</button></div>
   </div>
   <div id="stepName" class="hidden">
-    <div class="row" style="margin-bottom:10px"><button class="ghost" id="retake">New photo</button></div>
+    <div class="row" style="margin-bottom:10px"><button class="ghost" id="retake">Retake</button></div>
     <button class="primary" id="toNote" disabled>Next: a note on the back</button>
   </div>
   <div id="stepNote" class="hidden">
@@ -164,7 +164,8 @@
 </footer>
 
 <input type="file" id="selfie" accept="image/*" capture="user">
-<input type="file" id="library" accept="image/*">
+<input type="file" id="clip" accept="video/*" capture="user">
+<input type="file" id="library" accept="image/*,video/*">
 <div class="toast" id="toast"></div>
 
 <script>
@@ -272,7 +273,7 @@
   window.addEventListener("resize", sizeLabel);
 
   // ---------- steps ----------
-  let photo = null, thumb = null, current = "Start";
+  let photo = null, thumb = null, video = null, lastInput = "selfie", current = "Start";
   // Moving forward adds a history entry, so the Back button and the phone's own back swipe step back.
   function go(name) { if (name === current) return; history.pushState({ s: name }, ""); step(name); }
   window.addEventListener("popstate", (e) => {
@@ -290,7 +291,7 @@
     $("strip").classList.toggle("live", name === "Name");
     pol.classList.toggle("flipped", name === "Note");
     const text = {
-      Start: ["Sign the wall", "Take a photo, write your name, leave a note. It goes up on the TV."],
+      Start: ["Sign the wall", "Take a photo or a short video, write your name, leave a note. It goes up on the TV."],
       Name: ["Write on the Polaroid", "Your name, or what the night was. Tap the white strip."],
       Note: ["Leave a note", "On the back, with your finger. Say hi, draw something, or skip it."],
       Done: ["You're on the wall!", "Look at the TV."],
@@ -305,45 +306,105 @@
   }
 
   // Crop the picture to a centred square: a big one for the TV's full-screen view, a small one for the wall.
-  function square(img, size, quality) {
-    const s = Math.min(img.naturalWidth, img.naturalHeight);
+  // Works for a photo or a frame of a video (w, h are its natural size).
+  function square(img, w, h, size, quality) {
+    const s = Math.min(w, h);
     const c = document.createElement("canvas"); c.width = c.height = size;
     const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
-    g.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+    g.drawImage(img, (w - s) / 2, (h - s) / 2, s, s, 0, 0, size, size);
     return c.toDataURL("image/jpeg", quality);
   }
 
+  function showInWindow(el) {
+    const win = $("window");
+    win.querySelectorAll("img, video").forEach((x) => x.remove());
+    $("camera").classList.add("hidden"); el.classList.add("develop"); win.appendChild(el);
+  }
+
   function usePhoto(file) {
-    if (!file) return;
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      photo = square(img, 1200, 0.86); thumb = square(img, 420, 0.82);
+      photo = square(img, img.naturalWidth, img.naturalHeight, 1200, 0.86);
+      thumb = square(img, img.naturalWidth, img.naturalHeight, 420, 0.82);
+      video = null;
       URL.revokeObjectURL(url);
-      const shown = new Image(); shown.src = photo; shown.className = "develop"; shown.alt = "";
-      const win = $("window"); win.querySelector("img")?.remove(); $("camera").classList.add("hidden"); win.appendChild(shown);
+      const shown = new Image(); shown.src = photo; shown.alt = "";
+      showInWindow(shown);
       go("Name");
     };
     img.onerror = () => toast("Couldn't open that photo. Try another one.");
     img.src = url;
   }
 
-  $("takeBtn").onclick = () => $("selfie").click();
-  $("pickBtn").onclick = () => $("library").click();
-  $("retake").onclick = () => $("selfie").click();
-  $("selfie").onchange = (e) => { usePhoto(e.target.files[0]); e.target.value = ""; };
-  $("library").onchange = (e) => { usePhoto(e.target.files[0]); e.target.value = ""; };
+  // A video: the Polaroid's photo is a frame from early in it (the wall shows that until the video plays).
+  const MAX_SECONDS = 60, MAX_BYTES = 200 * 1024 * 1024;
+  function useVideo(file) {
+    if (file.size > MAX_BYTES) return toast("That video is too long. Keep it under a minute.");
+    const url = URL.createObjectURL(file);
+    const v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto"; v.setAttribute("playsinline", "");
+    let done = false;
+    const fail = () => { if (done) return; done = true; URL.revokeObjectURL(url); toast("Couldn't open that video. Try another one."); };
+    const grab = () => {
+      if (done || !v.videoWidth) return;
+      done = true; clearTimeout(t);
+      photo = square(v, v.videoWidth, v.videoHeight, 1200, 0.86);
+      thumb = square(v, v.videoWidth, v.videoHeight, 420, 0.82);
+      video = file;
+      v.pause(); v.currentTime = 0; v.loop = true; v.play().catch(() => {});
+      showInWindow(v);
+      go("Name");
+    };
+    v.onloadedmetadata = () => {
+      if (v.duration > MAX_SECONDS + 1) { done = true; URL.revokeObjectURL(url); return toast("That video is too long. Keep it under a minute."); }
+      v.currentTime = Math.min(0.5, (v.duration || 1) / 2);
+    };
+    v.onseeked = grab;
+    v.onerror = fail;
+    // Some phones only paint a frame once the video has played a moment.
+    const t = setTimeout(() => { if (!done) v.play().then(() => setTimeout(() => { v.pause(); v.videoWidth ? grab() : fail(); }, 250), fail); }, 3000);
+    v.src = url;
+  }
+
+  function useFile(file) {
+    if (!file) return;
+    if (file.type.startsWith("video/") || /\.(mov|mp4|m4v|webm)$/i.test(file.name)) useVideo(file); else usePhoto(file);
+  }
+
+  const pick = (id) => { lastInput = id; $(id).click(); };
+  $("takeBtn").onclick = () => pick("selfie");
+  $("videoBtn").onclick = () => pick("clip");
+  $("pickBtn").onclick = () => pick("library");
+  $("retake").onclick = () => pick(lastInput);
+  for (const id of ["selfie", "clip", "library"]) $(id).onchange = (e) => { useFile(e.target.files[0]); e.target.value = ""; };
   $("noteUndo").onclick = () => notePad.undo();
   $("toNote").onclick = () => { label.blur(); go("Note"); };
   $("flipFront").onclick = () => history.back();
   $("backBtn").onclick = () => { label.blur(); history.back(); };
 
+  // The video goes up on its own, straight from the file, so a big one doesn't have to fit in memory twice.
+  function putVideo(id, token, file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open("PUT", `/api/cards/${id}/video?token=${encodeURIComponent(token)}`);
+      x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      x.onload = () => x.status < 300 ? resolve() : reject(new Error((() => { try { return JSON.parse(x.responseText).error; } catch { return ""; } })() || "The video didn't make it. Try again."));
+      x.onerror = () => reject(new Error("Failed to fetch"));
+      x.send(file);
+    });
+  }
+
   $("send").onclick = async () => {
     const btn = $("send"); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Sending…';
     try {
-      const body = { photo, thumb, name: labelPng(), label: label.value.trim(), note: notePad.empty ? null : notePad.png() };
+      const body = { photo, thumb, name: labelPng(), label: label.value.trim(), note: notePad.empty ? null : notePad.png(), video: !!video };
       const r = await fetch("/api/cards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Something went wrong");
+      if (video) {
+        const { id, token } = await r.json();
+        await putVideo(id, token, video, (f) => { btn.innerHTML = `<span class="spin"></span>Sending the video… ${Math.round(f * 100)}%`; });
+      }
       history.replaceState({ s: "Done" }, ""); step("Done");
       setTimeout(() => pol.classList.add("away"), 650);
     } catch (e) {
@@ -352,8 +413,9 @@
   };
 
   function reset() {
-    notePad.clear(); label.value = ""; photo = thumb = null;
-    $("window").querySelector("img")?.remove(); $("camera").classList.remove("hidden");
+    notePad.clear(); label.value = ""; photo = thumb = video = null;
+    $("window").querySelectorAll("img, video").forEach((x) => { if (x.src.startsWith("blob:")) URL.revokeObjectURL(x.src); x.remove(); });
+    $("camera").classList.remove("hidden");
     pol.style.transition = "none"; pol.classList.remove("away"); pol.style.opacity = "0";
     requestAnimationFrame(() => { pol.style.transition = ""; pol.style.opacity = "1"; });
   }

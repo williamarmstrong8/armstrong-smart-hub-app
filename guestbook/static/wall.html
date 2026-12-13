@@ -31,7 +31,13 @@
     55% { transform: rotate(calc(var(--r) + 2deg)); } 78% { transform: rotate(calc(var(--r) - .8deg)); }
     100% { transform: rotate(var(--r)); } }
   .win { position: absolute; left: 5.1136%; top: 5.6075%; width: 89.7727%; height: 73.8318%; overflow: hidden; background: #222; }
-  .win img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .win img, .win video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .win video { position: absolute; inset: 0; }
+  /* a video card on the wall: its first frame with a small play mark */
+  .play { position: absolute; right: 5%; bottom: 5%; width: 18%; aspect-ratio: 1; border-radius: 50%;
+    background: rgba(20,10,6,.6); box-shadow: 0 0 0 .15vh rgba(255,250,242,.7); }
+  .play::after { content: ""; position: absolute; left: 38%; top: 28%; border-style: solid; border-color: transparent;
+    border-width: .95vh 0 .95vh 1.5vh; border-left-color: #fffaf2; }
   .card > img.frame, .face > img.frame { position: absolute; inset: 0; width: 100%; height: 100%; }
   .name { position: absolute; left: 0; top: 79.4393%; width: 100%; height: 20.5607%; }
   /* a small wooden clothespin holding the card on the wire */
@@ -86,6 +92,13 @@
   .index b { display: block; margin-top: 2.6vh; font-size: 3.2vh; }
   .index span { display: block; margin-top: .6vh; font-size: 2.1vh; color: rgba(43,27,14,.6); }
 
+  /* always there, small, in the corner: scan to add yourself (⏯ still shows it big) */
+  .miniqr { position: fixed; right: 1.6vw; bottom: 2.2vh; z-index: 16; text-align: center; transition: opacity .4s; }
+  .miniqr img { display: block; width: 8.5vh; height: 8.5vh; background: #fff; padding: .45vh; border-radius: .6vh;
+    box-shadow: 0 .6vh 1.4vh rgba(20,6,2,.5); }
+  .miniqr span { display: block; margin-top: .5vh; font-size: 1.35vh; color: rgba(255,250,242,.85); text-shadow: 0 1px 3px rgba(0,0,0,.7); }
+  .miniqr.gone { opacity: 0; }
+
   .toast { position: fixed; left: 50%; bottom: 5vh; transform: translate(-50%, 12vh); z-index: 30; background: rgba(24,10,6,.9);
     color: var(--ink); padding: 1.6vh 2.4vw; border-radius: 99px; font-size: 2.3vh; transition: transform .35s; }
   .toast.show { transform: translate(-50%, 0); }
@@ -103,9 +116,11 @@
   </div>
   <div class="index main">
     <div class="clip"></div>
-    <img src="/qr.svg" alt=""><b id="scanTitle">Scan to sign the wall</b><span>Take a selfie, write your name, leave a note</span>
+    <img src="/qr.svg" alt=""><b id="scanTitle">Scan to sign the wall</b><span>A selfie or a short video, your name, a note</span>
   </div>
 </div>
+
+<div class="miniqr" id="miniqr"><img src="/qr.svg" alt=""><span>Add yours</span></div>
 
 <div class="overlay" id="overlay">
   <div class="dim"></div>
@@ -113,7 +128,7 @@
   <div class="big" id="big">
     <div class="flip">
       <div class="face front">
-        <div class="win"><img id="bigPhoto" alt=""><div class="fresh" id="fresh"></div></div>
+        <div class="win"><img id="bigPhoto" alt=""><video id="bigVideo" playsinline preload="auto" style="display:none"></video><div class="fresh" id="fresh"></div></div>
         <img class="frame" src="/static/front.png" alt="">
         <img class="name" id="bigName" alt="">
       </div>
@@ -135,9 +150,9 @@
   const $ = (id) => document.getElementById(id);
   const KEY = new URLSearchParams(location.search).get("key") || "";
   const COLS = 5, SVG = "http://www.w3.org/2000/svg";
-  const FRONT_MS = 3000, BACK_MS = 3000;
+  const FRONT_MS = 3000, BACK_MS = 3000, VIDEO_ARRIVAL_MAX_MS = 20000;
 
-  let cards = [], seen = null, focus = 0, bigIndex = -1, busy = false, qrOpen = false, menuArmed = 0;
+  let build = null, cards = [], seen = null, focus = 0, bigIndex = -1, busy = false, qrOpen = false, menuArmed = 0;
   const queue = [];
 
   // A stable "random" number per card, so each keeps its tilt.
@@ -154,6 +169,7 @@
     const q = $("qr");
     q.classList.toggle("show", on || !cards.length);
     q.classList.toggle("empty", !on && !cards.length);
+    $("miniqr").classList.toggle("gone", on || !cards.length);
   }
 
   // ---------- the grid ----------
@@ -164,7 +180,7 @@
       const el = document.createElement("div");
       el.className = "pol" + (c.id === pendingId ? " pending" : "");
       el.innerHTML = `<div class="card" style="--r:${((hash(c.id, 1) - .5) * 7).toFixed(2)}deg">
-          <div class="win"><img src="${src(c, c.thumb ? "thumb.jpg" : "photo.jpg")}" alt=""></div>
+          <div class="win"><img src="${src(c, c.thumb ? "thumb.jpg" : "photo.jpg")}" alt="">${c.video ? '<div class="play"></div>' : ""}</div>
           <img class="frame" src="/static/front-sm.png" alt="">
           <img class="name" src="${src(c, "name.png")}" alt="">
           <div class="clip"></div>
@@ -248,6 +264,12 @@
     const c = cards[i]; if (!c) return;
     bigIndex = i;
     $("bigPhoto").src = src(c, "photo.jpg");
+    const v = $("bigVideo");
+    if (c.video) {
+      // with sound: the launcher's WebView lets media play without a tap
+      v.loop = !opts.arrive; v.muted = false; v.src = src(c, c.video); v.style.display = "";
+      v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+    } else stopVideo();
     const fresh = $("fresh");
     fresh.classList.remove("go"); void fresh.offsetWidth;
     if (opts.arrive) fresh.classList.add("go");
@@ -261,13 +283,33 @@
     $("overlay").classList.add("show");
     paintFocus();
   }
+  function stopVideo() {
+    const v = $("bigVideo");
+    v.pause(); v.style.display = "none";
+    if (v.getAttribute("src")) { v.removeAttribute("src"); v.load(); }   // let go of the decoder
+  }
   function closeBig() {
     if (bigIndex < 0) return;
+    stopVideo();
     focus = bigIndex; bigIndex = -1;
     $("overlay").classList.remove("show"); $("banner").classList.remove("show");
     paintFocus();
   }
-  const flip = (on) => $("big").classList.toggle("flipped", on === undefined ? !$("big").classList.contains("flipped") : on);
+  // The video pauses while the back is showing and carries on when the front comes round again.
+  const flip = (on) => {
+    const back = $("big").classList.toggle("flipped", on === undefined ? !$("big").classList.contains("flipped") : on);
+    const v = $("bigVideo");
+    if (v.getAttribute("src")) back ? v.pause() : v.play().catch(() => {});
+  };
+  // On arrival a video plays through once (up to 20 s) before the card turns over.
+  function videoDone() {
+    const v = $("bigVideo");
+    return new Promise((resolve) => {
+      const end = () => { clearTimeout(t); v.removeEventListener("ended", end); v.removeEventListener("error", end); resolve(); };
+      const t = setTimeout(end, VIDEO_ARRIVAL_MAX_MS);
+      v.addEventListener("ended", end); v.addEventListener("error", end);
+    });
+  }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
@@ -282,7 +324,8 @@
       if (i < 0) continue;
       focus = i; render(id);                       // its slot waits, empty, with the wall scrolled to it
       openBig(i, { arrive: true });
-      await wait(450 + FRONT_MS);
+      if (cards[i].video) await Promise.all([wait(450 + FRONT_MS), videoDone()]);
+      else await wait(450 + FRONT_MS);
       flip(true);
       await wait(850 + BACK_MS);
       // fly: from the middle of the screen to its slot, turning back to the front on the way
@@ -292,13 +335,14 @@
         const a = big.getBoundingClientRect(), b = slot.getBoundingClientRect();
         const s = b.width / a.width;
         ov.classList.add("flying");
+        stopVideo();                               // it lands as its still frame, like the wall shows it
         flip(false);
         big.style.transform = `translate(${b.left + b.width / 2 - (a.left + a.width / 2)}px, ${b.top + b.height / 2 - (a.top + a.height / 2)}px) scale(${s})`;
         await wait(1100);
         slot.classList.remove("pending"); slot.classList.add("landed");
       }
       ov.classList.add("snap"); ov.classList.remove("show", "flying"); $("banner").classList.remove("show");
-      bigIndex = -1;
+      bigIndex = -1; stopVideo();
       await frame();
       big.style.transform = ""; ov.classList.remove("snap");
       await wait(1600);
@@ -354,7 +398,10 @@
   async function poll() {
     try {
       const r = await fetch("/api/cards", { cache: "no-store" });
-      const list = (await r.json()).cards;
+      const data = await r.json(), list = data.cards;
+      // a new version was deployed: reload, between arrivals and with no card open
+      if (build && data.build && data.build !== build && !busy && bigIndex < 0) return location.reload();
+      build = build || data.build;
       $("offline").style.display = "none";
       const ids = list.map((c) => c.id).join();
       if (seen && ids === cards.map((c) => c.id).join()) return;

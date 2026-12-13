@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     private var window: NSWindow!
     private var web: WKWebView!
+    /// The notch: now playing, timers, today and typed Jarvis, hanging from the camera (Notch/).
+    private var notch: NotchController!
 
     static func main() {
         let app = NSApplication.shared
@@ -60,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         NSApp.mainMenu = makeMenu()
         NSApp.activate()
         open("/home")
+
+        notch = NotchController()
+        notch.start()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

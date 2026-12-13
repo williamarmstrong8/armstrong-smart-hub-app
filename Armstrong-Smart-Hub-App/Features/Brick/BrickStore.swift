@@ -505,6 +505,26 @@ final class BrickStore: NSObject {
         reload()
     }
 
+    /// One-off for 2026-12-13, asked for by hand: the lockdown tag was lost, and only that tag ends a lockdown.
+    /// Ends every lockdown that's on, and unpairs the tags that were their keys, so the lost one can be deleted
+    /// and a new tag paired. Runs once, after Screen Time access is confirmed.
+    private func repairLostLockdownTag() {
+        guard !Demo.isOn else { return }
+        let key = "brick.repair.lostLockdownTag.2026-12-13"
+        guard authorized, !defaults.bool(forKey: key) else { return }
+        let keyTags = Set(lockdowns.compactMap(\.tagID))
+        let lockdownIDs = Set(profiles.filter(\.lockdown).map(\.id))
+        for l in lockdowns { end(l.profileID) }
+        var changed = false
+        for i in tags.indices where keyTags.contains(tags[i].id) || tags[i].profileID.map(lockdownIDs.contains) == true {
+            tags[i].profileID = nil
+            changed = true
+        }
+        if changed { save(tags, "brick.tags") }
+        defaults.set(true, forKey: key)
+        reload()
+    }
+
     // MARK: Sleep
 
     private struct HubSleep: Decodable {
@@ -586,6 +606,7 @@ final class BrickStore: NSObject {
         reload()
         repairEmergencyLockdowns()
         repairDecember2()
+        repairLostLockdownTag()
         if isBlocking { now = Date() }
         if let endsAt, endsAt <= Date(), let id = blockingProfileID { end(id, byTimer: true) }
         for l in lockdowns where (l.endsAt.map { $0 <= Date() } ?? false) { end(l.profileID, byTimer: true) }
