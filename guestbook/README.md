@@ -9,6 +9,8 @@ A Polaroid wall of everyone who has visited. The TV launcher's **Guestbook** til
 - Cards are kept on the Pi in `~/guestbook-data/<id>/`, never in this repo.
 - `/etc/guestbook.env` on the Pi: `ADMIN_KEY` (the TV's key for taking cards down) and, optionally, `WIFI_SSID` / `WIFI_PASSWORD` to show a join-the-Wi-Fi QR next to the main one.
 
-On the TV: arrows move, OK opens a card big and flips it, ◀ ▶ step through cards, Menu twice takes one down, ⏯ shows or hides the QR code, Back closes. There is no slideshow. A new card shows its front for 3 s, its back for 3 s, then flies onto its clip on the wire.
+On the TV: arrows move, OK opens a card big and flips it, ◀ ▶ step through cards, Menu twice takes one down (hidden, kept on disk), ⏯ shows or hides the QR code, Back closes. There is no slideshow. A new card shows its front for 3 s, its back for 3 s, then flies onto its clip on the wire.
 
 Deploy: `rsync -a server.py static guestbook.service <audio pi>:/opt/guestbook/` then `sudo systemctl restart guestbook`.
+
+On the iPhone: Home → **Guestbook** lists every card, hidden ones too, with its photo or video. From there a card can be hidden, put back, or deleted for good (`DELETE /api/cards/<id>?key=ADMIN_KEY` removes its folder). The app reads the key from `Features/Home/GuestbookKey.txt`, which is kept out of git; the phone must be on the home Wi-Fi.

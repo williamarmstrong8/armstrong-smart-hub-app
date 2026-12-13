@@ -7,7 +7,8 @@ Runs on the audio Pi, on the home Wi-Fi only (nothing is reachable from the inte
   /qr.svg    QR code for the guest page; /wifi.svg joins the Wi-Fi when WIFI_SSID is set
 
 Cards live in DATA_DIR/<id>/ as photo.jpg, thumb.jpg, name.png, note.png (optional) and card.json.
-Hiding a card needs ADMIN_KEY (the TV passes it); nothing is ever deleted from disk by the server.
+Hiding a card needs ADMIN_KEY (the TV passes it). Deleting one (DELETE /api/cards/<id>?key=..., from
+the iPhone app) removes its folder from disk for good.
 
 Settings come from the environment (/etc/guestbook.env): PORT, DATA_DIR, GUEST_URL, ADMIN_KEY,
 WIFI_SSID, WIFI_PASSWORD.
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -181,6 +183,21 @@ class Handler(BaseHTTPRequestHandler):
                 (d / "card.json").write_text(json.dumps(meta))
             return self.send(200, {"ok": True})
         return self.send(404, {"error": "not found"})
+
+    def do_DELETE(self):
+        u = urlparse(self.path)
+        m = re.match(r"^/api/cards/([a-z0-9]{12})$", u.path)
+        if not m:
+            return self.send(404, {"error": "not found"})
+        if not self.is_admin(parse_qs(u.query)):
+            return self.send(403, {"error": "not allowed"})
+        d = DATA / m.group(1)
+        if not d.is_dir():
+            return self.send(404, {"error": "not found"})
+        with lock:
+            shutil.rmtree(d, ignore_errors=True)
+        print(f"card {m.group(1)} deleted by {self.client_address[0]}", flush=True)
+        return self.send(200, {"ok": True})
 
     def add_card(self):
         ip = self.client_address[0]
