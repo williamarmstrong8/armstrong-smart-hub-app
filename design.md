@@ -124,6 +124,7 @@ From the repository root:
 
 ```sh
 python3 scripts/check-design-system.py
+python3 scripts/check-hub-contract.py
 ./scripts/check-media-cache.sh
 git diff --check
 ```

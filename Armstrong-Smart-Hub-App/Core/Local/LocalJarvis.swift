@@ -8,7 +8,9 @@ import Foundation
 /// - tool: money, calendar, habits, weather, fitness, to-dos and memory run here; lights,
 ///   movies, the Pi and app changes go on to the Pi.
 /// - intent: the Pi guesses the screen (its router model); the phone fills in its own cards.
-/// - log: kept here; what's worth remembering is worked out by a small model through the Pi.
+/// - log: kept here; what's worth remembering is worked out by a small model through the Pi. Each
+///   exchange is also added to the Pi's shared Jarvis log, so texts, the phone's chat and the Mac's
+///   notch know what was said on the wall (and recall searches theirs).
 nonisolated enum LocalJarvis {
     static var db: LocalDB { .shared }
 
@@ -29,11 +31,12 @@ nonisolated enum LocalJarvis {
                 args = parsed
             }
             if name == "askHub" { return .ok(await askHub(args as? [String: Any] ?? [:], template: req.original)) }
+            if name == "recall" { return .ok(await recall(args as? [String: Any] ?? [:], template: req.original)) }
             return .ok(await run(name, args as? [String: Any] ?? [:]))
         }
         r["POST /api/mobile/voice/session"] = { req in
             let habits = LocalHabits.habits().map { ["id": $0["id"] ?? "", "name": $0["name"] ?? ""] }
-            return await LocalHub.forwardJSON(req.original, body: ["habits": habits, "memory": memoryInstructions()], timeout: 30)
+            return await LocalHub.forwardJSON(req.original, body: ["habits": habits, "memory": memoryInstructions(), "surface": "wall"], timeout: 30)
         }
         r["POST /api/mobile/voice/intent"] = { req in
             var reply = await LocalHub.forwardJSON(req.original, timeout: 10)
@@ -52,8 +55,36 @@ nonisolated enum LocalJarvis {
             db.run("insert into voice_log (heard, reply, created_at) values (?, ?, ?)", [heard, said, LocalDB.iso(Date())])
             let original = req.original
             Task.detached(priority: .background) { await learn(heard: heard, reply: said, via: original) }
+            Task.detached(priority: .background) { await shareWithHub(heard: heard, reply: said, via: original) }
             return .done
         }
+    }
+
+    // MARK: The shared log on the Pi
+
+    /// Adds one wall exchange to the Pi's shared Jarvis log (/api/mobile/jarvis/log). Best effort:
+    /// the wall's own voice_log already has it, so a miss only means the other devices don't see it.
+    static func shareWithHub(heard: String, reply: String, via original: URLRequest) async {
+        _ = try? await LocalHub.forward(original, path: "/api/mobile/jarvis/log", method: "POST",
+                                        body: ["surface": "wall", "heard": heard, "reply": reply], timeout: 15)
+    }
+
+    /// What was said on the other devices (texts, the phone's chat, the Mac's notch), from the Pi's
+    /// shared log. The wall's own exchanges are left out: voice_log already has them.
+    static func elsewhere(_ query: String, via original: URLRequest) async -> [Any] {
+        var c = URLComponents()
+        c.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "exclude", value: "wall"), URLQueryItem(name: "limit", value: "10")]
+        guard let (data, http) = try? await LocalHub.forward(original, path: "/api/mobile/jarvis/log?\(c.percentEncodedQuery ?? "")", method: "GET", timeout: 10),
+              http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        return json["forModel"] as? [Any] ?? []
+    }
+
+    /// Facts and past requests from here, plus what was said on his other devices.
+    static func recall(_ a: [String: Any], template: URLRequest) async -> [String: Any] {
+        let q = a["query"] as? String ?? ""
+        let other = await elsewhere(q, via: template)
+        return ["output": ["facts": findMemories(q).map(\.text), "pastRequests": searchRequests(q), "otherDevices": other]]
     }
 
     // MARK: Tools

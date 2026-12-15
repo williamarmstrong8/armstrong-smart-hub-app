@@ -4,7 +4,9 @@ import Foundation
 /// instructions and tools it gives the iPad's voice agent (/api/mobile/voice/session), each
 /// model step goes through the hub's /api/mobile/llm relay, and each tool runs on the hub
 /// through /api/mobile/voice/tool. Tools that run against the iPhone's own data (money,
-/// calendar, habits, fitness, to-dos, memory) stay on the phone, so the notch leaves them out.
+/// calendar, habits, fitness, to-dos, learned facts) stay on the phone, so the notch leaves them out.
+/// Conversations are shared, though: each turn goes into the Pi's Jarvis log, the hub's instructions
+/// carry what was said on the wall, the phone and by text, and recall searches all of it.
 final class JarvisChat: @unchecked Sendable {
     static let shared = JarvisChat()
 
@@ -17,7 +19,7 @@ final class JarvisChat: @unchecked Sendable {
     /// The iPhone-only tools, and the iPad's screen-only ones.
     private static let skipped: Set<String> = [
         "showFinance", "showCalendar", "addCalendarEvent", "editCalendarEvent", "deleteCalendarEvent", "showHabits", "setHabit",
-        "showFitness", "remember", "forget", "recall", "showTodos", "addTodos", "checkTodo", "removeTodo", "clearDoneTodos",
+        "showFitness", "remember", "forget", "showTodos", "addTodos", "checkTodo", "removeTodo", "clearDoneTodos",
         "closeScreen", "openPlayer", "askHub",
     ]
 
@@ -29,6 +31,12 @@ final class JarvisChat: @unchecked Sendable {
     func turn(history: [[String: String]], on event: @escaping (Event) -> Void) async throws {
         let (system, tools) = try await context()
         var messages: [[String: Any]] = history.map { ["role": $0["role"] ?? "user", "content": $0["content"] ?? ""] }
+        var answer = ""
+        var finished = false
+        // Only a turn that came to an end is shared; a failed or stopped one isn't.
+        defer {
+            if finished, let heard = history.last(where: { $0["role"] == "user" })?["content"] { share(heard: heard, reply: answer) }
+        }
 
         for _ in 0..<Self.maxSteps {
             try Task.checkCancellation()
@@ -57,7 +65,8 @@ final class JarvisChat: @unchecked Sendable {
                 default: break
                 }
             }
-            if calls.isEmpty { return }
+            answer = text
+            if calls.isEmpty { finished = true; return }
 
             var content: [[String: Any]] = []
             if !text.isEmpty { content.append(["type": "text", "text": text]) }
@@ -86,7 +95,7 @@ final class JarvisChat: @unchecked Sendable {
         let cached = lock.withLock { setup }
         if let cached, cached.at.timeIntervalSinceNow > -300 { return (cached.system, cached.tools) }
 
-        let json = try await hub.post("/api/mobile/voice/session", [:], timeout: 30)
+        let json = try await hub.post("/api/mobile/voice/session", ["surface": "mac"], timeout: 30)
         guard let config = json["config"] as? [String: Any], let instructions = config["instructions"] as? String else {
             throw HubError(message: "The hub didn't send Jarvis's instructions.")
         }
@@ -101,10 +110,21 @@ final class JarvisChat: @unchecked Sendable {
         Right now you're not on the wall: William typed this into the notch on his Mac, and he reads your reply there.
         - Write, don't speak: one or two short sentences, plain text, no markdown, no lists.
         - There is no screen for cards here, so put the one fact that answers him in the sentence.
-        - Money, his calendar, habits, fitness, to-dos and your memory live on his iPhone: for those, tell him to ask in the Hub app on his phone.
+        - Money, his calendar, habits, fitness, to-dos and the facts you've learned about him live on his iPhone: for those, tell him to ask in the Hub app on his phone.
+        - What he said to you on the wall, his phone or by text is shared with you here (see "Lately on his other devices", and recall for older).
         """
         lock.withLock { setup = (system, tools, Date()) }
         return (system, tools)
+    }
+
+    /// Adds the turn to the Pi's shared Jarvis log, in the background. A miss only means the other devices don't see it.
+    private func share(heard: String, reply: String) {
+        let hub = hub
+        Task.detached(priority: .background) {
+            _ = try? await hub.post("/api/mobile/jarvis/log", [
+                "surface": "mac", "heard": String(heard.prefix(2000)), "reply": String(reply.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000)),
+            ], timeout: 10)
+        }
     }
 
     /// A few words for what Jarvis is doing, under his reply.
@@ -121,6 +141,7 @@ final class JarvisChat: @unchecked Sendable {
         case "showWeather": return "Weather…"
         case "showPi", "controlPi": return "The Pi…"
         case "askHub": return "Looking into it…"
+        case "recall": return "Remembering…"
         case "shipAppChange", "appChangeStatus", "undoAppChange", "cancelAppChanges", "createApp", "installAppBuild": return "App changes…"
         default: return "Working…"
         }

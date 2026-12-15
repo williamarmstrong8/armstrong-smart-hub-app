@@ -38,10 +38,15 @@ nonisolated enum LocalAgent {
     /// meant to be said aloud, and fewer steps.
     static func turn(history: [[String: String]], model: String, template: URLRequest, voice: Bool = false, send: ([String: Any]) -> Void) async throws {
         var messages: [[String: Any]] = history.map { ["role": $0["role"] ?? "user", "content": $0["content"] ?? ""] }
-        let device = voice ? (tools: [String: Any](), skills: "") : await deviceTools(template)
+        async let deviceDefs = voice ? (tools: [String: Any](), skills: "") : deviceTools(template)
+        // What he said to Jarvis on the wall, the Mac or by text lately (not for the wall's askHub: it has its own).
+        async let elsewhereBlock = voice ? "" : elsewhere(template)
+        let device = await deviceDefs
         var tools = localTools
         for (name, def) in device.tools { tools[name] = def }
-        let system = instructions(skills: device.skills, voice: voice)
+        let other = await elsewhereBlock
+        let system = instructions(skills: device.skills, voice: voice) + (other.isEmpty ? "" : "\n\n\(other)")
+        var answer = ""
 
         for _ in 0..<(voice ? 8 : maxSteps) {
             try Task.checkCancellation()
@@ -73,6 +78,7 @@ nonisolated enum LocalAgent {
                 default: break
                 }
             }
+            answer = text
             if failed || calls.isEmpty { break }
 
             var content: [[String: Any]] = []
@@ -92,6 +98,26 @@ nonisolated enum LocalAgent {
         }
         send(["t": "answered"])
         send(["t": "done"])
+        if !voice, let heard = history.last(where: { $0["role"] == "user" })?["content"] {
+            await shareWithHub(heard: heard, reply: answer, template)
+        }
+    }
+
+    // MARK: The shared log on the Pi
+
+    /// The Pi's ready-made prompt block of what was said on his other devices in the last two days ("" without the Pi).
+    static func elsewhere(_ template: URLRequest) async -> String {
+        guard let (data, http) = try? await LocalHub.forward(template, path: "/api/mobile/jarvis/log?exclude=phone&hours=48&limit=12", method: "GET", timeout: 8),
+              http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
+        return json["prompt"] as? String ?? ""
+    }
+
+    /// Adds this chat turn to the Pi's shared Jarvis log, so the wall, texts and the Mac know about it. Best effort.
+    static func shareWithHub(heard: String, reply: String, _ template: URLRequest) async {
+        let reply = String(reply.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+        _ = try? await LocalHub.forward(template, path: "/api/mobile/jarvis/log", method: "POST",
+                                        body: ["surface": "phone", "heard": String(heard.prefix(2000)), "reply": reply], timeout: 10)
     }
 
     static func relayRequest(_ template: URLRequest, body: [String: Any]) throws -> URLRequest {

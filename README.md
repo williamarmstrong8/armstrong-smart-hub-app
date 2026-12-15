@@ -1,7 +1,8 @@
 # Armstrong Hub (iOS / iPad)
 
-The native app for [Armstrong Hub](https://github.com/williamarmstrong8/armstrong-smart-hub). It signs in to the hub
-(`armstrong-smart-hub.vercel.app`) and uses its `/api/mobile` API; every secret stays on the hub.
+The native app for [Armstrong Hub](https://github.com/williamarmstrong8/armstrong-smart-hub). It pairs with the house
+hub on the Raspberry Pi (tailnet only) and uses its `/api/mobile` API; every secret stays on the hub. The app keeps
+William's own data itself (a SQLite database, synced between the iPhone and the wall over iCloud).
 
 - **iPhone:** tabs for the agent, home, finance, calendar and habits.
 - **iPad:** an always-on dashboard with "Hey Jarvis", a hands-free voice agent.
@@ -79,6 +80,27 @@ The Walkman is a Sony WM-41, photo by Dillan Payne,
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), via
 [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sony_Walkman_WM-41.jpg); the background was removed and
 the four top keys cut into their own layers (`Walkman*` image sets).
+
+## One Jarvis memory across devices
+
+Jarvis talks on the wall, in the iPhone's chat, in the Mac's notch and over iMessage. Each one adds every exchange
+(what William said and what Jarvis answered, no tool output) to the hub's shared log (`/api/mobile/jarvis/log`): the
+wall from its voice log (`LocalJarvis`), the phone's chat at the end of each turn (`LocalAgent`), the notch after each
+reply (`desktop/Notch/JarvisChat.swift`), and texts on the hub. Each surface's instructions carry the last two days
+from the others, and `recall` searches all of them, so something found on the wall can be asked about by text later.
+The facts Jarvis learns about him (`voice_memories`) stay on the phone.
+
+## Hub contract
+
+The hub writes `contracts/hub-contract.json` from its zod schemas: every Jarvis tool and where it runs, and the cards
+it sends the wall. Before building anything that talks to the hub, check the Swift against it:
+
+```sh
+python3 scripts/check-hub-contract.py    # reads ../Armstrong-Smart-Hub, or HUB_CONTRACT=path
+```
+
+It fails when a tool named in `LocalJarvis` or the notch is gone from the hub, when the hub moves a tool to the phone
+that `LocalJarvis.localTools` doesn't answer, or when a card's fields no longer decode into `VoiceModels.swift`.
 
 ## Design
 
