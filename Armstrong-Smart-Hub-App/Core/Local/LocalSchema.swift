@@ -235,6 +235,15 @@ nonisolated enum LocalSchema {
         create index if not exists sync_changes_queued on sync_changes (queued);
         create table if not exists sync_records (name text primary key, tbl text not null, pk text not null, system blob);
         """,
+        // 14: office snacks, by the code scanned off them (a barcode or QR code), with what the
+        // label says. food_id is the diet food a scan logs, so its FODMAP rating is the usual one.
+        """
+        create table if not exists diet_snacks (
+          code text primary key, name text not null, brand text, serving text, food_id text,
+          nutrition text, ingredients text, drink integer not null default 0, source text not null,
+          created_at text not null, updated_at text not null
+        );
+        """,
     ]
 
     static func migrate(_ db: LocalDB) {

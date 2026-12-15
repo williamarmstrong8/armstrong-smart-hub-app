@@ -51,6 +51,7 @@ final class BackgroundRefresh {
         // Money: the 7 am / 7 pm sync, so the page is already fresh when opened.
         if !Demo.isOn { await LocalFinance.syncIfDue() }
         AlcoholStore.shared.sync()
+        await DietInbox.pull(api: api)
         await CheckinStore.shared.load(api: api)
         // The briefing loads the Fitness snapshot, which also goes on to Health and the widgets.
         // Calendar load and spending for the stats, and "Drinks at …?" for likely bar charges.

@@ -202,6 +202,8 @@ final class DietStore {
         rating.insert(food.id)
         defer { rating.remove(food.id) }
         guard let r = await DietFoodRater.rate(food.name), let level = FodmapLevel(rawValue: r.level) else { return }
+        // Rated some other way while the model thought (he rated it, or a snack's label did).
+        guard customFoods.first(where: { $0.id == food.id })?.level == .unknown else { return }
         applyRating(food.id, level: level, groups: r.groups.compactMap(FodmapGroup.init(rawValue:)), tip: r.tip)
     }
 
@@ -256,6 +258,11 @@ final class DietStore {
     func rate(_ food: DietFood, _ level: FodmapLevel) {
         guard customFoods.contains(where: { $0.id == food.id }) else { return }
         applyRating(food.id, level: level, groups: level == .low ? [] : food.groups, tip: "You rated it.")
+    }
+
+    /// Sets one of his foods' rating from what's known about it (an office snack's ingredients).
+    func setRating(_ food: DietFood, level: FodmapLevel, groups: [FodmapGroup], tip: String?) {
+        applyRating(food.id, level: level, groups: level == .low ? [] : groups, tip: tip)
     }
 
     func removeCustomFood(_ food: DietFood) {

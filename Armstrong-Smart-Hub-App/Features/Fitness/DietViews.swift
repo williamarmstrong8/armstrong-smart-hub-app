@@ -33,6 +33,11 @@ struct DietCard: View {
     @State private var receiptPhotos: [PhotosPickerItem] = []
     /// Whether the meal being read came from a receipt, for the reading title and "Try again".
     @State private var fromReceipt = false
+    // An office snack: the scanner, then the new-snack sheet the first time a code is seen.
+    @State private var snacks = OfficeSnacks.shared
+    @State private var scanningSnack = false
+    @State private var scannedCode: String?
+    @State private var newSnack: ScannedCode?
 
     private enum Mode: Equatable {
         case idle, feeling, choosing, kitchen, listening
@@ -55,6 +60,12 @@ struct DietCard: View {
             }
         }
         .sheet(item: $sheet) { $0.view }
+        .fullScreenCover(isPresented: $scanningSnack, onDismiss: scannedSnack) {
+            SnackScanner { scannedCode = $0 }
+        }
+        .sheet(item: $newSnack) { item in
+            OfficeSnackSheet(code: item.code) { snack in go(.confirm(snacks.meal(of: snack))) }
+        }
         .photosPicker(isPresented: $pickingReceipt, selection: $receiptPhotos, maxSelectionCount: 3, matching: .images)
         .onChange(of: receiptPhotos) { _, items in
             guard !items.isEmpty else { return }
@@ -184,7 +195,7 @@ struct DietCard: View {
     private var choosing: some View {
         let hasKitchen = !store.pantry.isEmpty
         return VStack(alignment: .leading, spacing: 12) {
-            stepTitle("Log a meal", subtitle: hasKitchen ? "Pick from your kitchen, type or say it, or add a receipt" : "Type or say it, or add a receipt") { go(.idle) }
+            stepTitle("Log a meal", subtitle: hasKitchen ? "Pick from your kitchen, type or say it, scan an office snack, or add a receipt" : "Type or say it, scan an office snack, or add a receipt") { go(.idle) }
             if hasKitchen {
                 DietCardButton(title: "From my kitchen", symbol: "refrigerator", primary: true) {
                     picked = []
@@ -197,7 +208,23 @@ struct DietCard: View {
                 DietCardButton(title: "Record", symbol: "mic.fill", primary: !hasKitchen) { startListening() }
                     .matchedGeometryEffect(id: "secondary", in: morph)
             }
-            DietCardButton(title: "DoorDash receipt", symbol: "doc.text.viewfinder", primary: false) { pickingReceipt = true }
+            HStack(spacing: 10) {
+                DietCardButton(title: "Office", symbol: "qrcode.viewfinder", primary: false) { scanningSnack = true }
+                DietCardButton(title: "Receipt", symbol: "doc.text.viewfinder", primary: false) { pickingReceipt = true }
+            }
+        }
+    }
+
+    // MARK: Office snack
+
+    /// A known snack goes straight to confirm; a new code asks what it is first.
+    private func scannedSnack() {
+        guard let code = scannedCode else { return }
+        scannedCode = nil
+        if let snack = snacks.find(code) {
+            go(.confirm(snacks.meal(of: snack)))
+        } else {
+            newSnack = ScannedCode(code: code)
         }
     }
 
@@ -360,8 +387,17 @@ struct DietCard: View {
                             Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Fit.action)
                         }
                     }
-                    Text("Is this right? · \(read.at.formatted(date: .omitted, time: .shortened))")
-                        .font(.subheadline).foregroundStyle(BrickLook.soft)
+                    // Any day, not just now: the time it was eaten, back as far as he likes.
+                    DatePicker("Eaten at", selection: Binding(get: { read.at }, set: { date in
+                        var changed = read
+                        // A meal the clock picked follows the new time; one he or the reading named stays.
+                        if read.slot == .of(read.at), read.slot != .snack { changed.slot = .of(date) }
+                        changed.at = date
+                        mode = .confirm(changed)
+                    }), in: ...Date.now.addingTimeInterval(3600), displayedComponents: [.date, .hourAndMinute])
+                    .labelsHidden()
+                    .datePickerStyle(.compact)
+                    .accessibilityLabel("When you ate it")
                 }
                 Spacer(minLength: 4)
                 Button { cancel() } label: {
@@ -546,6 +582,7 @@ struct DietPage: View {
                 DietDayLog(store: store, day: localDay(), sheet: $sheet)
             }
             kitchen
+            OfficeSnacksSection()
             if !store.checks.isEmpty { felt }
             foodsToWatch(insights)
             if !insights.agreeable.isEmpty { agreeable(insights) }

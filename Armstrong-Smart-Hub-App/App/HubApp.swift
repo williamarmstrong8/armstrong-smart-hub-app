@@ -75,6 +75,10 @@ struct HubApp: App {
                 .onChange(of: scenePhase) { _, p in if p == .background { watch.live.save() } }
                 // Drinks logged while the hub was out of reach.
                 .onChange(of: scenePhase) { _, p in if p == .active, session.isSignedIn { AlcoholStore.shared.sync() } }
+                // Meals agents sent to the Pi's food API join the diet log.
+                .onChange(of: scenePhase, initial: true) { _, p in
+                    if p == .active, session.isSignedIn { Task { await DietInbox.pull(api: session.api) } }
+                }
                 // Opening the app at the gym puts the pass up, once a visit.
                 .onChange(of: scenePhase, initial: true) { _, p in
                     if p == .active, session.isSignedIn, UIDevice.current.userInterfaceIdiom == .phone {

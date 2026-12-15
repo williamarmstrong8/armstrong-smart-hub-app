@@ -30,7 +30,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Scans a page from a book so you can save a quote from it.</string>
+	<string>Scans a page from a book so you can save a quote from it, and scans office snacks and their labels for the diet log.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Lets the hub check what it has already written to Health.</string>
 	<key>NSHealthUpdateUsageDescription</key>

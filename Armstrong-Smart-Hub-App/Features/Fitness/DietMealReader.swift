@@ -33,7 +33,9 @@ enum DietMealReader {
 
         \(rules)
         - meal: the meal only if he said which one; else "unsaid".
-        - time: always "".
+        - time: only if he said when ("yesterday", "last night", "Tuesday at 7", "this morning"), as \
+        "yyyy-MM-dd HH:mm" (now is \(Self.now.string(from: at))), using the meal's usual time when he gave a day \
+        but no time; else "".
         - If there's no food at all, return an empty list.
 
         He said: "\(said)"
@@ -71,6 +73,14 @@ enum DietMealReader {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    /// "Monday 2026-12-14 13:05", so "yesterday" and "Tuesday" can be worked out.
+    private static let now: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "EEEE yyyy-MM-dd HH:mm"
         return f
     }()
 
