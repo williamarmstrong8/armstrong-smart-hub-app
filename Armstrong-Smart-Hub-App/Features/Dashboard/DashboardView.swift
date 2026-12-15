@@ -84,7 +84,7 @@ enum KeepAwake {
 }
 
 /// The iPad's always-on hub on the wall, in the iPhone app's look: the time and how you're
-/// doing, a glance at the weather, your fitness and the Pi, then the house, new transactions
+/// doing, a glance at the weather and a big clock, the Pi, then the house, new transactions
 /// and the next three days, with today's habits down the side.
 struct DashboardTab: View {
     @Environment(AppSession.self) private var session
@@ -260,7 +260,7 @@ struct DashboardTab: View {
         if let p = music.popup { lines.append("- A pop-up shows the song that just started: \(p.title).") }
         if let popup = voice.wallPopup { lines.append("- A popup is up: \(popup.text).") }
         if !music.playerShown, !sleep.asleep {
-            lines.append("- The wall: the time, weather, fitness, the Pi, \(Commute.isCommuteTime(now) ? "the commute (in place of the lights)" : "the lights"), the next event, recent money and today's habits.")
+            lines.append("- The wall: a big clock, the weather, the Pi, \(Commute.isCommuteTime(now) ? "the commute (in place of the lights)" : "the lights"), the next event, recent money and today's habits.")
         }
 
         // Music.
@@ -585,7 +585,7 @@ struct DashboardView: View {
         // Holding the weather card: the wall's settings, the card demo and the account.
         .sheet(isPresented: $settings) {
             WallSettingsSheet(onAddressChange: { Task { await commute.load() } }) {
-                WallCardDemo(home: home, weather: weather, fitness: fitness, music: music, commute: commute,
+                WallCardDemo(home: home, weather: weather, music: music, commute: commute,
                              calendar: calendar) { e in
                     Task { await home.toggle(e, api: session.api, toast: toast) }
                 }
@@ -620,13 +620,12 @@ struct DashboardView: View {
 
     // MARK: Glance
 
-    /// What the time of day calls for: the weather from 5 AM, readiness joining it at 8; from
-    /// 10 PM, tomorrow's forecast and how the day went.
+    /// The weather (from 10 PM, tomorrow's forecast) beside a big clock, StandBy style; the
+    /// album cover takes the clock's place while music plays.
     private var glance: some View {
         TimelineView(.everyMinute) { context in
             let hour = Calendar.current.component(.hour, from: context.date)
             let night = hour >= 22 || hour < 5
-            let readinessTime = hour >= 8 && hour < 22
             HStack(alignment: .top, spacing: Self.spacing) {
                 Group {
                     if night {
@@ -637,7 +636,7 @@ struct DashboardView: View {
                 }
                 // Holding the weather opens the wall's settings.
                 .onLongPressGesture(minimumDuration: 1) { settings = true }
-                // While music plays, the square album cover takes the fitness card's place.
+                // While music plays, the square album cover takes the clock's place.
                 if music.showsCard {
                     NowPlayingTile(store: music) { action in
                         Task { await music.control(action, api: session.api, toast: toast) }
@@ -645,15 +644,13 @@ struct DashboardView: View {
                         Task { await music.connect(api: session.api, toast: toast) }
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                } else if night {
-                    DayEndTile(store: fitness).wallSquare()
-                } else if readinessTime {
-                    FitnessTile(store: fitness).wallSquare()
+                } else {
+                    ClockTile().wallSquare()
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             .animation(.smooth(duration: 0.5), value: music.showsCard)
-            .animation(.smooth(duration: 0.6), value: readinessTime)
             .animation(.smooth(duration: 0.6), value: night)
         }
     }

@@ -77,7 +77,6 @@ struct WallSettingsSheet<Demo: View>: View {
 struct WallCardDemo: View {
     let home: HomeStore
     let weather: WeatherStore
-    let fitness: FitnessStore
     let music: NowPlayingStore
     let commute: CommuteStore
     let calendar: CalendarResponse?
@@ -102,8 +101,7 @@ struct WallCardDemo: View {
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.height), spacing: spacing), count: 3),
                               alignment: .leading, spacing: 28) {
-                        item("Readiness", "8 AM – 10 PM") { FitnessTile(store: fitness) }
-                        item("Body Battery", "10 PM – 5 AM") { DayEndTile(store: fitness) }
+                        item("Clock", "Except while music plays") { ClockTile() }
                         item("Now playing", "While music plays") { nowPlaying }
                     }
                 }

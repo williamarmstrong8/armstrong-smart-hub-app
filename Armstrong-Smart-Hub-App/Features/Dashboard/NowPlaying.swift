@@ -224,7 +224,7 @@ final class NowPlayingStore {
 
 // MARK: The card
 
-/// Stands in for the fitness card while music plays: just the album cover, filling the card.
+/// Stands in for the clock card while music plays: just the album cover, filling the card.
 /// Tap to pause or play; hold for Reconnect Spotify.
 ///
 /// Square, one card tall: the weather card beside it gives up the width. The plain background

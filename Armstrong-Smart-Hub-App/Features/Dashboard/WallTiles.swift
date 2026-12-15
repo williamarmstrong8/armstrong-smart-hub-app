@@ -10,7 +10,7 @@ extension EnvironmentValues {
     @Entry var wallCardHeight: CGFloat = WallCard.height
 }
 
-/// A wall card as wide as it is tall (fitness, the album cover); the weather card beside it
+/// A wall card as wide as it is tall (the clock, the album cover); the weather card beside it
 /// takes what's left of the row.
 private struct WallSquare: ViewModifier {
     @Environment(\.wallCardHeight) private var height
@@ -22,7 +22,8 @@ extension View {
 }
 
 /// A soft card on the wall: its label and an icon across the top and one big answer along the
-/// bottom, all the same height.
+/// bottom, all the same height. Like StandBy, what's inside is sized off the card itself, so the
+/// answer fills most of it and reads from across the room.
 struct GlanceTile<Content: View, Corner: View>: View {
     let title: String
     @ViewBuilder var corner: Corner
@@ -32,17 +33,21 @@ struct GlanceTile<Content: View, Corner: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
-                BrickCaps(text: title).foregroundStyle(BrickLook.soft).lineLimit(1)
+                Text(title.uppercased())
+                    .font(.system(size: max(13, height * 0.055), weight: .semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(BrickLook.soft)
+                    .lineLimit(1)
                 Spacer(minLength: 8)
                 corner
             }
-            .frame(height: 36)
-            Spacer(minLength: 12)
+            .frame(height: max(36, height * 0.13))
+            Spacer(minLength: 8)
             content
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 16)
-        .padding(.bottom, 20)
+        .padding(.horizontal, height * 0.08)
+        .padding(.top, height * 0.06)
+        .padding(.bottom, height * 0.07)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: height)
         .background(BrickLook.card, in: RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
@@ -51,27 +56,47 @@ struct GlanceTile<Content: View, Corner: View>: View {
     }
 }
 
-/// One big light value with a short note under it, readable across the room.
+/// One big light value with a short note under it, readable across the room. Its size is a
+/// share of the card's height: numbers take about 40% of it, words a little less over two lines.
 struct BigValue: View {
     let value: String
     var note: String?
     var tint: Color = BrickLook.ink
+    /// The value's font size as a share of the card's height.
+    var scale: CGFloat = 0.4
+    var lines: Int = 1
+    @Environment(\.wallCardHeight) private var height
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(value)
-                .font(.system(size: 60, weight: .light).monospacedDigit())
+                .font(.system(size: height * scale, weight: .light).monospacedDigit())
                 .foregroundStyle(tint)
                 .contentTransition(.numericText())
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
+                .lineLimit(lines)
+                .minimumScaleFactor(0.35)
             Text(note ?? " ")
-                .font(.system(size: 17, weight: .medium))
+                .font(.system(size: max(17, height * 0.075), weight: .medium))
                 .foregroundStyle(BrickLook.soft)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The icon in a card's corner, sized off the card.
+struct CornerIcon: View {
+    let systemName: String
+    var tint: Color = BrickLook.soft
+    var multicolor = false
+    @Environment(\.wallCardHeight) private var height
+
+    var body: some View {
+        Image(systemName: systemName)
+            .symbolRenderingMode(multicolor ? .multicolor : .monochrome)
+            .font(.system(size: max(26, height * 0.13)))
+            .foregroundStyle(tint)
     }
 }
 
@@ -101,9 +126,7 @@ struct WallLightCard: View {
         let on = entity.isOn
         let tint = entity.rgbColor.map { Color(rgb: $0) } ?? .orange
         GlanceTile(title: "") {
-            Image(systemName: on ? "lightbulb.fill" : "lightbulb")
-                .font(.system(size: 30, weight: .regular))
-                .foregroundStyle(on ? tint : BrickLook.soft)
+            CornerIcon(systemName: on ? "lightbulb.fill" : "lightbulb", tint: on ? tint : BrickLook.soft)
                 .contentTransition(.symbolEffect(.replace))
         } content: {
             BigValue(value: entity.name,
@@ -162,25 +185,27 @@ struct WallLightRow: View {
     var body: some View {
         let on = entity.isOn
         let tint = entity.rgbColor.map { Color(rgb: $0) } ?? .orange
-        HStack(spacing: 16) {
+        // Sized off the row: one light gets one huge row, five share the card's height.
+        let type = min(max(height * 0.36, 24), 84)
+        HStack(spacing: type * 0.55) {
             Image(systemName: on ? "lightbulb.fill" : "lightbulb")
-                .font(.system(size: 26, weight: .regular))
+                .font(.system(size: type, weight: .regular))
                 .foregroundStyle(on ? tint : BrickLook.soft)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 34)
+                .frame(width: type * 1.3)
             Text(entity.name)
-                .font(.system(size: 26, weight: .regular))
+                .font(.system(size: type, weight: .regular))
                 .foregroundStyle(on ? BrickLook.ink : BrickLook.soft)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(0.5)
             Spacer(minLength: 8)
             Text(entity.isUnavailable ? "Unavailable" : on ? "\(entity.brightnessPct)%" : "Off")
-                .font(.system(size: 18, weight: .medium).monospacedDigit())
+                .font(.system(size: type * 0.8, weight: .light).monospacedDigit())
                 .foregroundStyle(BrickLook.soft)
                 .contentTransition(.numericText())
                 .lineLimit(1)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, max(22, type * 0.7))
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .background(BrickLook.card, in: RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
@@ -213,13 +238,11 @@ struct WeatherTile: View {
         let w = store.weather
         GlanceTile(title: "Outside") {
             if let w {
-                Image(systemName: WeatherLook.symbol(w.current.code, isDay: w.current.isDay))
-                    .symbolRenderingMode(.multicolor)
-                    .font(.system(size: 34))
+                CornerIcon(systemName: WeatherLook.symbol(w.current.code, isDay: w.current.isDay), multicolor: true)
             }
         } content: {
             if let w {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
                     BigValue(value: "\(w.current.temp)°", note: w.current.label)
                     if let today = w.days.first {
                         DayRange(low: today.low, high: today.high, now: w.current.temp)
@@ -237,8 +260,10 @@ private struct DayRange: View {
     let low: Int
     let high: Int
     var now: Int?
+    @Environment(\.wallCardHeight) private var height
 
     var body: some View {
+        let dot = max(22, height * 0.07)
         HStack(spacing: 14) {
             label("arrow.down", "\(low)°")
             GeometryReader { geo in
@@ -246,27 +271,27 @@ private struct DayRange: View {
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(LinearGradient(colors: [.cyan, .green, .yellow, .orange], startPoint: .leading, endPoint: .trailing))
-                        .frame(height: 10)
+                        .frame(height: dot * 0.45)
                     if let now {
                         let at = min(max(Double(now - low) / span, 0), 1)
                         Circle()
                             .fill(BrickLook.ink)
                             .overlay(Circle().strokeBorder(BrickLook.card, lineWidth: 3))
-                            .frame(width: 22, height: 22)
-                            .offset(x: (geo.size.width - 22) * at)
+                            .frame(width: dot, height: dot)
+                            .offset(x: (geo.size.width - dot) * at)
                     }
                 }
                 .frame(maxHeight: .infinity)
             }
-            .frame(height: 22)
+            .frame(height: dot)
             label("arrow.up", "\(high)°")
         }
     }
 
     private func label(_ icon: String, _ text: String) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(BrickLook.soft)
-            Text(text).font(.system(size: 26, weight: .light).monospacedDigit())
+            Image(systemName: icon).font(.system(size: max(15, height * 0.05), weight: .semibold)).foregroundStyle(BrickLook.soft)
+            Text(text).font(.system(size: max(26, height * 0.09), weight: .light).monospacedDigit())
         }
         .fixedSize()
     }
@@ -283,13 +308,11 @@ struct ForecastTile: View {
         let day = store.weather.flatMap { w in w.days.count > (early ? 0 : 1) ? w.days[early ? 0 : 1] : nil }
         GlanceTile(title: early ? "Today" : "Tomorrow") {
             if let day {
-                Image(systemName: WeatherLook.symbol(day.code))
-                    .symbolRenderingMode(.multicolor)
-                    .font(.system(size: 34))
+                CornerIcon(systemName: WeatherLook.symbol(day.code), multicolor: true)
             }
         } content: {
             if let day {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
                     BigValue(value: "\(day.high)°", note: note(day))
                     DayRange(low: day.low, high: day.high)
                 }
@@ -306,35 +329,46 @@ struct ForecastTile: View {
     }
 }
 
-// MARK: Fitness
+// MARK: Clock
 
-/// At night: what's left in the tank. Body Battery big (last night's sleep when there's no
-/// reading), with the day's steps underneath when the hub has them.
-struct DayEndTile: View {
-    let store: FitnessStore
+/// The time, StandBy style: the hour stacked over the minutes, as big as the square card
+/// allows, with the day across the top. 12-hour, no AM/PM: it's a wall, you know.
+struct ClockTile: View {
+    @Environment(\.wallCardHeight) private var height
 
     var body: some View {
-        let energy = store.energy
-        GlanceTile(title: energy != nil ? "Body Battery" : "Sleep") {
-            Image(systemName: energy != nil ? "bolt.fill" : "moon.fill")
-                .font(.system(size: 24))
-                .foregroundStyle(energy != nil ? Fit.energy : Fit.sleep)
-        } content: {
-            if store.loaded {
-                if let energy {
-                    BigValue(value: "\(energy)", note: stepsNote ?? Status.word(energy), tint: Fit.energy)
-                } else {
-                    BigValue(value: store.sleepScore.map(String.init) ?? "–", note: stepsNote ?? "Last night", tint: Fit.sleep)
+        TimelineView(.everyMinute) { context in
+            let now = context.date
+            let cal = Calendar.current
+            let h = cal.component(.hour, from: now) % 12
+            let size = height * 0.4
+            GlanceTile(title: now.formatted(.dateTime.weekday(.wide))) {
+                Text(now.formatted(.dateTime.month(.abbreviated).day()))
+                    .font(.system(size: max(15, height * 0.065), weight: .medium).monospacedDigit())
+                    .foregroundStyle(BrickLook.soft)
+                    .lineLimit(1)
+            } content: {
+                VStack(alignment: .leading, spacing: 0) {
+                    digits(String(h == 0 ? 12 : h), size: size, tint: BrickLook.ink)
+                    digits(String(format: "%02d", cal.component(.minute, from: now)), size: size, tint: BrickLook.soft)
                 }
-            } else {
-                Placeholder(error: store.error)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentTransition(.numericText())
+                .animation(.smooth, value: now)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(now.formatted(date: .complete, time: .shortened))
         }
     }
 
-    private var stepsNote: String? {
-        guard let steps = store.today?.steps else { return nil }
-        return "\(steps.formatted()) steps today"
+    /// One line of the clock, its frame trimmed to the digits so the two lines sit close.
+    private func digits(_ text: String, size: CGFloat, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundStyle(tint)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .frame(height: size * 0.86)
     }
 }
 
@@ -358,17 +392,16 @@ struct NextEventTile: View {
                 if let alarm {
                     alarm
                 } else {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 26))
-                        .foregroundStyle(next.map { Color(hexForWhiteText: $0.color) } ?? BrickLook.soft)
+                    CornerIcon(systemName: "calendar",
+                               tint: next.map { Color(hexForWhiteText: $0.color) } ?? BrickLook.soft)
                 }
             } content: {
                 if let next {
-                    BigValue(value: next.title, note: when(next, now: context.date))
+                    BigValue(value: next.title, note: when(next, now: context.date), scale: 0.2, lines: 2)
                 } else if calendar?.status == "connected" {
-                    BigValue(value: "Nothing planned", note: "The next few days are free", tint: BrickLook.soft)
+                    BigValue(value: "Nothing planned", note: "The next few days are free", tint: BrickLook.soft, scale: 0.2, lines: 2)
                 } else if needsConnect {
-                    BigValue(value: "Connect", note: "Tap to sign in to Google Calendar", tint: BrickLook.soft)
+                    BigValue(value: "Connect", note: "Tap to sign in to Google Calendar", tint: BrickLook.soft, scale: 0.2, lines: 2)
                 } else {
                     Placeholder(error: nil)
                 }
@@ -408,23 +441,6 @@ struct NextEventTile: View {
         if minutes < 60 { text += " · in \(max(minutes, 1)) min" }
         else if minutes < 6 * 60 { text += " · in \(minutes / 60)h \(minutes % 60)m" }
         return text
-    }
-}
-
-/// Today's Training Readiness, big, in its color, and the one word for it.
-struct FitnessTile: View {
-    let store: FitnessStore
-
-    var body: some View {
-        GlanceTile(title: "Readiness") {
-            Image(systemName: "figure.run").font(.system(size: 24)).foregroundStyle(Fit.readiness)
-        } content: {
-            if store.loaded {
-                BigValue(value: store.readinessScore.map(String.init) ?? "–", note: Status.word(store.readinessScore), tint: Fit.readiness)
-            } else {
-                Placeholder(error: store.error)
-            }
-        }
     }
 }
 
