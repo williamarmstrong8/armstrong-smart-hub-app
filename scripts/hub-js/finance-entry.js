@@ -79,7 +79,14 @@
     ).filter((name) => !isBuiltInCategory(name));
     const netWorthSnapshots = I.snapshots.map((row) => ({ date: row.date, value: Number(row.value) }));
 
-    const board = buildDashboard({ errors: I.sync.notices, accounts }, I.historyDays, categoryOverrides, I.queue);
+    // Earlier balance readings, so each account's balance can be checked against its transactions.
+    const balanceHistory = (I.balanceHistory ?? []).map((row) => ({
+      accountId: row.account_id,
+      balance: Number(row.balance),
+      at: epochSeconds(row.balance_date),
+    }));
+    const board = buildDashboard(
+      { errors: I.sync.notices, accounts }, I.historyDays, categoryOverrides, I.queue, balanceHistory);
     const recurring = detectRecurring(board.transactions, new Set(I.ignored), I.now / 1000);
     const history = bestSeries(netWorthSnapshots, board.netWorthSeries);
     const categories = [...new Set([...customCategories, ...board.transactions.map((t) => t.category)])];

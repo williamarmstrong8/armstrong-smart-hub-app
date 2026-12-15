@@ -244,6 +244,14 @@ nonisolated enum LocalSchema {
           created_at text not null, updated_at text not null
         );
         """,
+        // 15: each account's balance once a day (the last sync of the day wins), so the Finance
+        // page can check that a balance moved by exactly what posted since an earlier reading.
+        """
+        create table if not exists account_balances (
+          day text not null, account_id text not null, balance text not null, balance_date text not null,
+          updated_at text not null, primary key (day, account_id)
+        );
+        """,
     ]
 
     static func migrate(_ db: LocalDB) {

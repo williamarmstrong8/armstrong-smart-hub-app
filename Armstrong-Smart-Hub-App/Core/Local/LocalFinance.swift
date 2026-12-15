@@ -289,6 +289,9 @@ nonisolated enum LocalFinance {
             "ignored": db.query("select id from recurring_ignored").compactMap { $0["id"] },
             "goal": LocalHub.orNull(db.one("select value from app_settings where key = 'net_worth_goal'")?["value"]),
             "snapshots": db.query("select day as date, value from net_worth_snapshots order by day"),
+            "balanceHistory": db.query(
+                "select account_id, balance, balance_date from account_balances where day >= ? order by day",
+                [utcDay(Date().addingTimeInterval(-45 * 86_400))]),
         ]
     }
 
@@ -374,6 +377,13 @@ nonisolated enum LocalFinance {
                         """,
                         [id, account["name"], account["institution"], account["currency"], account["balance"],
                          account["available_balance"], account["balance_date"], account["raw"], now])
+                    // Today's reading of the balance, for the balance check (see checkAccount in finance.ts).
+                    db.run(
+                        """
+                        insert into account_balances (day, account_id, balance, balance_date, updated_at) values (?, ?, ?, ?, ?)
+                        on conflict (day, account_id) do update set balance = excluded.balance,
+                          balance_date = excluded.balance_date, updated_at = excluded.updated_at
+                        """, [utcDay(), id, account["balance"], account["balance_date"], now])
                     if let transactions = account["transactions"] as? [[String: Any]] {
                         for t in transactions {
                             db.run(

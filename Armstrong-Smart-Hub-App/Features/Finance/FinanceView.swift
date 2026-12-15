@@ -125,10 +125,11 @@ struct FinanceView: View {
         let expenses = store.expenses
         let tripped = expenses.tripTransactionIds
         let covered = expenses.month(d.transactions, counted: Self.countsAsSpending).covered
+        // Refunds, returns and Venmo paybacks come off, the same way the month's bars count them.
         let spent = max(d.transactions
-            .filter { $0.netEffect < 0 && !$0.hold && Self.countsAsSpending($0) && !tripped.contains($0.id)
+            .filter { Self.countsAsSpending($0) && !tripped.contains($0.id)
                 && Calendar.current.isDate($0.date, equalTo: .now, toGranularity: .month) }
-            .reduce(0) { $0 + abs($1.netEffect) } - covered, 0)
+            .reduce(0) { $0 + $1.spending } - covered, 0)
         let owed = d.accounts.filter(\.isLiability).reduce(0) { $0 + $1.magnitude }
         return VStack(spacing: 0) {
             BrickCaps(text: "Spent in \(month)").foregroundStyle(BrickLook.soft)
@@ -515,6 +516,20 @@ private struct AccountsCard: View {
     var hideInvestments = false
     @State private var open = false
 
+    private var toLook: Int { accounts.filter { $0.check?.needsLook == true }.count }
+
+    /// One line under the account on whether its balance agrees with its transactions.
+    static func checkLine(_ check: AccountCheck, _ currency: String) -> String? {
+        let since = check.since.map { Date(timeIntervalSince1970: $0).formatted(.dateTime.month(.abbreviated).day()) } ?? ""
+        switch check.status {
+        case .ok: return "Matches transactions since \(since)"
+        case .off where check.reversed == true: return "Charges look signed backwards since \(since)"
+        case .off: return "\(Fmt.compact(abs(check.gap ?? 0), currency)) unaccounted for since \(since)"
+        case .stale: return "Bank hasn't updated in \(check.days ?? 0) days"
+        case .waiting: return nil
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
@@ -523,6 +538,11 @@ private struct AccountsCard: View {
                 HStack {
                     Text("Accounts").font(.headline)
                     Spacer()
+                    // Closed, the card still says when a balance doesn't add up.
+                    if !open, toLook > 0 {
+                        Label(toLook == 1 ? "1 to check" : "\(toLook) to check", systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote.weight(.medium)).foregroundStyle(.orange)
+                    }
                     Image(systemName: "chevron.right")
                         .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(open ? 90 : 0))
@@ -539,6 +559,12 @@ private struct AccountsCard: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(a.name).font(.subheadline.weight(.medium)).lineLimit(1)
                             Text(a.institution).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            if let check = a.check, let line = Self.checkLine(check, a.currency) {
+                                Label(line, systemImage: check.needsLook ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(check.needsLook ? Color.orange : Color.secondary)
+                                    .lineLimit(2)
+                            }
                         }
                         Spacer()
                         Text(hideInvestments && a.kind == .investment ? "••••"

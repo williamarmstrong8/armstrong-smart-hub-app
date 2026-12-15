@@ -8,7 +8,8 @@
 //
 //   node scripts/hub-js/build.mjs
 //
-// Tests for the fitness modules: node --test scripts/hub-js/src/tests/
+// Tests (finance runs against the built finance.js, so build first):
+//   node --test scripts/hub-js/src/tests/*.test.mts
 //
 // Each module's types are stripped with Node's own stripper, its imports of
 // other bundled modules become lazy lookups in a small module table, and its

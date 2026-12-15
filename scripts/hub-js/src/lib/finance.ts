@@ -3,6 +3,7 @@ import {
   accountSetErrors,
   institutionName,
   type SimpleFinAccountSet,
+  type SimpleFinTransaction,
 } from "@/lib/simplefin";
 
 export { CATEGORIES, UNCATEGORIZED, type Category };
@@ -22,6 +23,8 @@ export type NormalizedAccount = {
   kind: AccountKind;
   /** True when the account represents money owed. */
   isLiability: boolean;
+  /** A liability that reports what's owed as positive, so its signs are flipped to match. */
+  flipped: boolean;
   /** Balance exactly as reported, signed. */
   rawBalance: number;
   /** Always positive: the magnitude of what is held or owed. */
@@ -31,6 +34,8 @@ export type NormalizedAccount = {
   availableBalance: number | null;
   balanceDate: number;
   transactionCount: number;
+  /** Whether the balance agrees with the transactions; null for investment accounts. */
+  check: AccountCheck | null;
 };
 
 export type NormalizedTransaction = {
@@ -51,6 +56,11 @@ export type NormalizedTransaction = {
   /** A pending $1 card check (Lyft, gas pumps) that drops off or becomes the real charge. */
   hold: boolean;
   category: Category;
+  /**
+   * What this adds to spending: positive for a charge, negative for a refund or payback,
+   * zero for income, transfers and card checks (see spendingAmount).
+   */
+  spend: number;
   /** "manual" once the user has picked or confirmed the category. */
   categorySource: "auto" | "manual";
   /**
@@ -87,6 +97,10 @@ const INVESTMENT_PATTERNS =
 const WEAK_PATTERN = /\btst ?\*|\bsq ?\*/i;
 
 const CATEGORY_PATTERNS: [Category, RegExp][] = [
+  // Card perks paid back as statement credits. They land on the card as money in, and
+  // under the tag of what they cover they offset that spending instead of reading as pay.
+  ["Food & Drinks", /\b(dining credit|restaurant credit|doordash credit|dashpass credit)\b/i],
+  ["Travel", /\b(travel credit|airline (fee )?credit|global entry credit|tsa ?pre ?check credit)\b/i],
   [
     // First, so a landlord's ACH ("APF SABET MANAGEMENT ... ACH") isn't read as a transfer.
     "Rent",
@@ -99,7 +113,10 @@ const CATEGORY_PATTERNS: [Category, RegExp][] = [
   ],
   [
     "Transfers",
-    /\b(transfer|xfer|payment thank you|online payment|autopay|auto ?pay|pymt|card payment|credit card|bill ?pay|zelle|venmo|cash app|paypal transfer|ach)\b/i,
+    // Not a bare "ach": banks put it on any electronic debit, so Con Ed and Rocket Money
+    // ("BUSINESS TO BUSINESS ACH ...") were dropping out of spending as transfers. Card
+    // payments by ACH still say so ("ACH PMT", "CRCARDPMT", "E-PAYMENT").
+    /\b(transfer|xfer|payment thank you|online payment|autopay|auto ?pay|pymt|ach pmt|crcardpmt|e-?payment|directpay|card payment|credit card|credit crd|bill ?pay|paypal transfer)\b/i,
   ],
   [
     "Subscriptions & Fees",
@@ -117,7 +134,8 @@ const CATEGORY_PATTERNS: [Category, RegExp][] = [
   ],
   [
     "Transport",
-    /\b(uber|lyft|taxi|transit|metro|mta|omny|subway pass|bart|caltrain|parking|gas|shell|chevron|exxon|bp |mobil|fuel|toll|ez ?pass|car wash|auto ?zone|dmv)\b/i,
+    // "gas" but not the gas bill ("gas company", "gas & electric"), which is a utility.
+    /\b(uber|lyft|taxi|transit|metro|mta|omny|subway pass|bart|caltrain|parking|gas(?! ?(company|co\b|bill|(and|&) ?electric))|shell|chevron|exxon|bp |mobil|fuel|toll|ez ?pass|car wash|auto ?zone|dmv)\b/i,
   ],
   [
     "Travel",
@@ -127,11 +145,11 @@ const CATEGORY_PATTERNS: [Category, RegExp][] = [
     // Recurring software and media. Checked before utilities so "internet" or
     // "phone" in a SaaS name doesn't read as a household bill.
     "Subscriptions & Fees",
-    /\b(netflix|hulu|spotify|apple music|icloud|disney ?\+?|hbo|max|paramount|peacock|youtube premium|patreon|amazon prime|prime video|squarespace|google workspace|google one|cursor|openai|chatgpt|anthropic|claude\.ai|github|dropbox|notion|figma|adobe|rocket money|vpn|subscription|membership fee)\b/i,
+    /\b(netflix|hulu|spotify|apple music|icloud|disney ?\+?|hbo|max\.com|paramount|peacock|youtube premium|patreon|amazon prime|prime video|squarespace|google workspace|google one|cursor|openai|chatgpt|anthropic|claude\.ai|github|dropbox|notion|figma|adobe|rocket money|vpn|subscription|membership fee)\b/i,
   ],
   [
     "Bills & Utilities",
-    /\b(electric|utility|utilities|water|sewer|gas company|comcast|xfinity|spectrum|verizon|at&t|t-?mobile|internet|phone|insurance|rent|mortgage|hoa|storage|waste|energy)\b/i,
+    /\b(electric|utility|utilities|water|sewer|gas company|con ?ed(ison)?|cecony|national grid|pseg|comcast|xfinity|spectrum|verizon|at&t|t-?mobile|internet|phone|insurance|rent(?!\W*the\W*runway)|mortgage|hoa|storage|waste|energy)\b/i,
   ],
   [
     "Lifestyle",
@@ -158,20 +176,44 @@ const CATEGORY_PATTERNS: [Category, RegExp][] = [
 ];
 
 /**
- * Money arriving through Venmo is mostly friends paying back their share of a
- * meal or round, so it defaults to Food & Drinks, where it offsets spending
- * (see isSpendingOffset). Outgoing Venmo stays a neutral transfer.
+ * Venmo is a pot for splitting meals and rounds with friends: paybacks come in, his
+ * share of the next one goes out. Both directions default to Food & Drinks so they
+ * net against each other there (see isSpendingOffset). Counting only the paybacks,
+ * as before, shrank Food & Drinks by everything he paid friends.
  */
 const VENMO = /\bvenmo\b/i;
 
+/** Other person-to-person money: could be a split, a gift or his own money moving, so always asked. */
+const P2P = /\b(zelle|cash ?app|square cash)\b/i;
+
+/** Tags money never counts as spent under, in either direction. */
+const NOT_SPENDING = new Set<Category>(["Income", "Transfers"]);
+
 /**
- * Money coming in under Food & Drinks (a Venmo payback, a restaurant refund)
- * reduces that category's spending rather than counting as income.
+ * Money coming in under a spending tag (a Venmo payback, a return, a card's dining
+ * credit) reduces that tag's spending rather than counting as income.
  */
 export function isSpendingOffset(
   transaction: Pick<NormalizedTransaction, "netEffect" | "category">,
 ): boolean {
-  return transaction.netEffect > 0 && transaction.category === "Food & Drinks";
+  return (
+    transaction.netEffect > 0 &&
+    transaction.category !== UNCATEGORIZED &&
+    !NOT_SPENDING.has(transaction.category)
+  );
+}
+
+/**
+ * What one transaction adds to spending: the charge as a positive amount, an offset
+ * (refund, payback, credit) as a negative one, and zero for income, transfers and
+ * the $1 card checks. The one rule every spending total uses, on the phone too.
+ */
+export function spendingAmount(
+  transaction: Pick<NormalizedTransaction, "netEffect" | "category" | "hold">,
+): number {
+  if (transaction.hold || NOT_SPENDING.has(transaction.category)) return 0;
+  if (transaction.netEffect < 0) return -transaction.netEffect;
+  return isSpendingOffset(transaction) ? -transaction.netEffect : 0;
 }
 
 /**
@@ -195,12 +237,13 @@ function pinnedCategory(text: string): Category | undefined {
 }
 
 /**
- * A Venmo cash-out landing in the bank is the payback pot arriving. A remembered
- * or hand-picked "Transfers" tag would hide it from the Food & Drinks counter, so
- * incoming Venmo tagged Transfers is counted as an offset there instead.
+ * Venmo moving between the bank and the pot is the splitting itself. A remembered or
+ * hand-picked "Transfers" tag would take one side out of Food & Drinks and leave the
+ * other in, so Venmo tagged Transfers counts under Food & Drinks in both directions.
+ * Any other tag picked by hand stands.
  */
-function venmoPayback(category: Category, netEffect: number, text: string): Category {
-  return category === "Transfers" && netEffect > 0 && VENMO.test(text) ? "Food & Drinks" : category;
+function venmoPot(category: Category, text: string): Category {
+  return category === "Transfers" && VENMO.test(text) ? "Food & Drinks" : category;
 }
 
 export function categorize(description: string, amount: number): Category {
@@ -218,12 +261,18 @@ export function categorizeWithConfidence(
 ): { category: Category; confident: boolean } {
   const text = description.toLowerCase();
 
-  if (amount > 0 && VENMO.test(text)) return { category: "Food & Drinks", confident: true };
+  // Paybacks in are nearly always a split; money out to Venmo is usually one, so it's asked.
+  if (VENMO.test(text)) return { category: "Food & Drinks", confident: amount > 0 };
+  if (P2P.test(text)) return { category: "Transfers", confident: false };
 
   for (const [category, pattern] of CATEGORY_PATTERNS) {
     if (pattern.test(text)) {
       // A pattern like "refund" can appear on a charge; trust the sign over the word.
       if (category === "Income" && amount < 0) continue;
+      // Interest paid to him is income, not a fee.
+      if (category === "Subscriptions & Fees" && amount > 0 && /\binterest\b/i.test(text)) {
+        return { category: "Income", confident: true };
+      }
       return { category, confident: pattern !== WEAK_PATTERN };
     }
   }
@@ -231,13 +280,56 @@ export function categorizeWithConfidence(
   return amount > 0 ? { category: "Income", confident: false } : { category: UNCATEGORIZED, confident: false };
 }
 
-function classifyAccount(name: string, institution: string, balance: number): AccountKind {
+/** Card products whose names say nothing about credit ("Sapphire Reserve", "Venture X"). */
+const CARD_PRODUCTS =
+  /\b(sapphire|freedom|slate|venture|quicksilver|savor|spark|platinum card|gold card|blue cash|everyday|cash preferred|double cash|custom cash|active cash|autograph|bilt|apple card|prime visa|world elite)\b/i;
+const BANK_ACCOUNT = /\b(checking|savings|banking|money market|share draft)\b/i;
+/** A payment arriving to pay down a balance: only cards and loans receive one. */
+const PAYMENT_RECEIVED =
+  /\b(payment thank you|payment received|autopay pymt|automatic payment|directpay|mobile payment|internet payment|online payment)\b/i;
+/** A transaction that is a payment toward the balance, in either sign convention. */
+const ANY_PAYMENT = /\b(payment|pymt|autopay|auto ?pay|directpay)\b/i;
+
+type RawTransaction = SimpleFinTransaction;
+
+const statementText = (t: RawTransaction) => `${t.payee ?? ""} ${t.description ?? ""} ${t.memo ?? ""}`;
+
+function classifyAccount(
+  name: string,
+  institution: string,
+  balance: number,
+  transactions: RawTransaction[],
+): AccountKind {
   const haystack = `${name} ${institution}`;
   if (INVESTMENT_PATTERNS.test(haystack)) return "investment";
   if (/\b(loan|mortgage|heloc|student)\b/i.test(haystack)) return "loan";
-  if (LIABILITY_PATTERNS.test(haystack)) return "credit";
-  // No name signal: a persistently negative balance is the only remaining hint.
+  if (LIABILITY_PATTERNS.test(haystack) || CARD_PRODUCTS.test(name)) return "credit";
+  if (BANK_ACCOUNT.test(name)) return "cash";
+  // A card paid down to $0 has no negative balance to give it away, but its payments still arrive.
+  if (transactions.some((t) => parseAmount(t.amount) > 0 && PAYMENT_RECEIVED.test(statementText(t)))) {
+    return "credit";
+  }
   return balance < 0 ? "credit" : "cash";
+}
+
+/**
+ * Whether a card or loan reports what's owed as a positive number. SimpleFIN signs
+ * everything from the holder's side (charges negative, payments positive, a balance
+ * owed negative), and most institutions follow it; a few flip all three. The old test
+ * was the sign of the balance, which goes wrong the day a card is paid to $0 or
+ * overpaid, so this reads the charges instead: on a flipped account they're positive.
+ */
+function owedIsPositive(transactions: RawTransaction[], rawBalance: number): boolean {
+  let charges = 0;
+  let payments = 0;
+  for (const t of transactions) {
+    const sign = Math.sign(parseAmount(t.amount));
+    if (ANY_PAYMENT.test(statementText(t))) payments += sign;
+    else charges += sign;
+  }
+  if (charges !== 0) return charges > 0;
+  if (payments !== 0) return payments < 0;
+  return rawBalance > 0;
 }
 
 function parseAmount(value: string | undefined): number {
@@ -268,7 +360,7 @@ export type Dashboard = {
     lastMonthToDate: number;
     byCategory: { category: Category; amount: number }[];
   };
-  /** Cash sitting in checking and sweep accounts. */
+  /** Cash sitting in checking and savings (the brokerage's cash sweep is left out with the brokerage). */
   cash: number;
   /** Newly synced transactions still on their auto-suggested tag, newest first. */
   toReview: NormalizedTransaction[];
@@ -284,20 +376,25 @@ export function buildDashboard(
   historyDays: number,
   categoryOverrides: Map<string, Category> = new Map(),
   reviewQueue: readonly string[] = [],
+  balanceHistory: readonly BalanceReading[] = [],
 ): Dashboard {
+  const now = Date.now() / 1000;
   const connections = set.connections ?? [];
   const included = set.accounts.filter((account) => !isExcludedAccount(account.name));
 
   const accounts: NormalizedAccount[] = included.map((account) => {
     const institution = institutionName(account, connections);
     const rawBalance = parseAmount(account.balance);
-    const kind = classifyAccount(account.name, institution, rawBalance);
+    const rawTransactions = account.transactions ?? [];
+    const kind = classifyAccount(account.name, institution, rawBalance, rawTransactions);
     const isLiability = kind === "credit" || kind === "loan";
+    const flipped = isLiability && owedIsPositive(rawTransactions, rawBalance);
 
-    // Institutions disagree on sign for debt: some report -500 owed, some +500.
-    // Normalize to a magnitude plus an explicit signed contribution.
-    const magnitude = Math.abs(rawBalance);
-    const contribution = isLiability ? -magnitude : rawBalance;
+    // Institutions disagree on sign for debt: some report -500 owed, some +500. On a
+    // liability, magnitude is what's owed (0 when it's paid off or overpaid), and an
+    // overpaid card counts toward net worth rather than against it.
+    const contribution = flipped ? -rawBalance : rawBalance;
+    const magnitude = isLiability ? Math.max(0, -contribution) : Math.abs(rawBalance);
 
     return {
       id: account.id,
@@ -306,6 +403,7 @@ export function buildDashboard(
       currency: account.currency || "USD",
       kind,
       isLiability,
+      flipped,
       rawBalance,
       magnitude,
       contribution,
@@ -315,6 +413,10 @@ export function buildDashboard(
           : null,
       balanceDate: account["balance-date"],
       transactionCount: account.transactions?.length ?? 0,
+      check:
+        kind === "investment"
+          ? null
+          : checkAccount(account, rawBalance, balanceHistory.filter((r) => r.accountId === account.id), now),
     };
   });
 
@@ -325,8 +427,7 @@ export function buildDashboard(
    * On a liability reported with positive-owed balances, a purchase raises the
    * balance but lowers net worth, so the sign has to be flipped.
    */
-  const netEffectSign = (account: NormalizedAccount) =>
-    account.isLiability && account.rawBalance > 0 ? -1 : 1;
+  const netEffectSign = (account: NormalizedAccount) => (account.flipped ? -1 : 1);
 
   const transactions: NormalizedTransaction[] = [];
   for (const account of included) {
@@ -352,6 +453,12 @@ export function buildDashboard(
         amount * sign,
       );
 
+      const netEffect = amount * sign;
+      const category = venmoPot(
+        override ?? rememberedCategory ?? guess.category,
+        `${description} ${transaction.description ?? ""}`,
+      );
+      const hold = Boolean(transaction.pending) && Math.abs(amount) <= 1;
       transactions.push({
         id,
         accountId: account.id,
@@ -360,17 +467,14 @@ export function buildDashboard(
         currency: normalized.currency,
         posted: transaction.transacted_at ?? transaction.posted,
         amount,
-        netEffect: amount * sign,
+        netEffect,
         description: description || "Transaction",
         payee: description || "Transaction",
         memo: transaction.memo?.trim() || null,
         pending: Boolean(transaction.pending),
-        hold: Boolean(transaction.pending) && Math.abs(amount) <= 1,
-        category: venmoPayback(
-          override ?? rememberedCategory ?? guess.category,
-          amount * sign,
-          `${description} ${transaction.description ?? ""}`,
-        ),
+        hold,
+        category,
+        spend: spendingAmount({ netEffect, category, hold }),
         categorySource: override ? "manual" : "auto",
         confident: Boolean(override ?? rememberedCategory) || guess.confident,
       });
@@ -381,7 +485,6 @@ export function buildDashboard(
   const queued = new Set(reviewQueue);
 
   const totalAssets = accounts
-    .filter((a) => !a.isLiability)
     .reduce((sum, a) => sum + Math.max(a.contribution, 0), 0);
   const totalLiabilities = accounts
     .filter((a) => a.isLiability)
@@ -401,7 +504,7 @@ export function buildDashboard(
     totalLiabilities,
     errors: accountSetErrors(set),
     netWorthSeries,
-    cashFlow: buildCashFlow(transactions),
+    cashFlow: buildCashFlow(transactions, now - historyDays * 86_400),
     spending: buildSpending(transactions, 30),
     monthSpending: buildMonthSpending(transactions),
     cash: accounts
@@ -415,12 +518,9 @@ export function buildDashboard(
         queued.has(t.id) &&
         !TRUSTED_PAYEES[t.category]?.test(`${t.payee} ${t.description}`),
     ),
-    income30d: sumWindow(transactions, 30, (t) => t.netEffect > 0 && !isSpendingOffset(t)),
-    spending30d: Math.max(
-      0,
-      -sumWindow(transactions, 30, (t) => t.netEffect < 0 || isSpendingOffset(t)),
-    ),
-    netFlow30d: sumWindow(transactions, 30, () => true),
+    income30d: sumWindow(transactions, 30, incomeAmount),
+    spending30d: Math.max(0, sumWindow(transactions, 30, (t) => t.spend)),
+    netFlow30d: sumWindow(transactions, 30, incomeAmount) - Math.max(0, sumWindow(transactions, 30, (t) => t.spend)),
     netWorthChange: netWorthSeries.length
       ? netWorthSeries[netWorthSeries.length - 1].value - netWorthSeries[0].value
       : 0,
@@ -464,23 +564,38 @@ function dayKey(epochSeconds: number): string {
 }
 
 /**
- * Totals only count settled money. Pending amounts change (tips get added,
- * holds vanish) and the settled version arrives with a new id, so counting
- * both would double up; the settled row is the one that sticks.
+ * What the totals count: everything but transfers and the $1 card checks. Pending
+ * charges count too, so the month is current and matches the big number on the
+ * phone; when one settles, the sync drops the pending row the bank stopped reporting,
+ * so it isn't counted twice.
  */
 export function isCountable(transaction: NormalizedTransaction): boolean {
-  return !transaction.pending && !NEUTRAL_CATEGORIES.has(transaction.category);
+  return !transaction.hold && !NEUTRAL_CATEGORIES.has(transaction.category);
+}
+
+/** Income: money in that isn't a refund or payback against spending. */
+function incomeAmount(transaction: NormalizedTransaction): number {
+  return isCountable(transaction) && transaction.netEffect > 0 && !isSpendingOffset(transaction)
+    ? transaction.netEffect
+    : 0;
 }
 
 function sumWindow(
   transactions: NormalizedTransaction[],
   days: number,
-  predicate: (t: NormalizedTransaction) => boolean,
+  amount: (t: NormalizedTransaction) => number,
 ): number {
   const cutoff = Math.floor(Date.now() / 1000) - days * 86_400;
-  return transactions
-    .filter((t) => t.posted >= cutoff && isCountable(t) && predicate(t))
-    .reduce((sum, t) => sum + t.netEffect, 0);
+  return transactions.filter((t) => t.posted >= cutoff).reduce((sum, t) => sum + amount(t), 0);
+}
+
+/**
+ * Months and days are the phone's own (America/New_York for him), not UTC, so a
+ * 9pm dinner on the 31st stays in the month it was eaten in.
+ */
+function monthKey(epochSeconds: number): string {
+  const date = new Date(epochSeconds * 1000);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
 /**
@@ -517,110 +632,168 @@ function buildNetWorthSeries(
   return series.reverse();
 }
 
+/**
+ * Income and spending by month. A month the loaded history only partly covers is
+ * left out (it would read as a suspiciously cheap month); the current one is kept.
+ */
 function buildCashFlow(
   transactions: NormalizedTransaction[],
+  windowStart: number,
 ): { month: string; income: number; spending: number; net: number }[] {
   const byMonth = new Map<string, { income: number; spending: number }>();
 
   for (const transaction of transactions) {
-    if (!isCountable(transaction)) continue;
-    const date = new Date(transaction.posted * 1000);
-    const key = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+    const key = monthKey(transaction.posted);
     const bucket = byMonth.get(key) ?? { income: 0, spending: 0 };
-
-    if (isSpendingOffset(transaction)) bucket.spending -= transaction.netEffect;
-    else if (transaction.netEffect > 0) bucket.income += transaction.netEffect;
-    else bucket.spending += Math.abs(transaction.netEffect);
-
+    bucket.income += incomeAmount(transaction);
+    bucket.spending += transaction.spend;
     byMonth.set(key, bucket);
   }
 
+  const start = new Date(windowStart * 1000);
+  const firstFullMonth =
+    start.getDate() === 1 && start.getHours() === 0 && start.getMinutes() === 0
+      ? monthKey(windowStart)
+      : monthKey(new Date(start.getFullYear(), start.getMonth() + 1, 1).getTime() / 1000);
+
   return [...byMonth.entries()]
+    .filter(([month]) => month >= firstFullMonth)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, bucket]) => ({
-      month,
-      income: Number(bucket.income.toFixed(2)),
-      spending: Number(bucket.spending.toFixed(2)),
-      net: Number((bucket.income - bucket.spending).toFixed(2)),
-    }));
+    .map(([month, bucket]) => {
+      const spending = Math.max(0, bucket.spending);
+      return {
+        month,
+        income: Number(bucket.income.toFixed(2)),
+        spending: Number(spending.toFixed(2)),
+        net: Number((bucket.income - spending).toFixed(2)),
+      };
+    });
+}
+
+/** Spending by category from `from` (inclusive) to `to` (exclusive), largest first. */
+function spendingByCategory(transactions: NormalizedTransaction[], from: number, to = Infinity) {
+  const byCategory = new Map<Category, number>();
+  for (const transaction of transactions) {
+    if (transaction.posted < from || transaction.posted >= to || transaction.spend === 0) continue;
+    byCategory.set(transaction.category, (byCategory.get(transaction.category) ?? 0) + transaction.spend);
+  }
+  // Paybacks can exceed what was spent in a category; floor it at zero.
+  const categories = [...byCategory.entries()]
+    .map(([category, amount]) => ({ category, amount: Math.max(0, amount) }))
+    .filter((entry) => entry.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
+  return { categories, total: categories.reduce((sum, entry) => sum + entry.amount, 0) };
 }
 
 function buildMonthSpending(transactions: NormalizedTransaction[]) {
   const now = new Date();
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth();
-  const monthStart = Date.UTC(year, month, 1) / 1000;
-  const lastMonthStart = Date.UTC(year, month - 1, 1) / 1000;
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const monthStart = new Date(year, month, 1).getTime() / 1000;
+  const lastMonthStart = new Date(year, month - 1, 1).getTime() / 1000;
   // Clamp so March 31st compares against the end of February, not March 3rd.
-  const daysInLastMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const lastMonthCutoff =
-    Date.UTC(year, month - 1, Math.min(now.getUTCDate(), daysInLastMonth) + 1) / 1000;
+  const daysInLastMonth = new Date(year, month, 0).getDate();
+  const lastMonthCutoff = new Date(year, month - 1, Math.min(now.getDate(), daysInLastMonth) + 1).getTime() / 1000;
 
-  const byCategory = new Map<Category, number>();
-  let lastMonthToDate = 0;
-
-  for (const transaction of transactions) {
-    const offset = isSpendingOffset(transaction);
-    if (!isCountable(transaction) || (transaction.netEffect >= 0 && !offset)) continue;
-    // An offset carries a negative amount so it nets against its category.
-    const amount = offset ? -transaction.netEffect : Math.abs(transaction.netEffect);
-
-    if (transaction.posted >= monthStart) {
-      byCategory.set(
-        transaction.category,
-        (byCategory.get(transaction.category) ?? 0) + amount,
-      );
-    } else if (transaction.posted >= lastMonthStart && transaction.posted < lastMonthCutoff) {
-      lastMonthToDate += amount;
-    }
-  }
-
-  // Paybacks can exceed what was spent in a category; floor it at zero.
-  const categories = [...byCategory.entries()]
-    .map(([category, amount]) => ({ category, amount: Math.max(0, amount) }))
-    .filter((entry) => entry.amount > 0);
-  const total = categories.reduce((sum, entry) => sum + entry.amount, 0);
+  const thisMonth = spendingByCategory(transactions, monthStart);
+  const lastMonth = spendingByCategory(transactions, lastMonthStart, lastMonthCutoff);
 
   return {
-    total: Number(total.toFixed(2)),
-    lastMonthToDate: Number(Math.max(0, lastMonthToDate).toFixed(2)),
-    byCategory: categories
-      .map(({ category, amount }) => ({ category, amount: Number(amount.toFixed(2)) }))
-      .sort((a, b) => b.amount - a.amount),
+    total: Number(thisMonth.total.toFixed(2)),
+    lastMonthToDate: Number(lastMonth.total.toFixed(2)),
+    byCategory: thisMonth.categories.map(({ category, amount }) => ({
+      category,
+      amount: Number(amount.toFixed(2)),
+    })),
   };
 }
 
 function buildSpending(transactions: NormalizedTransaction[], windowDays: number) {
-  const cutoff = Math.floor(Date.now() / 1000) - windowDays * 86_400;
-  const byCategory = new Map<Category, number>();
-
-  for (const transaction of transactions) {
-    if (transaction.posted < cutoff) continue;
-    if (!isCountable(transaction)) continue;
-    const offset = isSpendingOffset(transaction);
-    if (transaction.netEffect >= 0 && !offset) continue;
-
-    const amount = offset ? -transaction.netEffect : Math.abs(transaction.netEffect);
-    byCategory.set(
-      transaction.category,
-      (byCategory.get(transaction.category) ?? 0) + amount,
-    );
-  }
-
-  const categories = [...byCategory.entries()]
-    .map(([category, amount]) => ({ category, amount: Math.max(0, amount) }))
-    .filter((entry) => entry.amount > 0);
-  const total = categories.reduce((sum, entry) => sum + entry.amount, 0);
-
+  const { categories, total } = spendingByCategory(transactions, Math.floor(Date.now() / 1000) - windowDays * 86_400);
   return {
     windowDays,
     total: Number(total.toFixed(2)),
-    byCategory: categories
-      .map(({ category, amount }) => ({
-        category,
-        amount: Number(amount.toFixed(2)),
-        share: total > 0 ? amount / total : 0,
-      }))
-      .sort((a, b) => b.amount - a.amount),
+    byCategory: categories.map(({ category, amount }) => ({
+      category,
+      amount: Number(amount.toFixed(2)),
+      share: total > 0 ? amount / total : 0,
+    })),
+  };
+}
+
+// MARK: Balance checks
+
+/** One saved reading of an account's balance, from a past sync. */
+export type BalanceReading = { accountId: string; balance: number; at: number };
+
+/**
+ * Whether an account's balance agrees with its transactions since an earlier reading:
+ * the balance should have moved by exactly what posted in between. When it doesn't,
+ * something is missing, doubled, or signed the wrong way, and the numbers built on
+ * that account can't be trusted until it's looked at.
+ */
+export type AccountCheck =
+  | { status: "ok"; since: number }
+  | { status: "off"; since: number; gap: number; reversed: boolean }
+  | { status: "stale"; days: number }
+  | { status: "waiting" };
+
+const CHECK_TOLERANCE = 1;
+const DAY = 86_400;
+
+function checkAccount(
+  account: SimpleFinAccountSet["accounts"][number],
+  rawBalance: number,
+  readings: readonly BalanceReading[],
+  now: number,
+): AccountCheck {
+  const asOf = account["balance-date"];
+  const age = Math.floor((now - asOf) / DAY);
+  if (age >= 3) return { status: "stale", days: age };
+
+  // The newest reading at least a week old, else the oldest that's at least a day old.
+  const earlier = readings
+    .filter((r) => r.at <= asOf - DAY && r.at >= asOf - 40 * DAY)
+    .sort((a, b) => b.at - a.at);
+  const baseline = earlier.find((r) => r.at <= asOf - 7 * DAY) ?? earlier[earlier.length - 1];
+  if (!baseline) return { status: "waiting" };
+
+  const moved = rawBalance - baseline.balance;
+  const rows = (account.transactions ?? []).map((t) => ({
+    posted: t.transacted_at ?? t.posted,
+    amount: parseAmount(t.amount),
+    pending: Boolean(t.pending),
+  }));
+
+  // Banks date a transaction to the day (often noon UTC) and may or may not count
+  // pending charges in the balance, so each reasonable reading of the window is tried.
+  const startOfDay = Math.floor(baseline.at / DAY) * DAY;
+  const starts = [baseline.at, startOfDay, startOfDay + DAY];
+  const ends = [asOf, Infinity];
+  let best = Infinity;
+  let bestSigned = 0;
+  let bestReversed = Infinity;
+  for (const from of starts) {
+    for (const to of ends) {
+      for (const withPending of [false, true]) {
+        const sum = rows
+          .filter((t) => t.posted > from && t.posted <= to && (withPending || !t.pending))
+          .reduce((total, t) => total + t.amount, 0);
+        const gap = moved - sum;
+        if (Math.abs(gap) < best) {
+          best = Math.abs(gap);
+          bestSigned = gap;
+        }
+        if (Math.abs(sum) > CHECK_TOLERANCE) bestReversed = Math.min(bestReversed, Math.abs(moved + sum));
+      }
+    }
+  }
+
+  if (best <= CHECK_TOLERANCE) return { status: "ok", since: baseline.at };
+  return {
+    status: "off",
+    since: baseline.at,
+    gap: Number(bestSigned.toFixed(2)),
+    reversed: bestReversed <= CHECK_TOLERANCE,
   };
 }

@@ -95,6 +95,25 @@ struct Account: Decodable, Identifiable, Sendable {
     let contribution: Double
     let availableBalance: Double?
     let balanceDate: Double
+    /// Whether the balance agrees with the transactions; nil for investments and older data.
+    var check: AccountCheck? = nil
+}
+
+/// finance.ts AccountCheck: did the balance move by exactly what posted since an earlier reading?
+struct AccountCheck: Decodable, Sendable {
+    enum Status: String, Decodable, Sendable { case ok, off, stale, waiting }
+    let status: Status
+    /// The earlier reading it was checked from (epoch seconds).
+    var since: Double? = nil
+    /// Balance movement the transactions don't explain.
+    var gap: Double? = nil
+    /// The transactions explain the balance only with their signs flipped.
+    var reversed: Bool? = nil
+    /// Days since the bank last reported this account.
+    var days: Int? = nil
+
+    /// Wants a look: the numbers built on this account may be wrong.
+    var needsLook: Bool { status == .off || status == .stale }
 }
 
 struct Transaction: Decodable, Identifiable, Equatable, Sendable {
@@ -117,6 +136,15 @@ struct Transaction: Decodable, Identifiable, Equatable, Sendable {
     var confident: Bool?
 
     var date: Date { Date(timeIntervalSince1970: posted) }
+
+    /// What this adds to spending: a charge positive, a refund, return or payback negative,
+    /// income, transfers and $1 card checks zero. finance.ts spendingAmount, recomputed here so a
+    /// re-tag shows at once; the month's bars use the same rule.
+    var spending: Double {
+        if hold || category == "Income" || category == "Transfers" { return 0 }
+        if netEffect < 0 { return -netEffect }
+        return category == "Uncategorized" ? 0 : -netEffect
+    }
 }
 
 struct CategoryAmount: Decodable, Identifiable, Sendable {
