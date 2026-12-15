@@ -23,7 +23,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # once
 
 It prints how the stock model and yours do on clips it didn't train on: how many of your wakes each catches, and false wakes per hour. It writes `jarvis.json`.
 
-To correct a label, put a `labels.csv` in the WakeClips folder with one `clip-id,yes` or `clip-id,no` per line (the id is the file name without `.wav`). Tap clips are only used when labelled there.
+To correct a label, put a `labels.csv` in the WakeClips folder with one `clip-id,yes`, `clip-id,no` or `clip-id,skip` (leave it out) per line (the id is the file name without `.wav`). Tap clips are only used when labelled there.
 
 ## 4. Install
 

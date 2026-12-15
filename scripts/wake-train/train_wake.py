@@ -240,6 +240,8 @@ def load_recordings(folder: Path, overrides: dict[str, int]) -> tuple[list[Clip]
                 scores = e.get("scores") or []
                 end = length - (len(scores) - 1 - int(np.argmax(scores))) * HOP if scores else speech_end(samples)
         # tap clips and anything unlabelled are only used when labelled by hand.
+        if overrides.get(e["id"]) == -1:
+            continue
         if e["id"] in overrides:
             label = overrides[e["id"]]
             if label and end is None:
@@ -498,8 +500,8 @@ def cmd_train(args) -> None:
         for line in labels.read_text().splitlines():
             if "," in line and not line.startswith("#"):
                 cid, lab = [x.strip() for x in line.split(",", 1)]
-                if lab in ("1", "0", "yes", "no"):
-                    overrides[cid.removesuffix(".wav")] = 1 if lab in ("1", "yes") else 0
+                if lab in ("1", "0", "yes", "no", "skip"):
+                    overrides[cid.removesuffix(".wav")] = -1 if lab == "skip" else 1 if lab in ("1", "yes") else 0
     rng = np.random.default_rng(args.seed)
     clips, counts = load_recordings(folder, overrides)
     print("From the iPad:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "nothing")
