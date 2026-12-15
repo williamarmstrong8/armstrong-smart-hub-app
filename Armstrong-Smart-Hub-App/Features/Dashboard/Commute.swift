@@ -190,8 +190,7 @@ final class CommuteStore {
 
 // MARK: Card
 
-/// "To work": the door-to-door minutes big, when you'd be in under it, then the next three L
-/// trains from 1 Av.
+/// To work: the door-to-door minutes big, and when the next L trains leave under it.
 struct CommuteTile: View {
     let store: CommuteStore
     @Environment(\.wallCardHeight) private var height
@@ -199,46 +198,23 @@ struct CommuteTile: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             let plan = store.plan(at: context.date)
-            GlanceTile(title: "To work") {
+            GlanceTile(title: "") {
                 HStack(spacing: height * 0.025) {
                     LineBullet(line: "L", color: Commute.lColor, size: max(30, height * 0.12))
                     LineBullet(line: "6", color: Commute.sixColor, size: max(30, height * 0.12))
                 }
             } content: {
-                VStack(alignment: .leading, spacing: 12) {
-                    BigValue(value: plan.total.map { "\($0) min" } ?? "–", note: note(plan.arrive), scale: 0.34)
-                    trainsRow(plan.catchable, now: context.date)
-                }
+                BigValue(value: plan.total.map { "\($0) min" } ?? "–", note: next(plan.catchable, now: context.date), scale: 0.4)
             }
         }
         .task { await store.run() }
     }
 
-    private func note(_ arrive: Date?) -> String {
-        guard let arrive else { return store.loaded ? "No trip right now" : "Finding the way" }
-        return "In by \(arrive.formatted(date: .omitted, time: .shortened))"
-    }
-
-    @ViewBuilder
-    private func trainsRow(_ trains: [LegTrain], now: Date) -> some View {
-        if !trains.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Next L")
-                    .font(.system(size: max(15, height * 0.06), weight: .medium))
-                    .foregroundStyle(BrickLook.soft)
-                Text(trains.prefix(3).map { "\(max(Int($0.departs.timeIntervalSince(now) / 60), 0))" }.joined(separator: " · ") + " min")
-                    .font(.system(size: max(26, height * 0.09), weight: .light).monospacedDigit())
-                    .contentTransition(.numericText())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-        } else {
-            Text(store.feedError ?? (store.loaded ? "No L trains listed" : "Checking the L"))
-                .font(.system(size: max(15, height * 0.06), weight: .medium))
-                .foregroundStyle(BrickLook.soft)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
+    /// "L in 3, 9 min", or why there's nothing to show.
+    private func next(_ trains: [LegTrain], now: Date) -> String {
+        if trains.isEmpty { return store.feedError ?? (store.loaded ? "No L trains listed" : "Checking the L") }
+        let mins = trains.prefix(2).map { "\(max(Int($0.departs.timeIntervalSince(now) / 60), 0))" }
+        return "L in \(mins.joined(separator: ", ")) min"
     }
 }
 

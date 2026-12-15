@@ -21,9 +21,9 @@ extension View {
     func wallSquare() -> some View { modifier(WallSquare()) }
 }
 
-/// A soft card on the wall: its label and an icon across the top and one big answer along the
-/// bottom, all the same height. Like StandBy, what's inside is sized off the card itself, so the
-/// answer fills most of it and reads from across the room.
+/// A soft card on the wall: an icon in the corner and one big answer along the bottom, all the
+/// same height. Like StandBy, what's inside is sized off the card itself, so the answer fills
+/// most of it and reads from across the room. A label only when the answer needs one.
 struct GlanceTile<Content: View, Corner: View>: View {
     let title: String
     @ViewBuilder var corner: Corner
@@ -33,11 +33,12 @@ struct GlanceTile<Content: View, Corner: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
-                Text(title.uppercased())
-                    .font(.system(size: max(13, height * 0.055), weight: .semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(BrickLook.soft)
-                    .lineLimit(1)
+                if !title.isEmpty {
+                    Text(title)
+                        .font(.system(size: max(17, height * 0.075), weight: .medium))
+                        .foregroundStyle(BrickLook.soft)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 8)
                 corner
             }
@@ -56,7 +57,7 @@ struct GlanceTile<Content: View, Corner: View>: View {
     }
 }
 
-/// One big light value with a short note under it, readable across the room. Its size is a
+/// One big light value, with at most one short note under it, readable across the room. Its size is a
 /// share of the card's height: numbers take about 40% of it, words a little less over two lines.
 struct BigValue: View {
     let value: String
@@ -75,11 +76,13 @@ struct BigValue: View {
                 .contentTransition(.numericText())
                 .lineLimit(lines)
                 .minimumScaleFactor(0.35)
-            Text(note ?? " ")
+            if let note {
+            Text(note)
                 .font(.system(size: max(17, height * 0.075), weight: .medium))
                 .foregroundStyle(BrickLook.soft)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -198,12 +201,7 @@ struct WallLightRow: View {
                 .foregroundStyle(on ? BrickLook.ink : BrickLook.soft)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
-            Spacer(minLength: 8)
-            Text(entity.isUnavailable ? "Unavailable" : on ? "\(entity.brightnessPct)%" : "Off")
-                .font(.system(size: type * 0.8, weight: .light).monospacedDigit())
-                .foregroundStyle(BrickLook.soft)
-                .contentTransition(.numericText())
-                .lineLimit(1)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, max(22, type * 0.7))
         .frame(maxWidth: .infinity)
@@ -229,25 +227,19 @@ struct WallLightRow: View {
 
 // MARK: Weather
 
-/// The morning's weather, big: the temperature now, what it's doing, and today's low to high
-/// as a bar with a marker for where it is now.
+/// The weather now: the temperature, big, and its icon. Nothing else.
 struct WeatherTile: View {
     let store: WeatherStore
 
     var body: some View {
         let w = store.weather
-        GlanceTile(title: "Outside") {
+        GlanceTile(title: "") {
             if let w {
                 CornerIcon(systemName: WeatherLook.symbol(w.current.code, isDay: w.current.isDay), multicolor: true)
             }
         } content: {
             if let w {
-                VStack(alignment: .leading, spacing: 12) {
-                    BigValue(value: "\(w.current.temp)°", note: w.current.label)
-                    if let today = w.days.first {
-                        DayRange(low: today.low, high: today.high, now: w.current.temp)
-                    }
-                }
+                BigValue(value: "\(w.current.temp)°", scale: 0.5)
             } else {
                 Placeholder(error: store.error)
             }
@@ -255,50 +247,7 @@ struct WeatherTile: View {
     }
 }
 
-/// "L 44°" — a cool-to-warm bar with a dot for now (when it's today) — "H 58°".
-private struct DayRange: View {
-    let low: Int
-    let high: Int
-    var now: Int?
-    @Environment(\.wallCardHeight) private var height
-
-    var body: some View {
-        let dot = max(22, height * 0.07)
-        HStack(spacing: 14) {
-            label("arrow.down", "\(low)°")
-            GeometryReader { geo in
-                let span = Double(max(high - low, 1))
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(LinearGradient(colors: [.cyan, .green, .yellow, .orange], startPoint: .leading, endPoint: .trailing))
-                        .frame(height: dot * 0.45)
-                    if let now {
-                        let at = min(max(Double(now - low) / span, 0), 1)
-                        Circle()
-                            .fill(BrickLook.ink)
-                            .overlay(Circle().strokeBorder(BrickLook.card, lineWidth: 3))
-                            .frame(width: dot, height: dot)
-                            .offset(x: (geo.size.width - dot) * at)
-                    }
-                }
-                .frame(maxHeight: .infinity)
-            }
-            .frame(height: dot)
-            label("arrow.up", "\(high)°")
-        }
-    }
-
-    private func label(_ icon: String, _ text: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: max(15, height * 0.05), weight: .semibold)).foregroundStyle(BrickLook.soft)
-            Text(text).font(.system(size: max(26, height * 0.09), weight: .light).monospacedDigit())
-        }
-        .fixedSize()
-    }
-}
-
-/// At night: the next day's forecast. The high big, what it'll do, the low-to-high bar, and
-/// the chance of rain when it's worth knowing. Before 5 AM "next" is the day that just began.
+/// At night: the next day's high and its icon. Before 5 AM "next" is the day that just began.
 struct ForecastTile: View {
     let store: WeatherStore
     let now: Date
@@ -312,63 +261,35 @@ struct ForecastTile: View {
             }
         } content: {
             if let day {
-                VStack(alignment: .leading, spacing: 12) {
-                    BigValue(value: "\(day.high)°", note: note(day))
-                    DayRange(low: day.low, high: day.high)
-                }
+                BigValue(value: "\(day.high)°", scale: 0.5)
             } else {
                 Placeholder(error: store.error)
             }
         }
     }
-
-    private func note(_ d: WeatherDay) -> String {
-        var parts = [WeatherLook.label(d.code), "Low \(d.low)°"]
-        if let rain = d.precipChance, rain >= 30 { parts.append("\(rain)% rain") }
-        return parts.joined(separator: " · ")
-    }
 }
 
 // MARK: Clock
 
-/// The time, StandBy style: the hour stacked over the minutes, as big as the square card
-/// allows, with the day across the top. 12-hour, no AM/PM: it's a wall, you know.
+/// The time, on its own: one thin line in the middle of the square card.
 struct ClockTile: View {
     @Environment(\.wallCardHeight) private var height
 
     var body: some View {
         TimelineView(.everyMinute) { context in
-            let now = context.date
-            let cal = Calendar.current
-            let h = cal.component(.hour, from: now) % 12
-            let size = height * 0.4
-            GlanceTile(title: now.formatted(.dateTime.weekday(.wide))) {
-                Text(now.formatted(.dateTime.month(.abbreviated).day()))
-                    .font(.system(size: max(15, height * 0.065), weight: .medium).monospacedDigit())
-                    .foregroundStyle(BrickLook.soft)
-                    .lineLimit(1)
-            } content: {
-                VStack(alignment: .leading, spacing: 0) {
-                    digits(String(h == 0 ? 12 : h), size: size, tint: BrickLook.ink)
-                    digits(String(format: "%02d", cal.component(.minute, from: now)), size: size, tint: BrickLook.soft)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(context.date.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()))
+                .font(.system(size: height * 0.3, weight: .light).monospacedDigit())
+                .foregroundStyle(BrickLook.ink)
                 .contentTransition(.numericText())
-                .animation(.smooth, value: now)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(now.formatted(date: .complete, time: .shortened))
+                .animation(.smooth, value: context.date)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .padding(.horizontal, height * 0.08)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(height: height)
+                .background(BrickLook.card, in: RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
+                .accessibilityLabel(context.date.formatted(date: .omitted, time: .shortened))
         }
-    }
-
-    /// One line of the clock, its frame trimmed to the digits so the two lines sit close.
-    private func digits(_ text: String, size: CGFloat, tint: Color) -> some View {
-        Text(text)
-            .font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
-            .foregroundStyle(tint)
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            .frame(height: size * 0.86)
     }
 }
 
@@ -388,7 +309,7 @@ struct NextEventTile: View {
     var body: some View {
         TimelineView(.everyMinute) { context in
             let next = next(after: context.date)
-            GlanceTile(title: next.map { live($0, context.date) ? "Now" : "Next" } ?? "Calendar") {
+            GlanceTile(title: "") {
                 if let alarm {
                     alarm
                 } else {
@@ -399,9 +320,9 @@ struct NextEventTile: View {
                 if let next {
                     BigValue(value: next.title, note: when(next, now: context.date), scale: 0.2, lines: 2)
                 } else if calendar?.status == "connected" {
-                    BigValue(value: "Nothing planned", note: "The next few days are free", tint: BrickLook.soft, scale: 0.2, lines: 2)
+                    BigValue(value: "Nothing planned", tint: BrickLook.soft, scale: 0.2, lines: 2)
                 } else if needsConnect {
-                    BigValue(value: "Connect", note: "Tap to sign in to Google Calendar", tint: BrickLook.soft, scale: 0.2, lines: 2)
+                    BigValue(value: "Connect Calendar", tint: BrickLook.soft, scale: 0.2, lines: 2)
                 } else {
                     Placeholder(error: nil)
                 }
@@ -423,24 +344,20 @@ struct NextEventTile: View {
         !e.allDay && (e.startDate ?? .distantFuture) <= now
     }
 
-    /// "Today 6:30 PM · in 45 min", "Tomorrow 9 AM", "Thursday 2 PM", "Until 7 PM".
+    /// "6:30 PM", "Tomorrow 9 AM", "Thursday 2 PM", "Until 7 PM", "All day".
     private func when(_ e: CalendarEvent, now: Date) -> String {
         let zone = TimeZone(identifier: calendar?.timeZone ?? "") ?? .current
-        if e.allDay { return "Today · all day" }
+        if e.allDay { return "All day" }
         guard let start = e.startDate else { return "" }
         var style = Date.FormatStyle.dateTime.hour().minute()
         style.timeZone = zone
         if live(e, now), let end = ISO.parse(e.end) { return "Until \(end.formatted(style))" }
         var cal = Calendar.current
         cal.timeZone = zone
-        let day = cal.isDate(start, inSameDayAs: now) ? "Today"
-            : cal.isDate(start, inSameDayAs: now.addingTimeInterval(86_400)) ? "Tomorrow"
+        if cal.isDate(start, inSameDayAs: now) { return start.formatted(style) }
+        let day = cal.isDate(start, inSameDayAs: now.addingTimeInterval(86_400)) ? "Tomorrow"
             : start.formatted(Date.FormatStyle(timeZone: zone).weekday(.wide))
-        var text = "\(day) \(start.formatted(style))"
-        let minutes = Int(start.timeIntervalSince(now) / 60)
-        if minutes < 60 { text += " · in \(max(minutes, 1)) min" }
-        else if minutes < 6 * 60 { text += " · in \(minutes / 60)h \(minutes % 60)m" }
-        return text
+        return "\(day) \(start.formatted(style))"
     }
 }
 
