@@ -10,7 +10,7 @@ extension EnvironmentValues {
     @Entry var wallCardHeight: CGFloat = WallCard.height
 }
 
-/// A wall card as wide as it is tall (the clock, the album cover); the weather card beside it
+/// A wall card as wide as it is tall (the weather, the album cover); the weather card beside it
 /// takes what's left of the row.
 private struct WallSquare: ViewModifier {
     @Environment(\.wallCardHeight) private var height
@@ -227,131 +227,258 @@ struct WallLightRow: View {
 
 // MARK: Weather
 
-/// The weather now: the temperature, big, and its icon. Nothing else.
+/// The weather, in the square card: the temperature big with its icon, and today's low to high
+/// as a colored bar along the bottom with a dot for now.
 struct WeatherTile: View {
     let store: WeatherStore
 
     var body: some View {
-        let w = store.weather
-        GlanceTile(title: "") {
-            if let w {
-                CornerIcon(systemName: WeatherLook.symbol(w.current.code, isDay: w.current.isDay), multicolor: true)
-            }
-        } content: {
-            if let w {
-                BigValue(value: "\(w.current.temp)°", scale: 0.5)
-            } else {
-                Placeholder(error: store.error)
-            }
+        if let w = store.weather {
+            WeatherSquare(temp: w.current.temp,
+                          symbol: WeatherLook.symbol(w.current.code, isDay: w.current.isDay),
+                          low: w.days.first?.low, high: w.days.first?.high, now: w.current.temp)
+        } else {
+            WallPlainCard { Placeholder(error: store.error) }
         }
     }
 }
 
-/// At night: the next day's high and its icon. Before 5 AM "next" is the day that just began.
+/// At night: the next day's high, its icon and its low-to-high bar, with the one word that says
+/// it isn't now. Before 5 AM "next" is the day that just began.
 struct ForecastTile: View {
     let store: WeatherStore
     let now: Date
 
     var body: some View {
         let early = Calendar.current.component(.hour, from: now) < 5
-        let day = store.weather.flatMap { w in w.days.count > (early ? 0 : 1) ? w.days[early ? 0 : 1] : nil }
-        GlanceTile(title: early ? "Today" : "Tomorrow") {
-            if let day {
-                CornerIcon(systemName: WeatherLook.symbol(day.code), multicolor: true)
+        if let day = store.weather.flatMap({ w in w.days.count > (early ? 0 : 1) ? w.days[early ? 0 : 1] : nil }) {
+            WeatherSquare(temp: day.high, symbol: WeatherLook.symbol(day.code),
+                          low: day.low, high: day.high, now: nil, label: early ? "Today" : "Tomorrow")
+        } else {
+            WallPlainCard { Placeholder(error: store.error) }
+        }
+    }
+}
+
+/// A plain wall card, one card tall, with its content laid out by the caller.
+struct WallPlainCard<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.wallCardHeight) private var height
+
+    var body: some View {
+        content
+            .padding(height * 0.09)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(height: height)
+            .background(BrickLook.card, in: RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
+            .foregroundStyle(BrickLook.ink)
+            .contentShape(RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
+    }
+}
+
+private struct WeatherSquare: View {
+    let temp: Int
+    let symbol: String
+    let low: Int?
+    let high: Int?
+    let now: Int?
+    var label: String?
+    @Environment(\.wallCardHeight) private var height
+
+    var body: some View {
+        WallPlainCard {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("\(temp)°")
+                            .font(.system(size: height * 0.4, weight: .light).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                            .padding(.top, -height * 0.04)
+                        if let label {
+                            Text(label)
+                                .font(.system(size: height * 0.07, weight: .medium))
+                                .foregroundStyle(BrickLook.soft)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: symbol)
+                        .symbolRenderingMode(.multicolor)
+                        .font(.system(size: height * 0.2))
+                }
+                Spacer(minLength: 0)
+                if let low, let high {
+                    TempRange(low: low, high: high, now: now)
+                }
             }
-        } content: {
-            if let day {
-                BigValue(value: "\(day.high)°", scale: 0.5)
-            } else {
-                Placeholder(error: store.error)
+        }
+    }
+}
+
+/// A cool-to-warm bar from the low to the high, with a dot for now when there is one, and
+/// "L 44°" and "H 58°" under its ends.
+private struct TempRange: View {
+    let low: Int
+    let high: Int
+    var now: Int?
+    @Environment(\.wallCardHeight) private var height
+
+    var body: some View {
+        let dot = height * 0.065
+        VStack(spacing: height * 0.03) {
+            GeometryReader { geo in
+                let span = Double(max(high - low, 1))
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(LinearGradient(colors: [.cyan, .green, .yellow, .orange], startPoint: .leading, endPoint: .trailing))
+                        .frame(height: dot * 0.5)
+                    if let now {
+                        Circle()
+                            .fill(BrickLook.ink)
+                            .overlay(Circle().strokeBorder(BrickLook.card, lineWidth: 3))
+                            .frame(width: dot, height: dot)
+                            .offset(x: (geo.size.width - dot) * min(max(Double(now - low) / span, 0), 1))
+                    }
+                }
+                .frame(maxHeight: .infinity)
             }
+            .frame(height: dot)
+            HStack {
+                Text("L \(low)°")
+                Spacer(minLength: 8)
+                Text("H \(high)°")
+            }
+            .font(.system(size: height * 0.075).monospacedDigit())
+            .foregroundStyle(BrickLook.soft)
         }
     }
 }
 
 // MARK: Clock
 
-/// The time, on its own: one thin line in the middle of the square card.
+/// The time, StandBy style: one thin line as big as the wide card allows. The wake-up alarm and
+/// Jarvis's timers, when there are any, sit quietly under it.
 struct ClockTile: View {
+    var below: AnyView?
     @Environment(\.wallCardHeight) private var height
 
     var body: some View {
         TimelineView(.everyMinute) { context in
-            Text(context.date.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()))
-                .font(.system(size: height * 0.3, weight: .light).monospacedDigit())
-                .foregroundStyle(BrickLook.ink)
-                .contentTransition(.numericText())
-                .animation(.smooth, value: context.date)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .padding(.horizontal, height * 0.08)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .frame(height: height)
-                .background(BrickLook.card, in: RoundedRectangle(cornerRadius: BrickLook.cardRadius, style: .continuous))
-                .accessibilityLabel(context.date.formatted(date: .omitted, time: .shortened))
+            WallPlainCard {
+                VStack(spacing: height * 0.03) {
+                    Text(context.date.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()))
+                        .font(.system(size: height * (below == nil ? 0.58 : 0.5), weight: .light).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .animation(.smooth, value: context.date)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .accessibilityLabel(context.date.formatted(date: .omitted, time: .shortened))
+                    if let below { below }
+                }
+                .padding(.horizontal, height * 0.01)
+            }
         }
     }
 }
 
 // MARK: Calendar
 
-/// The next thing on the calendar, big: its title, then when (and how soon) in its calendar's
-/// color. Timed events first; an all-day one only when nothing timed is left.
+/// Today, StandBy style: the weekday in red over the date, big, on the left; the next few events
+/// on the right, each with its calendar's color. Fewer events get bigger type, so one event fills
+/// the card as well as three do.
 struct NextEventTile: View {
     let calendar: CalendarResponse?
-    /// The wake-up alarm, when one is set: sits beside the calendar icon in the card's corner.
-    var alarm: AnyView?
     /// Opens Google's sign-in when the calendar isn't connected on this device.
     var onConnect: (() -> Void)?
+    @Environment(\.wallCardHeight) private var height
 
     private var needsConnect: Bool { calendar != nil && calendar?.status != "connected" }
+    private var zone: TimeZone { TimeZone(identifier: calendar?.timeZone ?? "") ?? .current }
 
     var body: some View {
         TimelineView(.everyMinute) { context in
-            let next = next(after: context.date)
-            GlanceTile(title: "") {
-                if let alarm {
-                    alarm
-                } else {
-                    CornerIcon(systemName: "calendar",
-                               tint: next.map { Color(hexForWhiteText: $0.color) } ?? BrickLook.soft)
-                }
-            } content: {
-                if let next {
-                    BigValue(value: next.title, note: when(next, now: context.date), scale: 0.2, lines: 2)
-                } else if calendar?.status == "connected" {
-                    BigValue(value: "Nothing planned", tint: BrickLook.soft, scale: 0.2, lines: 2)
-                } else if needsConnect {
-                    BigValue(value: "Connect Calendar", tint: BrickLook.soft, scale: 0.2, lines: 2)
-                } else {
-                    Placeholder(error: nil)
+            let now = context.date
+            let events = upcoming(after: now)
+            WallPlainCard {
+                HStack(alignment: .center, spacing: height * 0.1) {
+                    dateBlock(now)
+                    eventList(events, now: now)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 }
             }
             .onTapGesture { if needsConnect { onConnect?() } }
         }
     }
 
-    private func next(after now: Date) -> CalendarEvent? {
-        guard let calendar else { return nil }
-        let events = calendar.days.flatMap(\.events)
-        let timed = events.filter { !$0.allDay && (ISO.parse($0.end) ?? .distantPast) > now }
-            .sorted { ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture) }
-        if let first = timed.first { return first }
-        return calendar.days.first { $0.day == calendar.today }?.events.first { $0.allDay }
+    private func dateBlock(_ now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(now.formatted(Date.FormatStyle(timeZone: zone).weekday(.wide)).uppercased())
+                .font(.system(size: height * 0.065, weight: .semibold))
+                .tracking(1)
+                .foregroundStyle(.red)
+            Text(now.formatted(Date.FormatStyle(timeZone: zone).day()))
+                .font(.system(size: height * 0.44, weight: .light).monospacedDigit())
+                .padding(.top, -height * 0.03)
+        }
+        .fixedSize()
     }
 
-    private func live(_ e: CalendarEvent, _ now: Date) -> Bool {
+    @ViewBuilder
+    private func eventList(_ events: [CalendarEvent], now: Date) -> some View {
+        // Type for one, two or three events.
+        let title = height * [0.13, 0.13, 0.1, 0.092][events.count]
+        let time = min(max(title * 0.68, height * 0.065), height * 0.08)
+        VStack(alignment: .leading, spacing: height * 0.07) {
+            if events.isEmpty {
+                Text(needsConnect ? "Connect Calendar" : calendar == nil ? " " : "Nothing planned")
+                    .font(.system(size: height * 0.11, weight: .light))
+                    .foregroundStyle(BrickLook.soft)
+                    .lineLimit(2)
+            }
+            ForEach(events) { e in
+                let color = Color(hexForWhiteText: e.color)
+                let live = isLive(e, now)
+                HStack(spacing: height * 0.045) {
+                    Capsule().fill(color).frame(width: events.count == 1 ? 7 : 5)
+                    VStack(alignment: .leading, spacing: height * 0.012) {
+                        Text(e.title)
+                            .font(.system(size: title, weight: events.count == 1 ? .regular : .medium))
+                            .lineLimit([1, 3, 2, 1][events.count])
+                            .minimumScaleFactor(0.8)
+                        Text(when(e, now: now))
+                            .font(.system(size: time).monospacedDigit())
+                            .foregroundStyle(live ? color : BrickLook.soft)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Today's all-day events, then timed ones that haven't ended, soonest first; three at most.
+    private func upcoming(after now: Date) -> [CalendarEvent] {
+        guard let calendar else { return [] }
+        let allDay = calendar.days.first { $0.day == calendar.today }?.events.filter(\.allDay) ?? []
+        let timed = calendar.days.flatMap(\.events)
+            .filter { !$0.allDay && (ISO.parse($0.end) ?? .distantPast) > now }
+            .sorted { ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture) }
+        return Array((allDay + timed).prefix(3))
+    }
+
+    private func isLive(_ e: CalendarEvent, _ now: Date) -> Bool {
         !e.allDay && (e.startDate ?? .distantFuture) <= now
     }
 
-    /// "6:30 PM", "Tomorrow 9 AM", "Thursday 2 PM", "Until 7 PM", "All day".
+    /// "6:30 PM", "Until 7 PM" (its color says it's on now), "Tomorrow 9 AM", "Thursday 2 PM", "All day".
     private func when(_ e: CalendarEvent, now: Date) -> String {
-        let zone = TimeZone(identifier: calendar?.timeZone ?? "") ?? .current
         if e.allDay { return "All day" }
         guard let start = e.startDate else { return "" }
         var style = Date.FormatStyle.dateTime.hour().minute()
         style.timeZone = zone
-        if live(e, now), let end = ISO.parse(e.end) { return "Until \(end.formatted(style))" }
+        if isLive(e, now), let end = ISO.parse(e.end) { return "Until \(end.formatted(style))" }
         var cal = Calendar.current
         cal.timeZone = zone
         if cal.isDate(start, inSameDayAs: now) { return start.formatted(style) }

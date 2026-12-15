@@ -93,15 +93,15 @@ struct WallCardDemo: View {
                 VStack(alignment: .leading, spacing: 28) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: spacing), GridItem(.flexible(), spacing: spacing)],
                               alignment: .leading, spacing: 28) {
-                        item("Weather", "5 AM – 10 PM") { WeatherTile(store: weather) }
-                        item("Tomorrow", "10 PM – 5 AM") { ForecastTile(store: weather, now: .now) }
+                        item("Clock", "Always") { ClockTile() }
                         item("Commute", "Weekdays 7 – 9 AM, in place of the lights") { CommuteTile(store: commute) }
-                        item("Next event", "Always") { NextEventTile(calendar: calendar) }
+                        item("Today", "Always") { NextEventTile(calendar: calendar) }
                         item("Lights", "Except the commute hours") { lights }
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.height), spacing: spacing), count: 3),
                               alignment: .leading, spacing: 28) {
-                        item("Clock", "Except while music plays") { ClockTile() }
+                        item("Weather", "5 AM – 10 PM") { WeatherTile(store: weather) }
+                        item("Tomorrow", "10 PM – 5 AM") { ForecastTile(store: weather, now: .now) }
                         item("Now playing", "While music plays") { nowPlaying }
                     }
                 }

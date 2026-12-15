@@ -620,23 +620,18 @@ struct DashboardView: View {
 
     // MARK: Glance
 
-    /// The weather (from 10 PM, tomorrow's forecast) beside a big clock, StandBy style; the
-    /// album cover takes the clock's place while music plays.
+    /// The time, big, across the wide card, and the weather in the square beside it (from 10 PM,
+    /// tomorrow's forecast). While music plays the album cover joins them and the clock narrows.
     private var glance: some View {
         TimelineView(.everyMinute) { context in
             let hour = Calendar.current.component(.hour, from: context.date)
             let night = hour >= 22 || hour < 5
             HStack(alignment: .top, spacing: Self.spacing) {
-                Group {
-                    if night {
-                        ForecastTile(store: weather, now: context.date)
-                    } else {
-                        WeatherTile(store: weather)
-                    }
-                }
-                // Holding the weather opens the wall's settings.
-                .onLongPressGesture(minimumDuration: 1) { settings = true }
-                // While music plays, the square album cover takes the clock's place.
+                ClockTile(below: wake.scheduled == nil && schedule.items.isEmpty ? nil
+                          : AnyView(HStack(spacing: 22) {
+                              if wake.scheduled != nil { WakeControl(alarm: wake, home: home, toast: toast) }
+                              ScheduleStrip(schedule: schedule, api: session.api)
+                          }))
                 if music.showsCard {
                     NowPlayingTile(store: music) { action in
                         Task { await music.control(action, api: session.api, toast: toast) }
@@ -644,10 +639,17 @@ struct DashboardView: View {
                         Task { await music.connect(api: session.api, toast: toast) }
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                } else {
-                    ClockTile().wallSquare()
-                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 }
+                Group {
+                    if night {
+                        ForecastTile(store: weather, now: context.date)
+                    } else {
+                        WeatherTile(store: weather)
+                    }
+                }
+                .wallSquare()
+                // Holding the weather opens the wall's settings.
+                .onLongPressGesture(minimumDuration: 1) { settings = true }
             }
             .fixedSize(horizontal: false, vertical: true)
             .animation(.smooth(duration: 0.5), value: music.showsCard)
@@ -749,11 +751,7 @@ struct DashboardView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
-            NextEventTile(calendar: calendar, alarm: wake.scheduled == nil && schedule.items.isEmpty ? nil
-                          : AnyView(HStack(spacing: 22) {
-                              if wake.scheduled != nil { WakeControl(alarm: wake, home: home, toast: toast) }
-                              ScheduleStrip(schedule: schedule, api: session.api)
-                          })) {
+            NextEventTile(calendar: calendar) {
                 Task {
                     do {
                         _ = try await GoogleSignIn.connect(api: session.api)

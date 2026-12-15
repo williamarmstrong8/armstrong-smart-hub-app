@@ -224,10 +224,10 @@ final class NowPlayingStore {
 
 // MARK: The card
 
-/// Stands in for the clock card while music plays: just the album cover, filling the card.
+/// Joins the top row beside the weather while music plays: just the album cover, filling the card.
 /// Tap to pause or play; hold for Reconnect Spotify.
 ///
-/// Square, one card tall: the weather card beside it gives up the width. The plain background
+/// Square, one card tall: the clock card beside it gives up the width. The plain background
 /// sets that size and the cover only fills it (as an overlay), so the image can't change it.
 struct NowPlayingTile: View {
     let store: NowPlayingStore
