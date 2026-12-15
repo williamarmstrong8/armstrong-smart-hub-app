@@ -486,6 +486,12 @@ final class VoiceAgent {
         case "input-transcription-completed":
             let text = (event.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
+            // On silence or noise the transcriber can hand back its own hint list
+            // ("Jarvis, the home hub. Names: …"): nobody spoke.
+            if text.hasPrefix("Jarvis, the home hub.") {
+                labelWake("silent")
+                return
+            }
             labelWake(DismissCommand.parse(text) != nil ? "dismissed" : "spoke", transcript: text)
             // "Close that", "cancel", "never mind": closes what's in front, with no answer.
             // Right after Jarvis did something, "cancel that" means undo it: that's the model's.
