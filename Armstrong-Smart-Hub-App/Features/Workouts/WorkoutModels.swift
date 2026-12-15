@@ -226,6 +226,8 @@ struct DraftExercise: Codable, Identifiable {
     var sets: [DraftSet] = []
     /// Optional so workouts saved before notes existed still load.
     var notes: String?
+    /// Set when the exercise came in as part of a warm-up or circuit: its sets are its rounds.
+    var circuit: CircuitTag?
 }
 
 struct DraftSet: Codable, Identifiable {

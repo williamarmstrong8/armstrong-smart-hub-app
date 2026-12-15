@@ -343,6 +343,8 @@ struct WorkoutsPage: View {
                     }
                 }
 
+                CircuitsSection(store: store)
+
                 FitSection(title: "History", trailing: store.workouts.isEmpty ? nil : "\(store.workouts.count) workouts") {
                     if store.workouts.isEmpty {
                         Takeaway(text: "Finished workouts show here.")

@@ -89,6 +89,11 @@ final class WorkoutStore {
     }
     private(set) var setTimer: SetTimer?
 
+    /// The warm-up or circuit being walked through, one timed exercise after another.
+    private(set) var player: CircuitPlayer?
+    /// Whether the walk-through is on screen; closed, it keeps running behind the workout.
+    var showPlayer = false
+
     private init() {
         // Demo mode starts with no workout in progress, so every take matches.
         active = Demo.isOn ? nil : Self.read(ActiveWorkout.self, from: Self.activeURL)
@@ -418,7 +423,79 @@ final class WorkoutStore {
 
     func removeExercise(_ id: DraftExercise.ID) {
         if setTimer?.exercise == id { setTimer = nil }
+        if let run = active?.exercises.first(where: { $0.id == id })?.circuit?.run, player?.run == run { stopCircuit() }
         active?.exercises.removeAll { $0.id == id }
+    }
+
+    // MARK: Warm-ups and circuits
+
+    /// Puts a saved warm-up or circuit into the workout: one timed exercise per move, a set per
+    /// round. A warm-up goes first while nothing's been checked off; anything else goes last.
+    @discardableResult
+    func addCircuit(_ circuit: Circuit) -> UUID? {
+        guard var workout = active, !circuit.items.isEmpty else { return nil }
+        let run = UUID()
+        let tag = CircuitTag(run: run, name: circuit.name, kind: circuit.kind,
+                             restSeconds: circuit.restSeconds, roundRestSeconds: circuit.roundRestSeconds)
+        let group = (workout.exercises.compactMap(\.superset).max() ?? 0) + 1
+        let added = circuit.items.map { item in
+            var exercise = DraftExercise(exerciseId: item.exerciseId, name: item.name, isDuration: true)
+            exercise.superset = group
+            exercise.restSeconds = 0
+            exercise.circuit = tag
+            exercise.sets = (0..<max(1, circuit.rounds)).map { _ in
+                DraftSet(kind: circuit.kind == .warmup ? .warmup : .normal, repsHint: String(item.seconds))
+            }
+            return exercise
+        }
+        if circuit.kind == .warmup && workout.completedSets.isEmpty {
+            workout.exercises.insert(contentsOf: added, at: 0)
+        } else {
+            workout.exercises.append(contentsOf: added)
+        }
+        active = workout
+        return run
+    }
+
+    /// Starts walking through a circuit in the workout from its first round not yet done.
+    func startCircuit(_ run: UUID) {
+        guard let workout = active else { return }
+        let phases = CircuitPlayer.phases(run, in: workout)
+        guard !phases.isEmpty else { return }
+        skipRest()
+        setTimer = nil
+        player?.stop()
+        let name = workout.exercises.first { $0.circuit?.run == run }?.circuit?.name ?? "Circuit"
+        player = CircuitPlayer(run: run, name: name, phases: phases, store: self)
+        showPlayer = true
+    }
+
+    func stopCircuit() {
+        player?.stop()
+        player = nil
+        showPlayer = false
+    }
+
+    func removeCircuit(_ run: UUID) {
+        if player?.run == run { stopCircuit() }
+        active?.exercises.removeAll { $0.circuit?.run == run }
+    }
+
+    /// A circuit's timed set ran its full length: logged and checked off, with no rest timer after it.
+    func completeTimed(_ exercise: DraftExercise.ID, _ set: DraftSet.ID, seconds: Int) {
+        let bpm = recentBpm
+        update(exercise, set) { entry in
+            entry.repsText = String(seconds)
+            entry.completedAt = .now
+            entry.liveHr = bpm
+        }
+    }
+
+    /// The last reading from the watch if it's under 15 s old.
+    var recentBpm: Int? {
+        guard let workout = active, let last = workout.heartRate.last, last.count == 2,
+              Date.now.timeIntervalSince(workout.startedAt.addingTimeInterval(last[0])) < 15 else { return nil }
+        return Int(last[1])
     }
 
     /// Switches the workout's unit, converting every typed and hinted weight.
@@ -570,6 +647,7 @@ final class WorkoutStore {
         #endif
         skipRest()
         setTimer = nil
+        stopCircuit()
         active = nil
         guard !workout.completedSets.isEmpty else { return }
         rememberNotes(workout)
@@ -607,6 +685,7 @@ final class WorkoutStore {
         if let id = active?.id.uuidString { WorkoutPlaces.shared.remove(id) }
         skipRest()
         setTimer = nil
+        stopCircuit()
         active = nil
     }
 

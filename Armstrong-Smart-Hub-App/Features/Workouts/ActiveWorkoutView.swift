@@ -15,6 +15,7 @@ struct ActiveWorkoutView: View {
     var maxHr: Int?
     @State private var path = NavigationPath()
     @State private var picking = false
+    @State private var pickingCircuit = false
     @State private var confirmDiscard = false
     @State private var confirmEmpty = false
     @State private var showingSettings = false
@@ -46,6 +47,14 @@ struct ActiveWorkoutView: View {
             .navigationDestination(for: ExerciseRoute.self) { ExerciseDetailPage(route: $0, store: store) }
             .navigationDestination(for: WorkoutRoute.self) { WorkoutDetailPage(id: $0.id, store: store) }
         }
+        // A warm-up or circuit being walked through, over the whole workout.
+        .overlay {
+            if store.showPlayer, let player = store.player {
+                CircuitPlayerView(store: store, player: player)
+                    .transition(.move(edge: .bottom))
+            }
+        }
+        .animation(.snappy, value: store.showPlayer && store.player != nil)
         // Over every page of the stack: the rest timer's line around the screen.
         .overlay {
             RestStroke(store: store)
@@ -60,6 +69,9 @@ struct ActiveWorkoutView: View {
         }
         .sheet(isPresented: $picking, onDismiss: Self.hideKeyboard) {
             ExercisePicker(store: store) { store.addExercises($0) }
+        }
+        .sheet(isPresented: $pickingCircuit, onDismiss: Self.hideKeyboard) {
+            CircuitPickerSheet(store: store)
         }
         .sheet(item: $replacing) { target in
             ExercisePicker(store: store, replacing: true) { picked in
@@ -203,8 +215,16 @@ struct ActiveWorkoutView: View {
                 .workoutRow(top: 24, bottom: 24)
             }
 
-            ForEach(workout.exercises) { exercise in
-                exerciseBlock(exercise, workout: workout)
+            ForEach(Segment.split(workout.exercises)) { segment in
+                switch segment {
+                case let .exercise(exercise):
+                    exerciseBlock(exercise, workout: workout)
+                case let .circuit(tag, moves):
+                    CircuitBlock(store: store, tag: tag, moves: moves) { move in
+                        path.append(ExerciseRoute(id: move.exerciseId, name: move.name, store: store))
+                    }
+                    .workoutRow(top: 18, bottom: 8)
+                }
             }
 
             Button { picking = true } label: {
@@ -212,6 +232,12 @@ struct ActiveWorkoutView: View {
             }
             .buttonStyle(.borderless)
             .workoutRow(top: 20, bottom: 6)
+
+            Button { Self.hideKeyboard(); pickingCircuit = true } label: {
+                Label("Add Warm-up or Circuit", systemImage: "flame").greyButton(BrickLook.ink)
+            }
+            .buttonStyle(.borderless)
+            .workoutRow(top: 6, bottom: 6)
 
             HStack(spacing: 12) {
                 Button { showingSettings = true } label: {
@@ -307,6 +333,36 @@ extension Label where Title == Text, Icon == Image {
             .frame(maxWidth: .infinity)
             .frame(height: 46)
             .modifier(GreyFill())
+    }
+}
+
+/// The workout's list in runs: a lone exercise, or every move of one circuit together.
+private enum Segment: Identifiable {
+    case exercise(DraftExercise)
+    case circuit(CircuitTag, [DraftExercise])
+
+    var id: UUID {
+        switch self {
+        case let .exercise(exercise): exercise.id
+        // The first move's id, not the run's: a circuit dragged apart shows as two blocks.
+        case let .circuit(_, moves): moves[0].id
+        }
+    }
+
+    static func split(_ exercises: [DraftExercise]) -> [Segment] {
+        var out: [Segment] = []
+        for exercise in exercises {
+            if let tag = exercise.circuit {
+                if case let .circuit(last, moves) = out.last, last.run == tag.run {
+                    out[out.count - 1] = .circuit(last, moves + [exercise])
+                } else {
+                    out.append(.circuit(tag, [exercise]))
+                }
+            } else {
+                out.append(.exercise(exercise))
+            }
+        }
+        return out
     }
 }
 
