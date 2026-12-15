@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The workout in progress, laid out like Hevy's: big duration, volume, sets
-/// and live heart rate with its zone up top, then one block per exercise
+/// The workout in progress: one block per exercise
 /// (picture, rest timer, note, a set grid of previous, weight, reps and check)
 /// and a rest timer panel after every checked set. Each check stamps the set
 /// with the time and the watch's reading, which the hub maps the full
@@ -12,7 +11,7 @@ struct ActiveWorkoutView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("workouts.unit") private var defaultUnit: WeightUnit = .localDefault
     var store: WorkoutStore
-    /// From the watch's profile, for zones; the session's peak stands in without it.
+    /// From the watch's profile. Unused here since the heart-rate card came off the top.
     var maxHr: Int?
     @State private var path = NavigationPath()
     @State private var picking = false
@@ -172,9 +171,6 @@ struct ActiveWorkoutView: View {
                 fullList(workout)
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            RepsProgress(done: workout.repProgress.done, total: workout.repProgress.total)
-        }
     }
 
     /// One row per exercise, held and dragged into a new order.
@@ -197,11 +193,6 @@ struct ActiveWorkoutView: View {
 
     private func fullList(_ workout: ActiveWorkout) -> some View {
         List {
-            BrickCard {
-                WorkoutStats(workout: workout, liveBpm: liveBpm, maxHr: maxHr, status: watch.heartRateStatus)
-            }
-            .workoutRow(top: 8, bottom: 16)
-
             if workout.exercises.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "dumbbell").font(.system(size: 34, weight: .light)).foregroundStyle(BrickLook.soft)
@@ -319,167 +310,9 @@ extension Label where Title == Text, Icon == Image {
     }
 }
 
-// MARK: Stats
-
-/// Duration, volume and sets in big numbers, then live heart rate with its
-/// zone and how long the workout has spent in each one.
-private struct WorkoutStats: View {
-    var workout: ActiveWorkout
-    var liveBpm: Int?
-    var maxHr: Int?
-    var status: String
-
-    private var peak: Double {
-        Double(maxHr ?? Int(workout.heartRate.compactMap { $0.count == 2 ? $0[1] : nil }.max() ?? 190))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top, spacing: 12) {
-                TimelineView(.periodic(from: workout.startedAt, by: 1)) { context in
-                    stat("Duration", WorkoutFormat.elapsed(context.date.timeIntervalSince(workout.startedAt)), tint: BrickLook.bar)
-                }
-                stat("Volume", WorkoutFormat.volume(workout.volumeKg, unit: workout.unit))
-            }
-            Rectangle().fill(BrickLook.line).frame(height: 1)
-            heart
-            zones
-        }
-    }
-
-    private func stat(_ label: String, _ value: String, tint: Color = .primary) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.footnote).foregroundStyle(BrickLook.soft)
-            Text(value).font(.system(size: 26, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// The live reading, else the workout's last one if it's under a minute old,
-    /// so the zone stays lit through a dropped reading.
-    private var zoneBpm: Double? {
-        if let liveBpm { return Double(liveBpm) }
-        guard let last = workout.heartRate.last, last.count == 2,
-              Date.now.timeIntervalSince(workout.startedAt.addingTimeInterval(last[0])) < 60 else { return nil }
-        return last[1]
-    }
-
-    private var currentZone: Int? { zoneBpm.flatMap { HeartZones.zone($0, max: peak) } }
-
-    private var heart: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
-                BrickCaps(text: "Heart rate").foregroundStyle(BrickLook.soft)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "heart.fill")
-                        .font(.title2)
-                        .foregroundStyle(Fit.heart)
-                        .symbolEffect(.pulse, isActive: liveBpm != nil)
-                    if let bpm = liveBpm {
-                        Text("\(bpm)").font(.system(size: 44, weight: .light)).monospacedDigit()
-                            .contentTransition(.numericText(value: Double(bpm)))
-                            .animation(.snappy, value: bpm)
-                        Text("bpm").font(.subheadline).foregroundStyle(BrickLook.soft)
-                    } else {
-                        Text(status).font(.title3).foregroundStyle(BrickLook.soft)
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 4) {
-                if let zone = currentZone, let bpm = zoneBpm {
-                    Text("Zone \(zone + 1)").font(.title3.weight(.bold)).foregroundStyle(HeartZones.colors[zone])
-                    Text("\(HeartZones.names[zone]) · \(Int((bpm / peak * 100).rounded()))% max")
-                        .font(.caption).foregroundStyle(BrickLook.soft)
-                }
-                if let summary = summary {
-                    Text(summary).font(.caption).foregroundStyle(BrickLook.soft).monospacedDigit()
-                }
-            }
-        }
-    }
-
-    /// "Avg 128 · Max 161" from the readings so far.
-    private var summary: String? {
-        let bpm = workout.heartRate.compactMap { $0.count == 2 ? $0[1] : nil }
-        guard !bpm.isEmpty, let max = bpm.max() else { return nil }
-        return "Avg \(Int((bpm.reduce(0, +) / Double(bpm.count)).rounded())) · Max \(Int(max))"
-    }
-
-    /// Five zones; the one your heart rate is in now is boxed, lit and marked.
-    private var zones: some View {
-        let time = HeartZones.time(workout.heartRate, max: peak)
-        return HStack(spacing: 6) {
-            ForEach(0..<5, id: \.self) { zone in
-                let on = currentZone == zone
-                let color = HeartZones.colors[zone]
-                VStack(spacing: 6) {
-                    Image(systemName: "arrowtriangle.down.fill")
-                        .font(.system(size: 8))
-                        .foregroundStyle(color)
-                        .opacity(on ? 1 : 0)
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(color.opacity(on ? 1 : 0.25))
-                        .frame(height: on ? 14 : 8)
-                    Text("Z\(zone + 1)").font(.caption.weight(on ? .bold : .medium))
-                        .foregroundStyle(on ? color : BrickLook.soft)
-                    Text(time[zone] >= 1 ? WorkoutFormat.elapsed(time[zone]) : "–")
-                        .font(.caption2).foregroundStyle(on ? BrickLook.ink : BrickLook.soft).monospacedDigit()
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 4)
-                .background(on ? color.opacity(0.16) : .clear, in: .rect(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? color : .clear, lineWidth: 1.5))
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .animation(.snappy, value: currentZone)
-    }
-}
-
 /// The exercise being swapped out, for the Replace sheet.
 private struct Replacing: Identifiable {
     let id: DraftExercise.ID
-}
-
-// MARK: Progress
-
-/// Under the header: reps checked off out of every rep planned in the workout.
-private struct RepsProgress: View {
-    var done: Int
-    var total: Int
-
-    private var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
-
-    var body: some View {
-        VStack(spacing: 6) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(BrickLook.line)
-                    Capsule().fill(BrickLook.bar).frame(width: geo.size.width * fraction)
-                }
-            }
-            .frame(height: 6)
-            HStack {
-                Text("\(done) of \(total) reps")
-                Spacer()
-                Text("\(Int((fraction * 100).rounded()))%")
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(BrickLook.soft)
-            .monospacedDigit()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .glassGlare(.regular, in: .rect(cornerRadius: 16, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .animation(.snappy, value: done)
-        .accessibilityElement(children: .combine)
-    }
 }
 
 /// An exercise collapsed to one row while reordering.
