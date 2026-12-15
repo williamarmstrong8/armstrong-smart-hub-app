@@ -12,18 +12,19 @@ import websockets
 PORT = int(os.environ.get("STREAM_PORT", "8091"))
 # Jarvis's own volume, separate from the music.
 # Set with STREAM_GAIN_DB in the unit, or live with a "gain:-10" text message.
-GAIN = 10 ** (float(os.environ.get("STREAM_GAIN_DB", "-14")) / 20)
+GAIN = 10 ** (float(os.environ.get("STREAM_GAIN_DB", "9")) / 20)
 
 def scale(data):
     global GAIN
-    if GAIN >= 0.999:
+    if 0.999 <= GAIN <= 1.001:
         return data
     a = array.array("h")
     a.frombytes(data[: len(data) // 2 * 2])
     if sys.byteorder != "little":
         a.byteswap()
     g = GAIN
-    a = array.array("h", [int(x * g) for x in a])
+    # Gain can be above 1 (the iPad sends the voice at -12 dB), so clamp instead of overflowing.
+    a = array.array("h", [max(-32768, min(32767, int(x * g))) for x in a])
     if sys.byteorder != "little":
         a.byteswap()
     return a.tobytes()

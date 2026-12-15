@@ -15,4 +15,6 @@ RestartSec=2
 WantedBy=multi-user.target
 
 [Service]
-Environment=STREAM_GAIN_DB=-14
+# +9 dB: the voice arrives at -12 dB from the iPad and the USB speaker's hardware level sits at
+# 14/37 (-23 dB) since the music was retuned for it, so -14 here left Jarvis inaudible.
+Environment=STREAM_GAIN_DB=9
