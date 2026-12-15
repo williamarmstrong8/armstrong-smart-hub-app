@@ -38,11 +38,11 @@ struct TestFeaturesView: View {
             }
 
             GlassSection {
-                test("briefMorning", "Send the morning briefing", "sunrise") {
-                    await briefing.sendTest(.morning)
+                test("briefMorning", "Write the morning briefing", "sunrise") {
+                    await briefing.writeTest(.morning)
                 }
-                test("briefNight", "Send the night briefing", "moon.stars") {
-                    await briefing.sendTest(.night)
+                test("briefNight", "Write the night briefing", "moon.stars") {
+                    await briefing.writeTest(.night)
                 }
                 test("workout", "Send today's workout to the watch", "applewatch.radiowaves.left.and.right") {
                     if let api = briefing.api { await briefing.fitnessStore.load(api: api) }
@@ -51,7 +51,7 @@ struct TestFeaturesView: View {
             } header: {
                 Text("Health briefing")
             } footer: {
-                Text("Writes it now from the phone's data, shows it on the Fitness card, and sends the notification in 5 seconds. The workout picks today's session from the same numbers and sends it to the watch now (it must be connected).")
+                Text("Writes it now from the phone's data and shows it on the Fitness card. The workout picks today's session from the same numbers and sends it to the watch now (it must be connected).")
             }
 
             GlassSection {

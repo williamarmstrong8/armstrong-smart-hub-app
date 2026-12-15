@@ -491,13 +491,6 @@ final class WorkoutStore {
         }
     }
 
-    /// The last reading from the watch if it's under 15 s old.
-    var recentBpm: Int? {
-        guard let workout = active, let last = workout.heartRate.last, last.count == 2,
-              Date.now.timeIntervalSince(workout.startedAt.addingTimeInterval(last[0])) < 15 else { return nil }
-        return Int(last[1])
-    }
-
     /// Switches the workout's unit, converting every typed and hinted weight.
     func setUnit(_ unit: WeightUnit) {
         guard var workout = active, workout.unit != unit else { return }

@@ -270,9 +270,22 @@ final class CheckinReminders: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: UNUserNotificationCenterDelegate
 
+    /// The completion-handler form, not `async`: Swift calls an async delegate
+    /// method's handler from a background thread, and UIKit then takes its
+    /// app-switcher snapshot off the main thread and aborts the app (the crash
+    /// on tapping a notification). Here the handler always runs on the main actor.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        nonisolated(unsafe) let response = response
+        nonisolated(unsafe) let completionHandler = completionHandler
+        Task { @MainActor in
+            await Self.shared.handle(response)
+            completionHandler()
+        }
+    }
+
     /// A button pressed on a check-in: save that day's answer, keeping the rest of its check-in.
     /// Edit, or a tap on the notification itself, opens Fitness. Other kinds go to their owners.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    private func handle(_ response: UNNotificationResponse) async {
         let action = response.actionIdentifier
         let content = response.notification.request.content
         let category = content.categoryIdentifier
@@ -324,7 +337,11 @@ final class CheckinReminders: NSObject, UNUserNotificationCenterDelegate {
 
     /// Check-ins, the briefing, places, habit NFC taps and Jarvis's build updates show over the open app too;
     /// anything else (the rest timer) stays as it was: not shown.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler(Self.presentation(for: notification))
+    }
+
+    private nonisolated static func presentation(for notification: UNNotification) -> UNNotificationPresentationOptions {
         let category = notification.request.content.categoryIdentifier
         let shown = [Self.category, Self.guessCategory, HealthBriefing.category, "jarvis", HabitLogBanner.category].contains(category)
             || category.hasPrefix(PlaceMonitor.categoryPrefix) || category.hasPrefix(Self.optionsPrefix)

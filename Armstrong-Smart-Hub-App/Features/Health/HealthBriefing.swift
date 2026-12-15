@@ -4,7 +4,7 @@ import Observation
 import UserNotifications
 
 /// A short read of your health, written on the phone by Apple's on-device
-/// model, twice a day as a notification:
+/// model, twice a day, for the card on Fitness (no notification):
 /// - morning (once last night's sleep is in, 5 am – noon): sleep, HRV,
 ///   resting heart rate, readiness, Body Battery, last night's drinks and the
 ///   check-in guess;
@@ -113,13 +113,12 @@ final class HealthBriefing {
         let text = await write(slot, facts: facts)
         UserDefaults.standard.set(day, forKey: "briefing.\(slot.rawValue).sent")
         keep(slot, text)
-        await notify(slot, text)
     }
 
     /// The slot for right now: morning until 3 pm, then night.
     nonisolated static var currentSlot: Slot { Calendar.current.component(.hour, from: .now) < 15 ? .morning : .night }
 
-    /// Writes a briefing now, whatever the time, without a notification (the card's refresh).
+    /// Writes a briefing now, whatever the time (the card's refresh).
     func writeNow(_ slot: Slot = currentSlot) async {
         guard !writing else { return }
         writing = true
@@ -130,11 +129,10 @@ final class HealthBriefing {
         keep(slot, await write(slot, facts: facts))
     }
 
-    /// Account › Test features: writes the slot now and sends it as the real notification would look.
-    func sendTest(_ slot: Slot, after seconds: TimeInterval = 5) async -> String {
+    /// Account › Test features: writes the slot now, for the card on Fitness.
+    func writeTest(_ slot: Slot) async -> String {
         await writeNow(slot)
-        guard isCurrent(slot), let brief = briefs[slot] else { return "No health data on the phone to write from yet." }
-        await notify(slot, brief.text, after: seconds)
+        guard isCurrent(slot), briefs[slot] != nil else { return "No health data on the phone to write from yet." }
         return modelAvailable ? "Written by Apple Intelligence." : "Apple Intelligence is off, so this is the plain version."
     }
 
@@ -197,16 +195,7 @@ final class HealthBriefing {
         return s.replacingOccurrences(of: ", ,", with: ",").replacingOccurrences(of: ",,", with: ",")
     }
 
-    private func notify(_ slot: Slot, _ text: String, after seconds: TimeInterval = 0) async {
-        let content = UNMutableNotificationContent()
-        content.title = slot.title
-        content.body = text
-        content.sound = .default
-        content.categoryIdentifier = Self.category
-        content.threadIdentifier = Self.category
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "briefing.\(slot.rawValue)", content: content, trigger: seconds > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false) : nil))
-    }
-
+    /// Today's workout notification still uses this category.
     nonisolated static let category = "briefing"
     nonisolated static var notificationCategory: UNNotificationCategory {
         UNNotificationCategory(identifier: category, actions: [], intentIdentifiers: [])
