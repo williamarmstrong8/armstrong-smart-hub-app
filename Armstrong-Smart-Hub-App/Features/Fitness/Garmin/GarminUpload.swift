@@ -11,7 +11,7 @@ import Foundation
 //   FILE_TRANSFER_DATA (5004) one chunk at a time               ->  RESPONSE: status, transfer status, next offset
 //   SYSTEM_EVENT sync complete once the last offset is acknowledged.
 //
-// None of this has run against a real Forerunner 965 yet.
+// Confirmed on a real Forerunner 965 (2026-12-18) for a watch face PRG.
 
 enum GarminUpload {
     /// What's being put on the watch: a Connect IQ app, or a FIT workout

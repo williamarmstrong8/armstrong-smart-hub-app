@@ -5,8 +5,9 @@ import Observation
 /// Bluetooth link the sync uses. WatchLink hands every inbound GFDI message to
 /// `handle` first, so only the replies to an install in flight are consumed.
 ///
-/// Experimental: the protocol is ported from Gadgetbridge and has not been
-/// run against a real Forerunner 965.
+/// Ported from Gadgetbridge; installs Armstrong Minimal on the real Forerunner 965
+/// (confirmed 2026-12-18). The watch can take a while to show the new build after
+/// the last byte is acknowledged.
 @MainActor
 @Observable
 final class WatchInstaller {
