@@ -46,11 +46,13 @@ final class WatchInstaller {
             if kind == .prg { guard GarminUpload.looksLikePRG(data) else { throw GarminUpload.Failure.notPRG } }
             guard data.count <= GarminUpload.maxBytes else { throw GarminUpload.Failure.tooLarge }
 
+            link.note("Install \(name): \(data.count) bytes")
             status = "Asking the watch for space"
             createReply = nil
             link.send(GarminUpload.createFile(size: data.count, kind: kind))
             try await waitFor("create") { self.createReply != nil }
             let index = try createReply!.get().fileIndex
+            link.note("Install \(name): watch made file \(index)")
 
             status = "Starting the transfer"
             uploadReply = nil
@@ -83,11 +85,13 @@ final class WatchInstaller {
                 : name.hasPrefix("Glance:")
                 ? "On the watch: swipe up to your glances, scroll to the bottom, Edit, then Add and pick it."
                 : "On the watch: hold Up, then Watch Face, and pick it."
+            link.note("Install \(name): all \(data.count) bytes acknowledged")
             lastResult = "Sent \(name) (\(max(1, data.count / 1024)) KB). \(howTo)"
             return true
         } catch {
             status = nil
             lastResult = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            link.note("Install \(name) failed: \(lastResult ?? "")")
             return false
         }
     }
@@ -95,6 +99,7 @@ final class WatchInstaller {
     /// Shows an error that happened before the install could start (a failed download, say).
     func report(_ error: Error) {
         lastResult = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        link?.note("Install failed before sending: \(lastResult ?? "")")
     }
 
     private func waitFor(_ what: String, until done: () -> Bool) async throws {

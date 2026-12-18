@@ -3,7 +3,10 @@
 # .prg files to the hub so the app's "Install to watch" screen lists them.
 #
 #   watch/build.sh             build into watch/build/
-#   watch/build.sh --publish   build, then upload to the hub
+#   watch/build.sh --publish   build, then upload to the hub (HUB_URL)
+#   watch/build.sh --publish-pi  build, then copy changed faces into the Pi hub's store
+#                                (~/armstrong-hub/data on PI_HOST, default "pi"); the app
+#                                downloads faces from there, and the Pi has no WATCH_TOKEN
 #
 # Needs: a JDK, the Connect IQ SDK with the fr965 device (SDK Manager), and for
 # --publish the hub's WATCH_TOKEN, from the environment or HUB_ENV_FILE
@@ -62,6 +65,37 @@ for face in "${FACES[@]}"; do
   echo "Building $name"
   "$MONKEYC" -f "$dir/monkey.jungle" -d "$DEVICE" -o "build/$id.prg" -y "$KEY" -r -w
 done
+
+if [[ "${1:-}" == "--publish-pi" ]]; then
+  PI_HOST="${PI_HOST:-pi}"
+  STORE="armstrong-hub/data"
+  CATALOG="$(mktemp)"
+  ssh "$PI_HOST" "cat $STORE/watch-faces.json 2>/dev/null || echo '{\"faces\":[]}'" > "$CATALOG"
+  for face in "${FACES[@]}"; do
+    IFS="|" read -r id dir name <<< "$face"
+    sha="$(shasum -a 256 "build/$id.prg" | cut -d' ' -f1)"
+    size="$(stat -f%z "build/$id.prg")"
+    if python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); sys.exit(0 if any(f["id"]==sys.argv[2] and f["sha256"]==sys.argv[3] for f in c["faces"]) else 1)' "$CATALOG" "$id" "$sha"; then
+      echo "$name unchanged"; continue
+    fi
+    echo "Publishing $name to $PI_HOST"
+    scp -q "build/$id.prg" "$PI_HOST:$STORE/watch-faces/$id.prg"
+    python3 - "$CATALOG" "$id" "$name" "$sha" "$size" <<'PY'
+import json, sys, datetime
+path, id_, name, sha, size = sys.argv[1:]
+c = json.load(open(path))
+prev = next((f for f in c["faces"] if f["id"] == id_), None)
+info = {"id": id_, "name": name, "version": (prev["version"] if prev else 0) + 1, "size": int(size), "sha256": sha,
+        "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")}
+c["faces"] = [f for f in c["faces"] if f["id"] != id_] + [info]
+json.dump(c, open(path, "w"))
+PY
+  done
+  scp -q "$CATALOG" "$PI_HOST:$STORE/watch-faces.json.tmp"
+  ssh "$PI_HOST" "chmod 600 $STORE/watch-faces.json.tmp $STORE/watch-faces/*.prg && mv $STORE/watch-faces.json.tmp $STORE/watch-faces.json"
+  rm -f "$CATALOG"
+  exit 0
+fi
 
 if [[ "${1:-}" != "--publish" ]]; then
   echo "Built into watch/build/. Run with --publish to upload to the hub."

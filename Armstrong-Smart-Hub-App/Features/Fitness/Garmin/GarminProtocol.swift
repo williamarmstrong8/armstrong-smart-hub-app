@@ -263,16 +263,26 @@ struct GFDIMessage {
         return frame(Garmin.Message.response.rawValue, payload)
     }
 
-    /// Answers CURRENT_TIME_REQUEST with the phone's time and UTC offset.
-    static func timeResponse(now: Date = .now, timeZone: TimeZone = .current) -> [UInt8] {
+    /// Answers CURRENT_TIME_REQUEST (payload: a 32-bit reference id) the way
+    /// Gadgetbridge's CurrentTimeRequestMessage does: the request's reference id
+    /// echoed back (the watch drops an answer whose id doesn't match, keeping its
+    /// old clock and zone), Garmin time, the total UTC offset, then the next two
+    /// daylight saving transitions (start before end), 0 when there are none.
+    static func timeResponse(referenceID: UInt32, now: Date = .now, timeZone: TimeZone = .current) -> [UInt8] {
+        func garmin(_ date: Date?) -> UInt32 {
+            guard let date else { return 0 }
+            return UInt32(max(0, date.timeIntervalSince1970 - Garmin.epochOffset))
+        }
+        let nextStart = timeZone.nextDaylightSavingTimeTransition(after: now)
+        let nextEnd = nextStart.flatMap { timeZone.nextDaylightSavingTimeTransition(after: $0) }
         var payload: [UInt8] = []
         payload.appendLE(Garmin.Message.currentTimeRequest.rawValue)
         payload.append(0)
-        payload.appendLE(UInt32(0)) // reference id
-        payload.appendLE(UInt32(max(0, now.timeIntervalSince1970 - Garmin.epochOffset)))
+        payload.appendLE(referenceID)
+        payload.appendLE(garmin(now))
         payload.appendLE(Int32(timeZone.secondsFromGMT(for: now)))
-        payload.appendLE(Int32(0)) // DST end
-        payload.appendLE(Int32(0)) // DST start
+        payload.appendLE(garmin(nextStart))
+        payload.appendLE(garmin(nextEnd))
         return frame(Garmin.Message.response.rawValue, payload)
     }
 

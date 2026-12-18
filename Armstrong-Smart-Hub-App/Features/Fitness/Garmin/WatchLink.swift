@@ -486,7 +486,7 @@ final class WatchLink: NSObject {
         if state == .connected, let at = heartRateAt, Date.now.timeIntervalSince(at) > 30 { keepHeartRateFlowing() }
         // The watch's packets wake the app in the background, so this catches a new
         // time zone without the app being opened.
-        if state == .connected, offsetSentToWatch != nil, Date.now.timeIntervalSince(lastClockCheck) > 60 {
+        if state == .connected, Date.now.timeIntervalSince(lastClockCheck) > (offsetSentToWatch == nil ? 600 : 60) {
             lastClockCheck = .now
             syncClock(reason: "the phone's time zone changed")
         }
@@ -598,9 +598,10 @@ final class WatchLink: NSObject {
             }
         case .currentTimeRequest:
             let offset = Self.phoneOffset()
-            send(GFDIMessage.timeResponse(timeZone: .current))
+            let referenceID = message.payload.readLE(UInt32.self, at: 0) ?? 0
+            send(GFDIMessage.timeResponse(referenceID: referenceID, timeZone: .current))
             offsetSentToWatch = offset
-            note("Gave the watch the time, \(Self.offsetName(offset))")
+            note("Gave the watch the time, \(Self.offsetName(offset)) (\(TimeZone.current.identifier), request #\(referenceID))")
             return
         case .configuration:
             send(GFDIMessage.ack(message.type))
