@@ -73,10 +73,11 @@ Protobufs over 375 bytes go in chunks (`WatchLink.sendProtobuf`), each sent when
   minutes. `WatchCalendar.swift` answers from Google Calendar (the same calendars the app shows),
   honouring the watch's range, field and length limits; cached 5 minutes. The log gets one
   "WATCH calendar: N events" line per change.
-- **Lights from anywhere:** the hub (`lib/light-watch.ts`) polls the companion every 5 s and sends a
-  silent push `{kind: "lights"}` on any on/off change (coalesced, ≤ 1 per 20 s). The phone
-  (`HubAppDelegate`) then writes the states to the Lights app. iOS rations silent pushes and
-  drops them if the app was force-quit, so the sync-time push stays as the fallback.
+- **Lights state:** app settings writes are answered FAILED_TO_SAVE on the FR965 (all glances,
+  with the watch's own app ids), so the Lights app doesn't use settings. It asks the phone with
+  web requests instead: `/state` on open and every 5 minutes from a background task (kept in
+  Application.Storage for the glance), and each `/light` switch answers with the new states.
+  The hub's `lib/light-watch.ts` silent push is no longer used by the phone.
 
 ## Build and publish
 One-time setup:

@@ -1,23 +1,38 @@
 import Toybox.Application;
+import Toybox.Background;
 import Toybox.Communications;
 import Toybox.Graphics;
 import Toybox.Lang;
+import Toybox.System;
+import Toybox.Time;
 import Toybox.WatchUi;
 
 // Lights: which of the house's lights are on, and a list to switch them.
 //
-// The phone writes the lights into this app's settings (WatchSettings.swift,
-// from the Pi's /api/home). Switching one sends a web request through the
-// phone to a made-up host the phone answers itself (WatchLights.swift): the
-// phone turns the light on or off with the Pi, then writes the new states back.
-// The request is the command, so a light still switches if the watch can't
-// read the phone's answer; the toggle stays where you left it until the next
-// push from the phone says otherwise.
+// Everything goes through Connect IQ web requests to a made-up host that the phone
+// answers itself (WatchLights.swift); nothing reaches the internet.
+//   /state            -> the lights as a flat map: n, at, and iN / mN / oN per light
+//   /light {id, on}   -> switches one light ("all" for every light), answers with /state
+// The full app asks on open and after each switch. A background task asks every
+// 5 minutes (the shortest Connect IQ allows), so the glance stays current; the last
+// answer is kept in Application.Storage. (Settings writes from the phone were tried
+// first, but the FR965 answers them with FAILED_TO_SAVE.)
+(:background, :glance)
 class LightsApp extends Application.AppBase {
     function initialize() { AppBase.initialize(); }
 
+    function onStart(state as Dictionary?) as Void {
+        // Registered from the app and the glance; harmless to repeat.
+        try {
+            if (Background.getTemporalEventRegisteredTime() == null) {
+                Background.registerForTemporalEvent(new Time.Duration(5 * 60));
+            }
+        } catch (e) {}
+    }
+
     function getInitialView() as [WatchUi.Views] or [WatchUi.Views, WatchUi.InputDelegates] {
         var menu = new LightsMenu();
+        LightsUi.refresh();
         return [menu, new LightsMenuDelegate(menu)];
     }
 
@@ -26,41 +41,88 @@ class LightsApp extends Application.AppBase {
         return [new LightsGlance()];
     }
 
-    // The phone wrote new states: drop what we guessed and redraw.
-    function onSettingsChanged() as Void {
-        Lights.pending = {};
+    function getServiceDelegate() as [System.ServiceDelegate] {
+        return [new LightsService()];
+    }
+
+    // The background task's answer: keep it and redraw.
+    function onBackgroundData(data as Application.PersistableType) as Void {
+        if (data instanceof Dictionary) { Lights.save(data); }
         WatchUi.requestUpdate();
-        if (LightsUi.menu != null) { LightsUi.menu.reload(); }
     }
 }
 
-(:glance)
+// Asks the phone for the lights every 5 minutes, without the app open.
+(:background)
+class LightsService extends System.ServiceDelegate {
+    function initialize() { ServiceDelegate.initialize(); }
+
+    function onTemporalEvent() as Void {
+        Communications.makeWebRequest("https://watch.armstrong/state", {},
+            { :method => Communications.HTTP_REQUEST_METHOD_GET,
+              :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON },
+            method(:onAnswer));
+    }
+
+    function onAnswer(code as Number, data as Dictionary or String or Null) as Void {
+        Background.exit(code == 200 && data instanceof Dictionary ? data : null);
+    }
+}
+
+(:background, :glance)
 module Lights {
     // The host the phone answers itself; nothing goes to the internet.
     const HOST = "https://watch.armstrong";
 
+    // The phone's last answer (n, at, iN, mN, oN), from Storage.
+    var state as Dictionary? = null;
     // Entity id -> Boolean, for switches the phone hasn't confirmed yet.
     var pending as Dictionary<String, Boolean> = {};
 
-    function count() as Number {
-        var n = Pushed.number("n");
-        return n == null ? 0 : (n > 8 ? 8 : n);
+    function save(data as Dictionary) as Void {
+        state = data;
+        pending = {};
+        try { Application.Storage.setValue("state", data as Dictionary<Application.PropertyKeyType, Application.PropertyValueType>); } catch (e) {}
     }
 
-    function id(i as Number) as String? { return Pushed.text("i" + i); }
+    function load() as Dictionary? {
+        if (state == null) {
+            try {
+                var stored = Application.Storage.getValue("state");
+                if (stored instanceof Dictionary) { state = stored; }
+            } catch (e) {}
+        }
+        return state;
+    }
+
+    function value(key as String) as Object? {
+        var data = load();
+        return data == null ? null : data.get(key);
+    }
+
+    function count() as Number {
+        var n = value("n");
+        if (!(n instanceof Number)) { return 0; }
+        return n > 8 ? 8 : (n < 0 ? 0 : n);
+    }
+
+    function id(i as Number) as String? {
+        var v = value("i" + i);
+        return v instanceof String && v.length() > 0 ? v : null;
+    }
 
     function name(i as Number) as String {
-        var name = Pushed.text("m" + i);
-        return name == null ? "Light" : name;
+        var v = value("m" + i);
+        return v instanceof String && v.length() > 0 ? v : "Light";
     }
 
     // True on, false off, null unavailable.
     function isOn(i as Number) as Boolean? {
         var entity = id(i);
         if (entity != null && pending.hasKey(entity)) { return pending[entity]; }
-        var state = Pushed.number("o" + i);
-        if (state == null) { return null; }
-        return state == 1;
+        var v = value("o" + i);
+        if (!(v instanceof Number) || v < 0) { return null; }
+        return v == 1;
     }
 
     function onCount() as Number {
@@ -72,11 +134,18 @@ module Lights {
     }
 }
 
-// The full app only (web requests and the menu aren't in the glance).
+// The full app only (the menu, and requests it waits on).
 module LightsUi {
     var menu as LightsMenu? = null;
 
-    // Asks the phone to switch one light (or "all"); the answer doesn't matter.
+    function refresh() as Void {
+        Communications.makeWebRequest(Lights.HOST + "/state", {},
+            { :method => Communications.HTTP_REQUEST_METHOD_GET,
+              :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON },
+            new Lang.Method(LightsUi, :onAnswer));
+    }
+
+    // Asks the phone to switch one light (or "all"); it answers with the new states.
     function send(entity as String, on as Boolean) as Void {
         Communications.makeWebRequest(Lights.HOST + "/light", { "id" => entity, "on" => on ? 1 : 0 },
             { :method => Communications.HTTP_REQUEST_METHOD_GET,
@@ -84,7 +153,13 @@ module LightsUi {
             new Lang.Method(LightsUi, :onAnswer));
     }
 
-    function onAnswer(code as Number, data as Dictionary or String or Null) as Void {}
+    function onAnswer(code as Number, data as Dictionary or String or Null) as Void {
+        if (code == 200 && data instanceof Dictionary && data.hasKey("n")) {
+            Lights.save(data);
+            if (menu != null) { menu.rebuild(); }
+        }
+        WatchUi.requestUpdate();
+    }
 }
 
 (:glance)
@@ -94,7 +169,7 @@ class LightsGlance extends WatchUi.GlanceView {
     function onUpdate(dc as Dc) as Void {
         var total = Lights.count();
         if (total == 0) {
-            Card.glance(dc, "LIGHTS", "--", "", "Open the app on the phone", Draw.GRAY);
+            Card.glance(dc, "LIGHTS", "--", "", Lights.load() == null ? "Open to load lights" : "No lights", Draw.GRAY);
             return;
         }
         var on = Lights.onCount();
@@ -109,7 +184,7 @@ class LightsGlance extends WatchUi.GlanceView {
     }
 }
 
-// One toggle per light, then "All off".
+// One toggle per light, then All on and All off.
 class LightsMenu extends WatchUi.Menu2 {
     function initialize() {
         Menu2.initialize({ :title => "Lights" });
@@ -125,10 +200,18 @@ class LightsMenu extends WatchUi.Menu2 {
             var on = Lights.isOn(i);
             addItem(new WatchUi.ToggleMenuItem(Lights.name(i), on == null ? "Unavailable" : null, entity, on == true, null));
         }
-        addItem(new WatchUi.MenuItem("All off", total == 0 ? "No lights from the phone yet" : null, "all", null));
+        addItem(new WatchUi.MenuItem("All on", total == 0 ? "Loading lights…" : null, "all-on", null));
+        addItem(new WatchUi.MenuItem("All off", null, "all-off", null));
     }
 
-    // New states from the phone: set each toggle in place.
+    // New states from the phone: the list may have changed, so build it again.
+    function rebuild() as Void {
+        while (getItem(0) != null) { deleteItem(0); }
+        build();
+        WatchUi.requestUpdate();
+    }
+
+    // Set each toggle in place (after a guess, before the phone answers).
     function reload() as Void {
         for (var i = 0; i < Lights.count(); i++) {
             var entity = Lights.id(i);
@@ -152,11 +235,12 @@ class LightsMenuDelegate extends WatchUi.Menu2InputDelegate {
 
     function onSelect(item as WatchUi.MenuItem) as Void {
         var entity = item.getId() as String;
-        if (entity.equals("all")) {
-            LightsUi.send("all", false);
+        if (entity.equals("all-on") || entity.equals("all-off")) {
+            var on = entity.equals("all-on");
+            LightsUi.send("all", on);
             for (var i = 0; i < Lights.count(); i++) {
                 var id = Lights.id(i);
-                if (id != null) { Lights.pending[id] = false; }
+                if (id != null && Lights.isOn(i) != null) { Lights.pending[id] = on; }
             }
             _menu.reload();
             return;

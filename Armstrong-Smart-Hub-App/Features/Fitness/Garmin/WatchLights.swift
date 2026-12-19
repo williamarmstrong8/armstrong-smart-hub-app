@@ -2,9 +2,9 @@ import Foundation
 
 /// Light switches from the watch's Lights app (watch/glances/Lights). The app makes
 /// a Connect IQ web request to a made-up host, `https://watch.armstrong/light` with {id, on};
-/// the watch hands it to the phone (HttpService.WebRequest) and the phone, not the
+/// the watch hands it to the phone (ConnectIQHTTPRequest) and the phone, not the
 /// internet, answers it: it switches the light with the Pi (the same setLight action
-/// the Home screen uses), then writes the new states back into the app's settings.
+/// the Home screen uses) and answers with the lights' states (WatchFiles.answerLights).
 @MainActor
 enum WatchLights {
     static let host = "watch.armstrong"
@@ -54,7 +54,7 @@ enum WatchLights {
     static func run(_ command: Command, api: APIClient) async throws {
         if command.id == "all" {
             let home: HomeState = try await api.get("/api/home")
-            for light in (home.entities ?? []) where light.control == .light && light.isOn {
+            for light in (home.entities ?? []) where light.control == .light && !light.isUnavailable && light.isOn != command.on {
                 try await set(light.id, on: command.on, api: api)
             }
         } else {

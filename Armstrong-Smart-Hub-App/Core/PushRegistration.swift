@@ -62,22 +62,4 @@ final class HubAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         print("Push registration failed: \(error.localizedDescription)")
     }
-
-    /// Silent pushes from the Pi. {"kind": "lights"}: a light changed (from the wall, Jarvis, a
-    /// switch, anywhere), so the watch's Lights app gets the new states now rather than at the
-    /// next sync. iOS gives the app about 30 seconds and may hold back silent pushes it thinks
-    /// are too frequent, so this is a fast path, not the only one.
-    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async
-        -> UIBackgroundFetchResult {
-        guard userInfo["kind"] as? String == "lights" else { return .noData }
-        let started = await MainActor.run { () -> Bool in
-            guard let watch = WatchLink.current, watch.state == .connected, let api = watch.api else { return false }
-            Task { await watch.settings.pushLights(api: api) }
-            return true
-        }
-        guard started else { return .noData }
-        // Keeps the app awake while the write goes over Bluetooth.
-        try? await Task.sleep(for: .seconds(8))
-        return .newData
-    }
 }

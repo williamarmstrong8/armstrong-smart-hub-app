@@ -31,10 +31,7 @@ final class WatchSettings {
     /// App -> status from AppConfigSetStatus (1 = saved).
     private var statuses: [UUID: UInt64] = [:]
 
-    /// The Lights app (watch/glances/Lights): up to 8 lights from the Pi's /api/home.
-    static let lightsApp = (name: "Lights", appID: UUID(uuidString: "d4bbb078-ee2c-4195-8b12-2fc1c0f45c0b")!)
-
-    /// Fetches the hub's values and the lights, and writes them to each glance.
+    /// Fetches the hub's values and writes them to each glance.
     /// Quietly does nothing while disconnected.
     func push(api: APIClient) async {
         guard !isPushing, let link, link.state == .connected else { return }
@@ -48,25 +45,11 @@ final class WatchSettings {
             lines.append("Couldn't get glance values from the hub: \(error.localizedDescription)")
             link.note("Glance settings: hub fetch failed")
         }
-        if let lights = await Self.lightValues(api: api) {
-            writes.append((Self.lightsApp.name, Self.lightsApp.appID, lights))
-        } else {
-            lines.append("Lights: couldn't reach the Pi")
-        }
         await write(writes, lines: lines)
     }
 
-    /// Writes just the lights, after the watch switched one.
-    func pushLights(api: APIClient) async {
-        guard let link, link.state == .connected else { return }
-        // Another push is running; it will carry the lights too (or the next one will).
-        for _ in 0..<50 where isPushing { try? await Task.sleep(for: .milliseconds(200)) }
-        guard !isPushing, let lights = await Self.lightValues(api: api) else { return }
-        isPushing = true
-        await write([(Self.lightsApp.name, Self.lightsApp.appID, lights)], lines: [])
-    }
-
-    /// The lights as the Lights app's settings: n, at, and iN / mN / oN per light.
+    /// The lights for the Lights app's web requests (WatchFiles.answerLights): n, at, and
+    /// iN / mN / oN per light. (Its settings can't be written: the FR965 answers FAILED_TO_SAVE.)
     static func lightValues(api: APIClient) async -> [String: HubValue]? {
         guard let home: HomeState = try? await api.get("/api/home") else { return nil }
         let visible = home.visible.map(Set.init)

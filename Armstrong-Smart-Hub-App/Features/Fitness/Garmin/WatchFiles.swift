@@ -891,32 +891,55 @@ extension WatchFiles {
         reply(requestID, Protobuf.encode([(7, .bytes(Protobuf.encode([(2, .bytes(Protobuf.encode(fields)))])))]))
     }
 
-    /// A light switched from the Lights app: do it with the Pi, answer the watch, then
-    /// write the new states into the app's settings.
+    /// The Lights app's web requests: /state asks for the lights, /light {id, on} switches one
+    /// ("all" for every light). Either way the answer is the lights as a flat map (n, at, and
+    /// iN / mN / oN per light), with a just-switched light shown in its new state, since Home
+    /// Assistant can take a moment to report it.
     private func answerLights(_ requestID: UInt16, _ request: WatchHTTP.Request, fields: Protobuf.Fields) async {
         guard let link else { return }
-        var ok = false
-        if let command = WatchLights.command(request, fields: fields), let api = link.api {
-            do {
-                try await WatchLights.run(command, api: api)
-                ok = true
-                link.note("WATCH lights: \(command.id) \(command.on ? "on" : "off")")
-            } catch {
-                link.note("WATCH lights: \(command.id) failed: \(error.localizedDescription)")
+        let path = URLComponents(string: request.url)?.path ?? ""
+        var switched: WatchLights.Command?
+        var failed = false
+        if path != "/state" {
+            if let command = WatchLights.command(request, fields: fields), let api = link.api {
+                do {
+                    try await WatchLights.run(command, api: api)
+                    switched = command
+                    link.note("WATCH lights: \(command.id) \(command.on ? "on" : "off")")
+                } catch {
+                    failed = true
+                    link.note("WATCH lights: \(command.id) failed: \(error.localizedDescription)")
+                }
+            } else {
+                failed = true
+                let body = fields.bytes(4) ?? []
+                link.note("WATCH lights: couldn't read the command\(link.api == nil ? " (not signed in)" : ""): body \(body.prefix(80).map { String(format: "%02x", $0) }.joined())")
             }
-        } else {
-            let body = fields.bytes(4) ?? []
-            link.note("WATCH lights: couldn't read the command\(link.api == nil ? " (not signed in)" : ""): body \(body.prefix(80).map { String(format: "%02x", $0) }.joined())")
+        }
+        var values: [String: HubValue]?
+        if let api = link.api { values = await WatchSettings.lightValues(api: api) }
+        if let switched, var known = values {
+            for i in 0..<8 {
+                guard case let .string(id)? = known["i\(i)"], !id.isEmpty, case let .int(state)? = known["o\(i)"], state >= 0 else { continue }
+                if switched.id == "all" || switched.id == id { known["o\(i)"] = .int(switched.on ? 1 : 0) }
+            }
+            values = known
+        }
+        if path == "/state" {
+            if case let .int(n)? = values?["n"] {
+                link.note("WATCH lights: sent \(n) lights")
+            } else {
+                link.note("WATCH lights: sent nothing (couldn't reach the Pi)")
+            }
         }
         // ConnectIQHTTPResponse (Gadgetbridge's gdi_connect_iq_http.proto): status OK (100),
-        // http_status_code, http_body as Garmin JSON, response_type JSON (0, the default).
-        let body = (try? GarminJSON.encode([("ok", .bool(ok))])) ?? []
+        // http_status_code, http_body as Garmin JSON, inflated_size 0 (not compressed).
+        let ok = values != nil && !failed
+        let map = values.map { $0.sorted { $0.key < $1.key }.map { ($0.key, $0.value.garmin) } } ?? [("ok", .bool(false))]
+        let body = (try? GarminJSON.encode(map)) ?? []
         reply(requestID, Protobuf.encode([(2, .bytes(Protobuf.encode([(2, .bytes(Protobuf.encode([
-            (1, .varint(100)), (2, .varint(ok ? 200 : 502)), (3, .bytes(body)),
+            (1, .varint(100)), (2, .varint(ok ? 200 : 502)), (3, .bytes(body)), (5, .varint(0)),
         ])))])))]))
-        guard ok, let api = link.api else { return }
-        try? await Task.sleep(for: .seconds(1.5))
-        await link.settings.pushLights(api: api)
     }
 
     /// Copies each upload's data off the watch, keeps it, then answers the
