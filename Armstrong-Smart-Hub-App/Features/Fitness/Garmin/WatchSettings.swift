@@ -94,6 +94,7 @@ final class WatchSettings {
             isPushing = false
             waiting = [:]
         }
+        await listApps(needing: writes.map(\.name))
         for write in writes {
             guard link.state == .connected else { break }
             let fields = write.fields.sorted { $0.key < $1.key }.map { ($0.key, $0.value.garmin) }
@@ -101,15 +102,17 @@ final class WatchSettings {
                 lines.append("\(write.name): couldn't encode")
                 continue
             }
+            // The watch's own id for the app when it listed one; the manifest id otherwise.
+            let appID = storeIDs[write.name] ?? write.appID
             nextRequestID = 0xB000 + (nextRequestID &+ 1) % 0x1000
             let id = nextRequestID
-            waiting[id] = write.appID
-            statuses[write.appID] = nil
-            link.sendProtobuf(.protobufRequest, requestID: id, body: GarminAppConfig.set(appID: write.appID, config: config))
-            link.note("→ \(write.name) settings (\(config.count) bytes)")
-            let outcome = switch await waitForStatus(write.appID) {
+            waiting[id] = appID
+            statuses[appID] = nil
+            link.sendProtobuf(.protobufRequest, requestID: id, body: GarminAppConfig.set(appID: appID, config: config))
+            link.note("→ \(write.name) settings (\(config.count) bytes) to \(appID == write.appID ? "manifest id" : "watch id \(appID.uuidString.lowercased())")")
+            let outcome = switch await waitForStatus(appID) {
             case 1: "saved"
-            case 2: "not installed, or the installed build has no settings"
+            case 2: "failed to save\(storeIDs[write.name] == nil ? " (not in the watch's app list)" : "")"
             case nil: "no answer from the watch"
             case let other?: "refused (status \(other))"
             }
@@ -117,6 +120,64 @@ final class WatchSettings {
         }
         lastResult = lines.joined(separator: "\n")
         link.note("Glance settings: \(lines.joined(separator: "; "))")
+    }
+
+    // MARK: Installed apps
+
+    /// The watch's own ids for our apps, by Write name. An app installed over Bluetooth gets an
+    /// id from the watch (GetInstalledAppsResponse.store_app_id) that settings writes are keyed
+    /// by, as in Gadgetbridge; writing to the manifest id gets FAILED_TO_SAVE.
+    private var storeIDs: [String: UUID] = [:]
+    private var appsListedAt: Date?
+    private var appsRequestID: UInt16?
+    private var appsBuffer: [UInt8] = []
+    private var appsAnswered = false
+
+    /// Each Write name and the app's name on the watch (watch/glances/*/resources/strings AppName).
+    static let watchNames = ["Last Night": "Armstrong Night", "Training": "Armstrong Training", "Lights": "Armstrong Lights"]
+
+    /// Asks the watch for its apps (Smart field 3, GetInstalledAppsRequest, type ALL) when one of
+    /// `names` has no id yet, or every 10 minutes; at most every 20 seconds.
+    private func listApps(needing names: [String]) async {
+        guard let link, link.state == .connected else { return }
+        let since = appsListedAt.map { Date.now.timeIntervalSince($0) } ?? .infinity
+        let missing = names.contains { storeIDs[$0] == nil }
+        guard since > 20, missing || since > 600 else { return }
+        nextRequestID = 0xB000 + (nextRequestID &+ 1) % 0x1000
+        let id = nextRequestID
+        appsRequestID = id
+        appsBuffer = []
+        appsAnswered = false
+        let request = Protobuf.encode([(1, .bytes(Protobuf.encode([(1, .varint(5))])))]) // app_type ALL
+        link.sendProtobuf(.protobufRequest, requestID: id, body: Protobuf.encode([(3, .bytes(request))]))
+        let deadline = Date.now.addingTimeInterval(8)
+        while !appsAnswered, Date.now < deadline, link.state == .connected {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        appsRequestID = nil
+        appsListedAt = .now
+        if !appsAnswered { link.note("Watch apps: no answer to the installed-apps list") }
+    }
+
+    private func takeApps(_ smart: [UInt8]) {
+        appsAnswered = true
+        guard let service = Protobuf.decode(smart)?.bytes(3).flatMap(Protobuf.decode),
+              let response = service.bytes(2).flatMap(Protobuf.decode) else {
+            link?.note("Watch apps: unexpected answer \(smart.prefix(48).map { String(format: "%02x", $0) }.joined())")
+            return
+        }
+        var ids: [String: UUID] = [:]
+        var listed: [String] = []
+        for value in response.all(3) {
+            guard let bytes = value.bytes, let app = Protobuf.decode(bytes), let raw = app.bytes(1),
+                  let id = GarminAppConfig.uuid(raw) else { continue }
+            let name = app.bytes(3).map { String(decoding: $0, as: UTF8.self) } ?? "?"
+            if let ours = Self.watchNames.first(where: { $0.value == name })?.key { ids[ours] = id }
+            // Apps with a file are installed ones (Connect IQ or ours); the rest are built in.
+            if app.has(6) { listed.append("\(name) \(id.uuidString.lowercased())") }
+        }
+        storeIDs = ids
+        link?.note("Watch apps: \(listed.isEmpty ? "none installed" : listed.joined(separator: "; "))")
     }
 
     private func waitForStatus(_ app: UUID) async -> UInt64? {
@@ -134,12 +195,20 @@ final class WatchSettings {
         case .response:
             // The watch's receipt for our PROTOBUF_REQUEST: original type, status, request id, ...
             guard message.payload.readLE(UInt16.self, at: 0) == Garmin.Message.protobufRequest.rawValue,
-                  let id = message.payload.readLE(UInt16.self, at: 3), waiting[id] != nil else { return false }
+                  let id = message.payload.readLE(UInt16.self, at: 3), waiting[id] != nil || id == appsRequestID else { return false }
             if message.payload.count >= 11, message.payload[2] != 0 || message.payload[9] != 0 || message.payload[10] != 0 {
                 link.note("Watch rejected the settings request (\(message.payload.map { String(format: "%02x", $0) }.joined()))")
             }
             return true
         case .protobufRequest, .protobufResponse:
+            if let chunk = GarminFiles.ProtobufChunk(message.payload), let wanted = appsRequestID, chunk.requestID == wanted {
+                // The installed-apps list, maybe in several chunks.
+                if chunk.offset == 0 { appsBuffer = [] }
+                if chunk.offset == UInt32(appsBuffer.count) { appsBuffer += chunk.data }
+                link.send(GFDIMessage.protobufAck(message.type, requestID: chunk.requestID, offset: chunk.offset))
+                if appsBuffer.count >= Int(chunk.total) { takeApps(appsBuffer) }
+                return true
+            }
             guard let chunk = GarminFiles.ProtobufChunk(message.payload), chunk.offset == 0, Int(chunk.total) == chunk.data.count,
                   let result = GarminAppConfig.setStatus(chunk.data) else { return false }
             link.send(GFDIMessage.protobufAck(message.type, requestID: chunk.requestID, offset: 0))
@@ -184,7 +253,10 @@ enum HubValue: Decodable {
 /// Smart field 4 (app_config_service), Gadgetbridge's gdi_app_config_service.proto:
 ///   1 appConfigGet, 2 appConfigGetStatus, 3 appConfigSet, 4 appConfigSetStatus, 5 appConfigRet
 ///   AppConfig { 1 appId (16 bytes, big-endian UUID), 2 appConfig (Garmin JSON) }
-///   appConfigStatus { 1 appId, 2 status: 1 ok, 2 not installed / no settings }
+///   appConfigStatus { 1 appId, 2 status: 1 ok, 2 FAILED_TO_SAVE }
+/// (Gadgetbridge's current gdi_connect_iq_app_settings.proto names these Get/Save/SendAppSettings.)
+/// The app id is the one the watch lists for the app (installed apps, Smart field 3), not
+/// necessarily the manifest id.
 @MainActor
 enum GarminAppConfig {
     static let smartField: UInt64 = 4
@@ -197,10 +269,16 @@ enum GarminAppConfig {
     static func setStatus(_ smart: [UInt8]) -> (appID: UUID, status: UInt64)? {
         guard let service = Protobuf.decode(smart)?.bytes(smartField).flatMap(Protobuf.decode),
               let status = service.bytes(4).flatMap(Protobuf.decode),
-              let id = status.bytes(1), id.count == 16 else { return nil }
-        let uuid = UUID(uuid: (id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7],
-                               id[8], id[9], id[10], id[11], id[12], id[13], id[14], id[15]))
+              let id = status.bytes(1) else { return nil }
+        guard let uuid = uuid(id) else { return nil }
         return (uuid, status.int(2) ?? 0)
+    }
+
+    /// 16 bytes, big-endian, as the watch sends app ids.
+    static func uuid(_ id: [UInt8]) -> UUID? {
+        guard id.count == 16 else { return nil }
+        return UUID(uuid: (id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7],
+                           id[8], id[9], id[10], id[11], id[12], id[13], id[14], id[15]))
     }
 
     static func uuidBytes(_ uuid: UUID) -> [UInt8] {
@@ -270,6 +348,73 @@ enum GarminJSON {
         out += dataMagic
         out.appendBE(UInt32(data.count))
         return out + data
+    }
+
+    /// One flat map of numbers, strings and booleans, as a Connect IQ app sends its web
+    /// request parameters (ConnectIQHTTPRequest.http_body). Nil for anything else.
+    /// Floats and 64-bit numbers are truncated to Int32.
+    static func decodeMap(_ bytes: [UInt8]) -> [String: Value]? {
+        var i = 0
+        func u32() -> UInt32? {
+            guard i + 4 <= bytes.count else { return nil }
+            defer { i += 4 }
+            return bytes[i..<i + 4].reduce(0) { $0 << 8 | UInt32($1) }
+        }
+        func u64() -> UInt64? {
+            guard let high = u32(), let low = u32() else { return nil }
+            return UInt64(high) << 32 | UInt64(low)
+        }
+        var strings: [UInt32: String] = [:]
+        if bytes.starts(with: stringMagic) {
+            i = 4
+            guard let length = u32(), i + Int(length) <= bytes.count else { return nil }
+            let start = i, end = i + Int(length)
+            while i + 2 <= end {
+                let offset = UInt32(i - start)
+                let size = Int(bytes[i]) << 8 | Int(bytes[i + 1])
+                i += 2
+                guard size >= 1, i + size <= end else { return nil }
+                strings[offset] = String(decoding: bytes[i..<i + size - 1], as: UTF8.self)
+                i += size
+            }
+            i = end
+        }
+        guard i + 4 <= bytes.count, Array(bytes[i..<i + 4]) == dataMagic else { return nil }
+        i += 4
+        guard u32() != nil, i < bytes.count, bytes[i] == 0x0B else { return nil }
+        i += 1
+        guard let count = u32(), count < 1000 else { return nil }
+        func whole(_ x: Double) -> Int32 {
+            x.isFinite ? Int32(max(min(x, Double(Int32.max)), Double(Int32.min))) : 0
+        }
+        /// nil: unreadable. .some(nil): a null value.
+        func value() -> Value?? {
+            guard i < bytes.count else { return nil }
+            let type = bytes[i]
+            i += 1
+            let read: Value?
+            switch type {
+            case 0x00: return .some(nil)
+            case 0x01: read = u32().map { Value.int(Int32(bitPattern: $0)) }
+            case 0x02: read = u32().map { Value.int(whole(Double(Float(bitPattern: $0)))) }
+            case 0x03: read = u32().flatMap { strings[$0] }.map { Value.string($0) }
+            case 0x09:
+                guard i < bytes.count else { return nil }
+                read = .bool(bytes[i] != 0)
+                i += 1
+            case 0x0E: read = u64().map { Value.int(Int32(clamping: Int64(bitPattern: $0))) }
+            case 0x0F: read = u64().map { Value.int(whole(Double(bitPattern: $0))) }
+            default: read = nil // nested maps and arrays aren't flat
+            }
+            guard let read else { return nil }
+            return .some(read)
+        }
+        var map: [String: Value] = [:]
+        for _ in 0..<count {
+            guard case let .string(key)?? = value(), let entry = value() else { return nil }
+            if let entry { map[key] = entry }
+        }
+        return map
     }
 }
 

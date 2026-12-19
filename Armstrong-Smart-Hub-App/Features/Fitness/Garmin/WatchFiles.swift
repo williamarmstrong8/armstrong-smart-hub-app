@@ -834,7 +834,11 @@ extension WatchFiles {
     /// answer repeated is logged once, since the watch asks every few minutes.
     private func answerCalendar(_ requestID: UInt16, _ ask: WatchCalendar.Ask) async {
         guard let answer = await WatchCalendar.answer(ask) else {
-            link?.note("WATCH calendar: couldn't read Google Calendar (\(ask.summary))")
+            let line = "WATCH calendar: couldn't read Google Calendar (\(ask.summary))"
+            if line != lastCalendarLine {
+                lastCalendarLine = line
+                link?.note(line)
+            }
             reply(requestID, Protobuf.encode([(1, .bytes(Protobuf.encode([(2, .bytes(Protobuf.encode([(1, .varint(0))])))])))]))
             return
         }
@@ -901,10 +905,11 @@ extension WatchFiles {
                 link.note("WATCH lights: \(command.id) failed: \(error.localizedDescription)")
             }
         } else {
-            link.note("WATCH lights: couldn't read the command (or not signed in)")
+            let body = fields.bytes(4) ?? []
+            link.note("WATCH lights: couldn't read the command\(link.api == nil ? " (not signed in)" : ""): body \(body.prefix(80).map { String(format: "%02x", $0) }.joined())")
         }
-        // WebResponse: status OK, the HTTP code, a small Garmin JSON body. (The layout of
-        // WebResponse is a guess; the light has switched either way.)
+        // ConnectIQHTTPResponse (Gadgetbridge's gdi_connect_iq_http.proto): status OK (100),
+        // http_status_code, http_body as Garmin JSON, response_type JSON (0, the default).
         let body = (try? GarminJSON.encode([("ok", .bool(ok))])) ?? []
         reply(requestID, Protobuf.encode([(2, .bytes(Protobuf.encode([(2, .bytes(Protobuf.encode([
             (1, .varint(100)), (2, .varint(ok ? 200 : 502)), (3, .bytes(body)),

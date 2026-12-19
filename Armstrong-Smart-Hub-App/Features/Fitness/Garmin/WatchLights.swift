@@ -1,7 +1,7 @@
 import Foundation
 
 /// Light switches from the watch's Lights app (watch/glances/Lights). The app makes
-/// a Connect IQ web request to a made-up host, `https://watch.armstrong/light?id=<entity>&on=1`;
+/// a Connect IQ web request to a made-up host, `https://watch.armstrong/light` with {id, on};
 /// the watch hands it to the phone (HttpService.WebRequest) and the phone, not the
 /// internet, answers it: it switches the light with the Pi (the same setLight action
 /// the Home screen uses), then writes the new states back into the app's settings.
@@ -19,9 +19,19 @@ enum WatchLights {
         URLComponents(string: request.url)?.host == host
     }
 
-    /// Reads id and on from the URL's query. Connect IQ puts a GET's parameters there;
-    /// in case this watch sends them apart, any text field of the request is tried too.
+    /// Reads id and on. The FR965 sends a GET's parameters as Garmin binary JSON in
+    /// ConnectIQHTTPRequest.http_body (field 4), not in the URL; the URL's query and any
+    /// text field are tried after that.
     static func command(_ request: WatchHTTP.Request, fields: Protobuf.Fields) -> Command? {
+        if let body = fields.bytes(4), let params = GarminJSON.decodeMap(body), case let .string(id)? = params["id"], !id.isEmpty {
+            let on: Bool = switch params["on"] {
+            case let .int(n)?: n != 0
+            case let .bool(b)?: b
+            case let .string(text)?: text == "1" || text == "true"
+            case nil: false
+            }
+            return Command(id: id, on: on)
+        }
         var candidates = [request.url]
         for number in fields.values.keys.sorted() where number != 1 {
             for value in fields.all(number) {

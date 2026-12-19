@@ -73,11 +73,21 @@ enum WatchCalendar {
     /// Forgets cached events, so the next ask reads Google again.
     static func clear() { cache.removeAll() }
 
+    /// The watch fires dozens of identical asks a second while it waits; they share one fetch.
+    private static var inFlight: [String: Task<[Event]?, Never>] = [:]
+
     private static func events(from: Date, to: Date) async -> [Event]? {
         let key = "\(Int(from.timeIntervalSince1970))-\(Int(to.timeIntervalSince1970))"
         if let hit = cache[key], Date().timeIntervalSince(hit.at) < 300 { return hit.events }
-        guard let list = try? await LocalCalendar.listEvents(from: from, to: to) else { return cache[key]?.events }
-        let events = list.compactMap(event)
+        if let running = inFlight[key] { return await running.value }
+        let task = Task { () -> [Event]? in
+            guard let list = try? await LocalCalendar.listEvents(from: from, to: to) else { return nil }
+            return list.compactMap(event)
+        }
+        inFlight[key] = task
+        let events = await task.value
+        inFlight[key] = nil
+        guard let events else { return cache[key]?.events }
         if cache.count > 16 { cache.removeAll() }
         cache[key] = (Date(), events)
         return events
