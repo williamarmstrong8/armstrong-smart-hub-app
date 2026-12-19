@@ -1,0 +1,29 @@
+<!-- Every pushed key needs a setting: the watch only accepts a settings write for an app that has settings. -->
+<settings>
+    <setting propertyKey="@Properties.at" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+    <setting propertyKey="@Properties.n" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+    <setting propertyKey="@Properties.i0" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.m0" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.o0" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+    <setting propertyKey="@Properties.i1" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.m1" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.o1" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+    <setting propertyKey="@Properties.i2" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.m2" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.o2" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+    <setting propertyKey="@Properties.i3" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.m3" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.o3" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+    <setting propertyKey="@Properties.i4" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.m4" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.o4" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+    <setting propertyKey="@Properties.i5" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.m5" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.o5" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+    <setting propertyKey="@Properties.i6" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.m6" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.o6" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+    <setting propertyKey="@Properties.i7" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.m7" title="@Strings.HubValue"><settingConfig type="alphaNumeric"/></setting>
+    <setting propertyKey="@Properties.o7" title="@Strings.HubValue"><settingConfig type="numeric"/></setting>
+</settings>

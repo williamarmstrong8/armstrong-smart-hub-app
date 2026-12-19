@@ -57,6 +57,16 @@ Sleep score is the watch's own when its sleep file has one, else the hub's; over
 
 **Verified so far:** the app and glances compile; the Garmin JSON bytes decode cleanly with a port of Gadgetbridge's decoder; the hub endpoint answers from the real database (training values only so far, since the hub has no sleep or HRV rows yet; the night path was checked with sample nights); both glances run in the Connect IQ simulator with sample values as property defaults. **Not yet verified on the Forerunner 965:** that it accepts the settings write for a sideloaded app and answers status 1, and how the glances look with pushed values. If it doesn't, the connection log shows "Glance settings: Last Night: …" with the status or "no answer".
 
+## Weather and Lights through the phone
+The watch makes web requests through the phone (Smart field 2, `HttpService`), the way it would through Garmin Connect. The phone answers two kinds itself:
+
+- **Weather** (`WatchWeather.swift`): the watch's own weather (Garmin's weather glance, faces that show weather) asks for `/weather/v2/current`, `/weather/v2/forecast/hour` and `/weather/v2/forecast/day` as `RawRequest`s. The phone answers from Open-Meteo for Home (Places), in Garmin's JSON (shapes and icon numbers from Gadgetbridge's `WeatherHandler`), honoring `tempUnit` / `speedUnit` / `duration`. When the request sets `useDataXfer` the body is offered by id and the watch fetches it with `DataTransferService` (field 7). Other raw requests are still kept and answered 503, as before.
+- **Lights** (`glances/Lights`, `WatchLights.swift`): the Lights app lists up to 8 lights (from the Pi's `/api/home`, pushed into its settings as `n`, `at`, `iN` entity id, `mN` name, `oN` 1 on / 0 off / -1 unavailable) with a toggle each and "All off". A toggle calls `makeWebRequest("https://watch.armstrong/light", {id, on})`; the phone sees that host, switches the light with the Pi (`setLight`, as Home does), replies, and 1.5 s later pushes the new states. The phone acts on the request itself, so the light switches even if the watch can't read the reply: the layout of `WebResponse` (Smart 2 → field 2: status 100, HTTP code, Garmin JSON body) is a guess, since Gadgetbridge doesn't proxy Connect IQ requests.
+
+Protobufs over 375 bytes go in chunks (`WatchLink.sendProtobuf`), each sent when the watch ACKs the one before. The connection log shows "WATCH weather: …" and "WATCH lights: …".
+
+**Not yet verified on the Forerunner 965:** that it sends weather requests to this phone (it may want a capability bit we don't set), the weather JSON, the Lights settings write, and the Connect IQ web request's layout. If a light switch doesn't arrive, the log's "WATCH WEB" line shows what the watch sent.
+
 ## Build and publish
 One-time setup:
 1. `brew install openjdk@17`

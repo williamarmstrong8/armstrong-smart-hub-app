@@ -30,6 +30,7 @@ FACES=(
   "glance-night|glances/Night|Glance: Last Night"
   "glance-training|glances/Training|Glance: Training"
   "glance-today|glances/Today|Glance: Today"
+  "glance-lights|glances/Lights|Glance: Lights"
 )
 
 # The SDK Manager records the active SDK in current-sdk.cfg.

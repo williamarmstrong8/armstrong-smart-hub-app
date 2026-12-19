@@ -1,0 +1,30 @@
+<!-- Written by the phone (WatchSettings.swift, lights from the Pi's /api/home): up to 8 lights.
+     iN = Home Assistant entity id, mN = name, oN = 1 on / 0 off / -1 unavailable. n = how many, at = epoch s. -->
+<properties>
+    <property id="at" type="number">-1</property>
+    <property id="n" type="number">0</property>
+    <property id="i0" type="string"></property>
+    <property id="m0" type="string"></property>
+    <property id="o0" type="number">-1</property>
+    <property id="i1" type="string"></property>
+    <property id="m1" type="string"></property>
+    <property id="o1" type="number">-1</property>
+    <property id="i2" type="string"></property>
+    <property id="m2" type="string"></property>
+    <property id="o2" type="number">-1</property>
+    <property id="i3" type="string"></property>
+    <property id="m3" type="string"></property>
+    <property id="o3" type="number">-1</property>
+    <property id="i4" type="string"></property>
+    <property id="m4" type="string"></property>
+    <property id="o4" type="number">-1</property>
+    <property id="i5" type="string"></property>
+    <property id="m5" type="string"></property>
+    <property id="o5" type="number">-1</property>
+    <property id="i6" type="string"></property>
+    <property id="m6" type="string"></property>
+    <property id="o6" type="number">-1</property>
+    <property id="i7" type="string"></property>
+    <property id="m7" type="string"></property>
+    <property id="o7" type="number">-1</property>
+</properties>

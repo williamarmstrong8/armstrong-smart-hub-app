@@ -31,16 +31,15 @@ final class WatchSettings {
     /// App -> status from AppConfigSetStatus (1 = saved).
     private var statuses: [UUID: UInt64] = [:]
 
-    /// Fetches the hub's values and writes them to each glance.
+    /// The Lights app (watch/glances/Lights): up to 8 lights from the Pi's /api/home.
+    static let lightsApp = (name: "Lights", appID: UUID(uuidString: "d4bbb078-ee2c-4195-8b12-2fc1c0f45c0b")!)
+
+    /// Fetches the hub's values and the lights, and writes them to each glance.
     /// Quietly does nothing while disconnected.
     func push(api: APIClient) async {
         guard !isPushing, let link, link.state == .connected else { return }
         isPushing = true
-        defer {
-            isPushing = false
-            waiting = [:]
-        }
-        var writes: [(name: String, appID: UUID, fields: [String: HubValue])] = []
+        var writes: [Write] = []
         var lines: [String] = []
         do {
             let values: HubValues = try await api.get("/api/mobile/fitness/watch")
@@ -48,6 +47,52 @@ final class WatchSettings {
         } catch {
             lines.append("Couldn't get glance values from the hub: \(error.localizedDescription)")
             link.note("Glance settings: hub fetch failed")
+        }
+        if let lights = await Self.lightValues(api: api) {
+            writes.append((Self.lightsApp.name, Self.lightsApp.appID, lights))
+        } else {
+            lines.append("Lights: couldn't reach the Pi")
+        }
+        await write(writes, lines: lines)
+    }
+
+    /// Writes just the lights, after the watch switched one.
+    func pushLights(api: APIClient) async {
+        guard let link, link.state == .connected else { return }
+        // Another push is running; it will carry the lights too (or the next one will).
+        for _ in 0..<50 where isPushing { try? await Task.sleep(for: .milliseconds(200)) }
+        guard !isPushing, let lights = await Self.lightValues(api: api) else { return }
+        isPushing = true
+        await write([(Self.lightsApp.name, Self.lightsApp.appID, lights)], lines: [])
+    }
+
+    /// The lights as the Lights app's settings: n, at, and iN / mN / oN per light.
+    static func lightValues(api: APIClient) async -> [String: HubValue]? {
+        guard let home: HomeState = try? await api.get("/api/home") else { return nil }
+        let visible = home.visible.map(Set.init)
+        let lights = (home.entities ?? [])
+            .filter { $0.control == .light && (visible?.contains($0.id) ?? true) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .prefix(8)
+        var values: [String: HubValue] = ["n": .int(Int32(lights.count)), "at": .int(Int32(Date.now.timeIntervalSince1970))]
+        for i in 0..<8 {
+            let light = i < lights.count ? lights[lights.startIndex + i] : nil
+            values["i\(i)"] = .string(light?.id ?? "")
+            values["m\(i)"] = .string(String((light?.name ?? "").prefix(20)))
+            let state: Int32 = light.map { $0.isUnavailable ? -1 : ($0.isOn ? 1 : 0) } ?? -1
+            values["o\(i)"] = .int(state)
+        }
+        return values
+    }
+
+    typealias Write = (name: String, appID: UUID, fields: [String: HubValue])
+
+    private func write(_ writes: [Write], lines: [String]) async {
+        guard let link else { isPushing = false; return }
+        var lines = lines
+        defer {
+            isPushing = false
+            waiting = [:]
         }
         for write in writes {
             guard link.state == .connected else { break }
@@ -60,7 +105,7 @@ final class WatchSettings {
             let id = nextRequestID
             waiting[id] = write.appID
             statuses[write.appID] = nil
-            link.send(GarminFiles.protobufRequest(.protobufRequest, requestID: id, body: GarminAppConfig.set(appID: write.appID, config: config)))
+            link.sendProtobuf(.protobufRequest, requestID: id, body: GarminAppConfig.set(appID: write.appID, config: config))
             link.note("→ \(write.name) settings (\(config.count) bytes)")
             let outcome = switch await waitForStatus(write.appID) {
             case 1: "saved"

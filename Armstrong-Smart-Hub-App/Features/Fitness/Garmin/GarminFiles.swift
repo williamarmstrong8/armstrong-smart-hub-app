@@ -146,6 +146,25 @@ enum GarminFiles {
         return GFDIMessage.frame(type.rawValue, payload)
     }
 
+    /// The watch's largest protobuf chunk (Gadgetbridge's ProtocolBufferHandler).
+    static let protobufChunkLimit = 375
+
+    /// A protobuf message as one frame per chunk, each with its offset and the total size.
+    /// The watch ACKs each chunk (a RESPONSE carrying the offset) before it wants the next.
+    static func protobufChunks(_ type: Garmin.Message, requestID: UInt16, body: [UInt8]) -> [[UInt8]] {
+        guard body.count > protobufChunkLimit else { return [protobufRequest(type, requestID: requestID, body: body)] }
+        return stride(from: 0, to: body.count, by: protobufChunkLimit).map { start in
+            let part = body[start..<min(body.count, start + protobufChunkLimit)]
+            var payload: [UInt8] = []
+            payload.appendLE(requestID)
+            payload.appendLE(UInt32(start))
+            payload.appendLE(UInt32(body.count))
+            payload.appendLE(UInt32(part.count))
+            payload += part
+            return GFDIMessage.frame(type.rawValue, payload)
+        }
+    }
+
     struct ProtobufChunk {
         var requestID: UInt16
         var offset: UInt32

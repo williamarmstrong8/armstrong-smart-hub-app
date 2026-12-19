@@ -472,6 +472,40 @@ final class WatchLink: NSObject {
         }
     }
 
+    /// Chunks still to send, by message type and request id, each sent when the watch ACKs the one before.
+    private var chunkQueue: [String: [[UInt8]]] = [:]
+
+    /// Sends a protobuf message, in several chunks when it's over the watch's limit.
+    func sendProtobuf(_ type: Garmin.Message, requestID: UInt16, body: [UInt8]) {
+        var chunks = GarminFiles.protobufChunks(type, requestID: requestID, body: body)
+        send(chunks.removeFirst())
+        let key = "\(type.rawValue)/\(requestID)"
+        chunkQueue[key] = chunks.isEmpty ? nil : chunks
+        guard !chunks.isEmpty else { return }
+        note("→ protobuf #\(requestID) in \(chunks.count + 1) chunks (\(body.count) bytes)")
+        // Don't hold chunks forever if the watch never ACKs.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            self?.chunkQueue[key] = nil
+        }
+    }
+
+    /// The watch's RESPONSE to one of our chunked protobufs: send the next chunk.
+    private func advanceChunks(_ message: GFDIMessage) {
+        guard message.type == Garmin.Message.response.rawValue, !chunkQueue.isEmpty,
+              let original = message.payload.readLE(UInt16.self, at: 0),
+              let id = message.payload.readLE(UInt16.self, at: 3) else { return }
+        let key = "\(original)/\(id)"
+        guard var chunks = chunkQueue[key] else { return }
+        if message.payload.count >= 10, message.payload[2] != 0 || message.payload[9] != 0 {
+            note("Watch refused a chunk of protobuf #\(id) (\(message.payload.map { String(format: "%02x", $0) }.joined()))")
+            chunkQueue[key] = nil
+            return
+        }
+        send(chunks.removeFirst())
+        chunkQueue[key] = chunks.isEmpty ? nil : chunks
+    }
+
     // MARK: Receiving
 
     private func received(_ bytes: [UInt8]) {
@@ -574,6 +608,7 @@ final class WatchLink: NSObject {
             return
         }
         note("← \(message.name) (\(message.payload.count) bytes)\(message.type == 5037 || message.type == 5030 ? " " + message.payload.map { String(format: "%02x", $0) }.joined() : "")")
+        advanceChunks(message)
         if installer.handle(message) { return }
         if settings.handle(message) { return }
         if files.handle(message) { return }

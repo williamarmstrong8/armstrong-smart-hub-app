@@ -1,0 +1,4 @@
+<resources>
+    <string id="AppName">Armstrong Lights</string>
+    <string id="HubValue">Sent by the phone from the Pi</string>
+</resources>

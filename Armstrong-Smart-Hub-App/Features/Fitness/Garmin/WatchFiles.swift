@@ -55,6 +55,9 @@ final class WatchFiles {
     /// Uploads the watch is handing us in place of Garmin's servers, one at a time.
     private var watchUploads: [(requestID: UInt16, request: WatchHTTP.Request)] = []
     private var isTakingUploads = false
+    /// Answers too big for one reply, offered to the watch through DataTransferService, by id.
+    fileprivate var offered: [UInt32: [UInt8]] = [:]
+    fileprivate var nextOfferID = UInt32.random(in: 1..<0x4000_0000)
     /// Files the watch announced with a NewFileNotification during this sync.
     private var announced: [GarminFiles.ListedFile] = []
     private var nextRequestID: UInt16 = 0xC000
@@ -769,10 +772,19 @@ extension WatchFiles {
             return
         }
 
+        if let transfer = smart.bytes(7).flatMap(Protobuf.decode), let ask = transfer.bytes(1).flatMap(Protobuf.decode) {
+            serveTransfer(requestID, ask)
+            return
+        }
+
         if let http = smart.bytes(2).flatMap(Protobuf.decode) {
             if let raw = http.bytes(5).flatMap(Protobuf.decode) {
                 let request = WatchHTTP.rawRequest(raw)
                 link.note("WATCH HTTP \(request.summary)")
+                if WatchWeather.handles(request.url) {
+                    Task { await answerWeather(requestID, request) }
+                    return
+                }
                 watchUploads.append((requestID, request))
                 Task { await takeUploads() }
                 return
@@ -780,6 +792,10 @@ extension WatchFiles {
             if let web = http.bytes(1).flatMap(Protobuf.decode) {
                 let request = WatchHTTP.webRequest(web)
                 link.note("WATCH WEB \(request.summary)")
+                if WatchLights.isForUs(request) {
+                    Task { await answerLights(requestID, request, fields: web) }
+                    return
+                }
                 save(request, data: request.body)
                 // WebResponse: status NETWORK_REQUEST_TIMED_OUT.
                 reply(requestID, Protobuf.encode([(2, .bytes(Protobuf.encode([(2, .bytes(Protobuf.encode([(1, .varint(200))])))])))]))
@@ -789,7 +805,90 @@ extension WatchFiles {
     }
 
     private func reply(_ requestID: UInt16, _ body: [UInt8]) {
-        link?.send(GarminFiles.protobufRequest(.protobufResponse, requestID: requestID, body: body))
+        link?.sendProtobuf(.protobufResponse, requestID: requestID, body: body)
+    }
+
+    /// Smart { http_service { rawResponse } }.
+    private func rawResponse(status: UInt64, http: UInt64?, body: [UInt8]? = nil, transfer: (id: UInt32, size: Int)? = nil,
+                             headers: [(String, String)] = []) -> [UInt8] {
+        var fields: [(UInt64, Protobuf.Value)] = [(1, .varint(status))]
+        if let http { fields.append((2, .varint(http))) }
+        if let body { fields.append((3, .bytes(body))) }
+        if let transfer {
+            fields.append((4, .bytes(Protobuf.encode([(1, .varint(UInt64(transfer.id))), (2, .varint(UInt64(transfer.size)))]))))
+        }
+        for (key, value) in headers {
+            fields.append((5, .bytes(Protobuf.encode([(1, .bytes(Array(key.utf8))), (2, .bytes(Array(value.utf8)))]))))
+        }
+        return Protobuf.encode([(2, .bytes(Protobuf.encode([(6, .bytes(Protobuf.encode(fields)))])))])
+    }
+
+    /// The watch's weather request, answered from Open-Meteo (WatchWeather). A body the watch
+    /// asked to fetch by data transfer is offered by id; otherwise it goes in the reply.
+    private func answerWeather(_ requestID: UInt16, _ request: WatchHTTP.Request) async {
+        guard let body = await WatchWeather.answer(request.url) else {
+            link?.note("WATCH weather: nothing to answer \(request.url)")
+            reply(requestID, rawResponse(status: 0, http: nil)) // UNKNOWN_STATUS, as Gadgetbridge does
+            return
+        }
+        let json = [("Content-Type", "application/json")]
+        if request.useDataTransfer {
+            nextOfferID &+= 1
+            let id = nextOfferID
+            offered[id] = body
+            if offered.count > 12, let oldest = offered.keys.min() { offered[oldest] = nil }
+            reply(requestID, rawResponse(status: 100, http: 200, transfer: (id, body.count), headers: json))
+        } else {
+            reply(requestID, rawResponse(status: 100, http: 200, body: body, headers: json))
+        }
+        link?.note("WATCH weather: answered \(URLComponents(string: request.url)?.path ?? "?") (\(body.count) bytes\(request.useDataTransfer ? ", by data transfer" : ""))")
+    }
+
+    /// DataTransferService.DataDownloadRequest from the watch: a chunk of something we offered.
+    private func serveTransfer(_ requestID: UInt16, _ ask: Protobuf.Fields) {
+        let id = UInt32(truncatingIfNeeded: ask.int(1) ?? 0)
+        let offset = Int(ask.int(2) ?? 0)
+        let maxChunk = Int(ask.int(3) ?? UInt64(Int32.max))
+        var fields: [(UInt64, Protobuf.Value)]
+        if let data = offered[id] {
+            if offset >= 0, offset < data.count {
+                let chunk = Array(data[offset..<min(data.count, offset + max(1, maxChunk))])
+                fields = [(1, .varint(1)), (2, .varint(UInt64(id))), (3, .varint(UInt64(offset))), (4, .bytes(chunk))]
+                if offset + chunk.count >= data.count { offered[id] = nil }
+            } else {
+                fields = [(1, .varint(3)), (2, .varint(UInt64(id))), (3, .varint(UInt64(max(0, offset))))] // INVALID_OFFSET
+            }
+        } else {
+            fields = [(1, .varint(2)), (2, .varint(UInt64(id))), (3, .varint(UInt64(max(0, offset))))] // INVALID_ID
+        }
+        reply(requestID, Protobuf.encode([(7, .bytes(Protobuf.encode([(2, .bytes(Protobuf.encode(fields)))])))]))
+    }
+
+    /// A light switched from the Lights app: do it with the Pi, answer the watch, then
+    /// write the new states into the app's settings.
+    private func answerLights(_ requestID: UInt16, _ request: WatchHTTP.Request, fields: Protobuf.Fields) async {
+        guard let link else { return }
+        var ok = false
+        if let command = WatchLights.command(request, fields: fields), let api = link.api {
+            do {
+                try await WatchLights.run(command, api: api)
+                ok = true
+                link.note("WATCH lights: \(command.id) \(command.on ? "on" : "off")")
+            } catch {
+                link.note("WATCH lights: \(command.id) failed: \(error.localizedDescription)")
+            }
+        } else {
+            link.note("WATCH lights: couldn't read the command (or not signed in)")
+        }
+        // WebResponse: status OK, the HTTP code, a small Garmin JSON body. (The layout of
+        // WebResponse is a guess; the light has switched either way.)
+        let body = (try? GarminJSON.encode([("ok", .bool(ok))])) ?? []
+        reply(requestID, Protobuf.encode([(2, .bytes(Protobuf.encode([(2, .bytes(Protobuf.encode([
+            (1, .varint(100)), (2, .varint(ok ? 200 : 502)), (3, .bytes(body)),
+        ])))])))]))
+        guard ok, let api = link.api else { return }
+        try? await Task.sleep(for: .seconds(1.5))
+        await link.settings.pushLights(api: api)
     }
 
     /// Copies each upload's data off the watch, keeps it, then answers the
