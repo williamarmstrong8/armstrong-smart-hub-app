@@ -58,6 +58,8 @@ final class WatchFiles {
     /// Answers too big for one reply, offered to the watch through DataTransferService, by id.
     fileprivate var offered: [UInt32: [UInt8]] = [:]
     fileprivate var nextOfferID = UInt32.random(in: 1..<0x4000_0000)
+    /// The last calendar answer logged, so the watch's repeated asks log once.
+    @ObservationIgnored fileprivate var lastCalendarLine = ""
     /// Files the watch announced with a NewFileNotification during this sync.
     private var announced: [GarminFiles.ListedFile] = []
     private var nextRequestID: UInt16 = 0xC000
@@ -752,6 +754,10 @@ extension WatchFiles {
     /// Answers or logs one request from the watch.
     fileprivate func handleWatchRequest(_ requestID: UInt16, _ smart: Protobuf.Fields) {
         guard let link else { return }
+        if let calendar = smart.bytes(1).flatMap(Protobuf.decode), let ask = calendar.bytes(1).flatMap(Protobuf.decode) {
+            Task { await answerCalendar(requestID, WatchCalendar.Ask(ask)) }
+            return
+        }
         let services = smart.values.keys.sorted()
         let names = services.map { WatchHTTP.smartNames[$0] ?? "service \($0)" }
         let raw = Protobuf.encode(smart.values.sorted { $0.key < $1.key }.flatMap { entry in entry.value.map { (entry.key, $0) } })
@@ -821,6 +827,23 @@ extension WatchFiles {
             fields.append((5, .bytes(Protobuf.encode([(1, .bytes(Array(key.utf8))), (2, .bytes(Array(value.utf8)))]))))
         }
         return Protobuf.encode([(2, .bytes(Protobuf.encode([(6, .bytes(Protobuf.encode(fields)))])))])
+    }
+
+    /// The watch's calendar request, answered from Google Calendar (WatchCalendar). When the
+    /// calendar can't be read the reply is UNKNOWN_RESPONSE_STATUS with no events. The same
+    /// answer repeated is logged once, since the watch asks every few minutes.
+    private func answerCalendar(_ requestID: UInt16, _ ask: WatchCalendar.Ask) async {
+        guard let answer = await WatchCalendar.answer(ask) else {
+            link?.note("WATCH calendar: couldn't read Google Calendar (\(ask.summary))")
+            reply(requestID, Protobuf.encode([(1, .bytes(Protobuf.encode([(2, .bytes(Protobuf.encode([(1, .varint(0))])))])))]))
+            return
+        }
+        reply(requestID, Protobuf.encode([(1, .bytes(answer.body))]))
+        let line = "WATCH calendar: \(answer.count) events (\(ask.summary))"
+        if line != lastCalendarLine {
+            lastCalendarLine = line
+            link?.note(line)
+        }
     }
 
     /// The watch's weather request, answered from Open-Meteo (WatchWeather). A body the watch

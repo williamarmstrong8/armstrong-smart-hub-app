@@ -67,6 +67,17 @@ Protobufs over 375 bytes go in chunks (`WatchLink.sendProtobuf`), each sent when
 
 **Not yet verified on the Forerunner 965:** that it sends weather requests to this phone (it may want a capability bit we don't set), the weather JSON, the Lights settings write, and the Connect IQ web request's layout. If a light switch doesn't arrive, the log's "WATCH WEB" line shows what the watch sent.
 
+### Calendar, and lights kept current
+
+- **Calendar:** the watch asks the phone for events (CalendarService, Smart field 1) every few
+  minutes. `WatchCalendar.swift` answers from Google Calendar (the same calendars the app shows),
+  honouring the watch's range, field and length limits; cached 5 minutes. The log gets one
+  "WATCH calendar: N events" line per change.
+- **Lights from anywhere:** the hub (`lib/light-watch.ts`) polls the companion every 5 s and sends a
+  silent push `{kind: "lights"}` on any on/off change (coalesced, ≤ 1 per 20 s). The phone
+  (`HubAppDelegate`) then writes the states to the Lights app. iOS rations silent pushes and
+  drops them if the app was force-quit, so the sync-time push stays as the fallback.
+
 ## Build and publish
 One-time setup:
 1. `brew install openjdk@17`
