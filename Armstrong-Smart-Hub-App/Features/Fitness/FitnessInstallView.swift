@@ -129,7 +129,16 @@ struct WatchFacesCarousel: View {
         do {
             let download: Download = try await session.api.get("/api/mobile/watch/faces/\(face.id)")
             guard let data = Data(base64Encoded: download.data) else { throw GarminUpload.Failure.notPRG }
-            await watch.installer.install([UInt8](data), name: face.name, busy: watch.files.isSyncing)
+            let sent = await watch.installer.install([UInt8](data), name: face.name, busy: watch.files.isSyncing)
+            // A new glance starts empty until the phone writes its settings, which otherwise waits for
+            // the next sync. Write them now, and again a little later in case the watch was still
+            // setting the app up the first time.
+            if sent, face.id.hasPrefix("glance-") {
+                for wait in [5, 30] {
+                    try? await Task.sleep(for: .seconds(wait))
+                    await watch.settings.push(api: session.api)
+                }
+            }
         } catch {
             watch.installer.report(error)
         }
