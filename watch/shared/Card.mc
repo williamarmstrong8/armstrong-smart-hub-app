@@ -10,8 +10,7 @@ module Card {
     // The chart, if any, goes in the right part: see chartX / chartW.
     function glance(dc as Dc, label as String, value as String, unit as String, sub as String, color as Number) as Void {
         var h = dc.getHeight();
-        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
-        dc.clear();
+        // No clear: the watch draws the glance row's own background (and its highlight).
 
         var labelH = dc.getFontHeight(Graphics.FONT_GLANCE);
         dc.setColor(Draw.GRAY, Graphics.COLOR_TRANSPARENT);
