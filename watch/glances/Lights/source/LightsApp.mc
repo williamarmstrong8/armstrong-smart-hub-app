@@ -166,38 +166,77 @@ module LightsUi {
 class LightsGlance extends WatchUi.GlanceView {
     function initialize() { GlanceView.initialize(); }
 
-    // Two rows: LIGHTS, then one dot per light, filled orange when on, a gray ring
-    // when off, a faint ring when Home Assistant can't reach it.
+    // Two tight rows, centered: "LIGHTS  2 ON", then a pill per light with a short
+    // name, filled orange when on, outlined gray when off, faint when unreachable.
     function onUpdate(dc as Dc) as Void {
-        var h = dc.getHeight();
-        var labelH = dc.getFontHeight(Graphics.FONT_GLANCE);
-        dc.setColor(Draw.GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(0, 0, Graphics.FONT_GLANCE, "LIGHTS", Graphics.TEXT_JUSTIFY_LEFT);
+        var w = dc.getWidth();
+        var labelFont = Graphics.FONT_GLANCE;
+        var pillFont = Graphics.FONT_XTINY;
+        // Rows are spaced by the letters (ascent), not the font's full line height, which
+        // carries its own padding and left a gap between them.
+        var labelH = Graphics.getFontAscent(labelFont) + 4;
+        var pillH = Graphics.getFontAscent(pillFont) + 6;
+        var lead = dc.getFontHeight(labelFont) - Graphics.getFontAscent(labelFont) - Graphics.getFontDescent(labelFont);
+        var top = (dc.getHeight() - (labelH + pillH)) / 2 - lead;
+        if (top < -lead) { top = -lead; }
 
         var total = Lights.count();
-        var cy = labelH + (h - labelH) / 2;
+        var on = Lights.onCount();
+        dc.setColor(Draw.GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(0, top, labelFont, "LIGHTS", Graphics.TEXT_JUSTIFY_LEFT);
+        if (total > 0) {
+            var x = dc.getTextWidthInPixels("LIGHTS  ", labelFont);
+            dc.setColor(on > 0 ? Draw.ORANGE : Draw.GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(x, top, labelFont, on > 0 ? on.format("%d") + " ON" : "ALL OFF", Graphics.TEXT_JUSTIFY_LEFT);
+        }
+
+        var y = top + lead + labelH;
         if (total == 0) {
-            dc.drawText(0, cy, Graphics.FONT_XTINY, Lights.load() == null ? "Open to load" : "None",
-                Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
+            dc.setColor(Draw.GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(0, y, pillFont, Lights.load() == null ? "Open to load" : "None", Graphics.TEXT_JUSTIFY_LEFT);
             return;
         }
-        var r = (h - labelH) * 3 / 10;
-        if (r > 9) { r = 9; }
-        if (r < 4) { r = 4; }
-        var gap = r * 3 / 2;
-        dc.setPenWidth(2);
+
+        // Short names; initials when they don't fit on one line.
+        var gap = 4;
+        var pad = 5;
+        var names = new [total] as Array<String>;
+        var width = 0;
         for (var i = 0; i < total; i++) {
-            var x = r + 1 + i * (2 * r + gap);
-            var on = Lights.isOn(i);
-            if (on == true) {
-                dc.setColor(Draw.ORANGE, Graphics.COLOR_TRANSPARENT);
-                dc.fillCircle(x, cy, r);
-            } else {
-                dc.setColor(on == null ? Draw.FAINT : Draw.GRAY, Graphics.COLOR_TRANSPARENT);
-                dc.drawCircle(x, cy, r - 1);
-            }
+            names[i] = short(Lights.name(i), 6);
+            width += dc.getTextWidthInPixels(names[i], pillFont) + 2 * pad + gap;
         }
+        if (width > w) {
+            for (var i = 0; i < total; i++) { names[i] = short(Lights.name(i), 1); }
+        }
+
+        var x = 0;
         dc.setPenWidth(1);
+        for (var i = 0; i < total && x < w; i++) {
+            var tw = dc.getTextWidthInPixels(names[i], pillFont);
+            var pw = tw + 2 * pad;
+            var state = Lights.isOn(i);
+            if (state == true) {
+                dc.setColor(Draw.ORANGE, Graphics.COLOR_TRANSPARENT);
+                dc.fillRoundedRectangle(x, y, pw, pillH, pillH / 2);
+                dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+            } else {
+                var color = state == null ? Draw.FAINT : Draw.GRAY;
+                dc.setColor(color, Graphics.COLOR_TRANSPARENT);
+                dc.drawRoundedRectangle(x, y, pw, pillH, pillH / 2);
+            }
+            dc.drawText(x + pw / 2, y + pillH / 2, pillFont, names[i], Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            x += pw + gap;
+        }
+    }
+
+    // The first word, at most `max` characters, uppercase.
+    private function short(name as String, max as Number) as String {
+        var space = name.find(" ");
+        var word = space != null && space > 0 ? name.substring(0, space) : name;
+        if (word == null) { word = name; }
+        if (word.length() > max) { word = word.substring(0, max); }
+        return word == null ? "" : word.toUpper();
     }
 }
 
