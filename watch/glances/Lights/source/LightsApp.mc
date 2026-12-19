@@ -166,21 +166,38 @@ module LightsUi {
 class LightsGlance extends WatchUi.GlanceView {
     function initialize() { GlanceView.initialize(); }
 
+    // Two rows: LIGHTS, then one dot per light, filled orange when on, a gray ring
+    // when off, a faint ring when Home Assistant can't reach it.
     function onUpdate(dc as Dc) as Void {
+        var h = dc.getHeight();
+        var labelH = dc.getFontHeight(Graphics.FONT_GLANCE);
+        dc.setColor(Draw.GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(0, 0, Graphics.FONT_GLANCE, "LIGHTS", Graphics.TEXT_JUSTIFY_LEFT);
+
         var total = Lights.count();
+        var cy = labelH + (h - labelH) / 2;
         if (total == 0) {
-            Card.glance(dc, "LIGHTS", "--", "", Lights.load() == null ? "Open to load lights" : "No lights", Draw.GRAY);
+            dc.drawText(0, cy, Graphics.FONT_XTINY, Lights.load() == null ? "Open to load" : "None",
+                Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
             return;
         }
-        var on = Lights.onCount();
-        var names = "";
+        var r = (h - labelH) * 3 / 10;
+        if (r > 9) { r = 9; }
+        if (r < 4) { r = 4; }
+        var gap = r * 3 / 2;
+        dc.setPenWidth(2);
         for (var i = 0; i < total; i++) {
-            if (Lights.isOn(i) == true) {
-                names += (names.length() > 0 ? ", " : "") + Lights.name(i);
+            var x = r + 1 + i * (2 * r + gap);
+            var on = Lights.isOn(i);
+            if (on == true) {
+                dc.setColor(Draw.ORANGE, Graphics.COLOR_TRANSPARENT);
+                dc.fillCircle(x, cy, r);
+            } else {
+                dc.setColor(on == null ? Draw.FAINT : Draw.GRAY, Graphics.COLOR_TRANSPARENT);
+                dc.drawCircle(x, cy, r - 1);
             }
         }
-        Card.glance(dc, "LIGHTS", on.format("%d"), "of " + total.format("%d") + " on",
-            on == 0 ? "All off" : names, on == 0 ? Draw.GRAY : Draw.ORANGE);
+        dc.setPenWidth(1);
     }
 }
 
