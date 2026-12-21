@@ -200,7 +200,7 @@ struct ThreadPage: View {
     }
 }
 
-private struct BubbleView: View {
+struct BubbleView: View {
     let bubble: Bubble
     let sender: String?
     let note: String?

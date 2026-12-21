@@ -212,7 +212,7 @@ private struct AgentsPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             HStack(spacing: Glass.gap) {
-                ForEach(DeskModel.Agent.allCases) { a in
+                ForEach(DeskModel.Agent.own) { a in
                     Button { desk.talk(to: a) } label: {
                         HStack(spacing: 18) {
                             Orb(agent: a, working: busy(a), size: 64)
@@ -228,6 +228,7 @@ private struct AgentsPage: View {
                     .buttonStyle(.plain).help("Message \(a.name)")
                 }
             }
+            BoardSection()
             if let sessions = desk.sessions, !sessions.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     Heading("Claude sessions").padding(.leading, 6)

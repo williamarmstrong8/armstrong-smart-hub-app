@@ -99,8 +99,13 @@ and food stay on the iPhone, so they are not shown here.
 
 Messages reads this Mac's own iMessage and SMS history (`~/Library/Messages/chat.db`, read-only) and sends through the
 Messages app. It needs Full Disk Access to read, and asks once for Contacts and for control of Messages. Texts are
-never sent to the hub or saved anywhere else. `build.sh` signs with the developer certificate so these permissions
+never sent to the hub. `build.sh` signs with the developer certificate so these permissions
 survive a rebuild.
+
+The board on the Agents page is for agents you text. Pick them from your conversations, send a task from the chat bar
+(choose Board), and pass it from one agent to the next: the hand-off is drafted with what the others found, and
+nothing goes out until you send it. An agent works on one task at a time, since it has one text thread; the next one waits.
+The board keeps its agents and the messages it sent in `~/Library/Application Support/Armstrong Hub/board.json`.
 
 `./desktop/build.sh` compiles it with `swiftc` (no Xcode project) and installs `Armstrong Hub.app` in
 `~/Applications`; `--no-install` only builds it.

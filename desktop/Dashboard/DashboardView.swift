@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var desk: DeskModel
     @EnvironmentObject private var messages: MessagesModel
+    @EnvironmentObject private var board: BoardModel
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -11,6 +12,9 @@ struct RootView: View {
             ZStack {
                 if desk.page == .messages, let c = messages.open {
                     ThreadPage(conversation: c)
+                        .transition(still ? .opacity : .scale(scale: 0.94).combined(with: .opacity))
+                } else if let t = task {
+                    BoardTaskPage(task: t)
                         .transition(still ? .opacity : .scale(scale: 0.94).combined(with: .opacity))
                 } else if let page = desk.page {
                     PageView(page: page)
@@ -27,13 +31,16 @@ struct RootView: View {
                     .accessibilityHidden(true)
             }
             Group {
-                if desk.page == .messages, let c = messages.open { MessageBar(conversation: c).id(c.id) } else { ChatDock() }
+                if desk.page == .messages, let c = messages.open { MessageBar(conversation: c).id(c.id) }
+                else if let t = task { BoardBar(task: t).id(t.id) } else { ChatDock() }
             }
             .padding(.bottom, 22).padding(.horizontal, Glass.gutter)
         }
         .coordinateSpace(.named("window"))
         .frame(minWidth: 720, minHeight: 620)
     }
+
+    private var task: BoardTask? { desk.page == .agents ? board.tasks.first { $0.id == board.open } : nil }
 }
 
 struct DashboardView: View {
@@ -136,6 +143,7 @@ private struct FinanceCard: View {
 
 private struct AgentsCard: View {
     @EnvironmentObject private var desk: DeskModel
+    @EnvironmentObject private var board: BoardModel
 
     var body: some View {
         Card(page: .agents, span: 2) {
@@ -145,11 +153,19 @@ private struct AgentsCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 14) {
                         HStack(spacing: -8) {
-                            ForEach(DeskModel.Agent.allCases) { a in Orb(agent: a, working: busy(a, working), size: 34) }
+                            ForEach(DeskModel.Agent.own) { a in Orb(agent: a, working: busy(a, working), size: 34) }
                         }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(working > 0 ? "\(working) working" : waiting > 0 ? "\(waiting) waiting on you" : "All quiet").font(.system(size: 24, weight: .light))
                             if working > 0, waiting > 0 { Caption("\(waiting) waiting on you") }
+                        }
+                        Spacer(minLength: 0)
+                        if board.waitingOnYou + board.working > 0 {
+                            HStack(spacing: 6) {
+                                Circle().fill(board.waitingOnYou > 0 ? Glass.accent : Glass.good).frame(width: 8, height: 8)
+                                Text(board.waitingOnYou > 0 ? "\(board.waitingOnYou) on the board for you" : "\(board.working) out on the board").font(.system(size: 12.5, weight: .medium))
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 7).background(.primary.opacity(0.055), in: .capsule)
                         }
                     }
                     Spacer(minLength: 0)
@@ -167,6 +183,7 @@ private struct AgentsCard: View {
         case .jarvis: desk.threads[.jarvis]?.busy == true
         case .claude: working > 0 || desk.threads[.claude]?.busy == true
         case .builder: desk.jobs.contains { $0.status == "running" }
+        case .team: false
         }
     }
 }

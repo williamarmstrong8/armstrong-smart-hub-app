@@ -64,6 +64,7 @@ struct ChatDock: View {
         case .jarvis: "Lights, music, timers, anything…"
         case .claude: "Ask about or change this project…"
         case .builder: "Describe a change to your app…"
+        case .team: desk.taskAgent.map { "Give \($0.name) a task…" } ?? "Add an agent to the board first…"
         }
     }
 
@@ -81,6 +82,13 @@ struct ChatDock: View {
                 ForEach(DeskModel.builderApps, id: \.0) { Text($0.1).tag($0.0) }
             }
             .labelsHidden().buttonStyle(.borderless).fixedSize().disabled(desk.thread.busy)
+        case .team:
+            if let first = desk.taskAgent {
+                Picker("Agent", selection: Binding(get: { first.id }, set: { desk.boardAgent = $0 })) {
+                    ForEach(desk.board.agents) { Text($0.name).tag($0.id) }
+                }
+                .labelsHidden().buttonStyle(.borderless).fixedSize()
+            }
         }
     }
 }

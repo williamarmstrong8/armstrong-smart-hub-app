@@ -107,7 +107,10 @@ actor MessageStore {
         return merged
     }
 
-    func bubbles(in chats: [Int64], limit: Int) throws -> [Bubble] {
+    /// The number of the newest message anywhere: whatever comes later is higher.
+    func newest() throws -> Int64 { try rows("SELECT max(ROWID) FROM message") { $0.int(0) }.first ?? 0 }
+
+    func bubbles(in chats: [Int64], limit: Int, after: Int64 = 0, until: Int64 = .max) throws -> [Bubble] {
         guard !chats.isEmpty else { return [] }
         let list = chats.map(String.init).joined(separator: ",")
         var reactions: [String: [(who: String, emoji: String)]] = [:]
@@ -115,7 +118,7 @@ actor MessageStore {
         try rows("""
             SELECT m.ROWID, m.guid, m.text, m.attributedBody, m.is_from_me, m.date, h.id, m.associated_message_type, m.associated_message_guid,
               m.associated_message_emoji, m.error, m.is_delivered, m.date_read, m.date_retracted, m.item_type, m.cache_has_attachments
-            FROM (SELECT DISTINCT message_id, message_date FROM chat_message_join WHERE chat_id IN (\(list)) ORDER BY message_date DESC LIMIT \(limit)) j
+            FROM (SELECT DISTINCT message_id, message_date FROM chat_message_join WHERE chat_id IN (\(list)) AND message_id > \(after) AND message_id <= \(until) ORDER BY message_date DESC LIMIT \(limit)) j
             JOIN message m ON m.ROWID = j.message_id LEFT JOIN handle h ON h.ROWID = m.handle_id ORDER BY m.date, m.ROWID
             """) { r in
             let kind = r.int(7), mine = r.int(4) == 1
@@ -341,6 +344,8 @@ final class MessagesModel: ObservableObject {
 
     private let store: MessageStore
     private let test: Bool
+    /// The made-up database in use, if any.
+    private(set) var testFile: String?
     private var limit = 120
     private var photos: [String: NSImage] = [:]
     private var askedNames = false
@@ -349,7 +354,7 @@ final class MessagesModel: ObservableObject {
         #if DEBUG
         // `--messages-db <file>`: a made-up database, and nothing is ever sent.
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--messages-db"), i + 1 < args.count { store = MessageStore(path: args[i + 1]); test = true; return }
+        if let i = args.firstIndex(of: "--messages-db"), i + 1 < args.count { store = MessageStore(path: args[i + 1]); test = true; testFile = args[i + 1]; return }
         #endif
         store = MessageStore()
         test = false
@@ -466,6 +471,19 @@ final class MessagesModel: ObservableObject {
         guard let c = open, c.id == o.conversation else { return }
         outgoing.removeAll { $0.id == o.id }
         deliver(o.text, to: c)
+    }
+
+    // For the agent board, which keeps its own record of what it sent.
+    func newest() async throws -> Int64 { try await store.newest() }
+
+    func post(_ text: String, to handle: String) async -> String? {
+        guard !test else { return nil }
+        return await MessageSender.send(text, chat: conversations?.first { $0.id == handle }?.guid, handle: handle)
+    }
+
+    func bubbles(with handle: String, after: Int64, until: Int64?) async throws -> [Bubble] {
+        guard let c = conversations?.first(where: { $0.id == handle }) else { return [] }
+        return try await store.bubbles(in: c.chats, limit: 200, after: after, until: until ?? .max)
     }
 
     private func deliver(_ text: String, to c: Conversation) {

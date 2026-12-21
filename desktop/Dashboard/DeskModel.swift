@@ -36,17 +36,18 @@ final class DeskModel: ObservableObject {
     func open(_ page: Page, from origin: UnitPoint = .center) {
         self.origin = origin
         messages.close()
+        board.close()
         withAnimation(Glass.open) { self.page = page; project = nil }
         Task { await refresh(page) }
     }
 
     func back() {
         withAnimation(Glass.open) {
-            if chatOpen { chatOpen = false } else if messages.open != nil { messages.close() } else if project != nil { project = nil } else { page = nil }
+            if chatOpen { chatOpen = false } else if messages.open != nil { messages.close() } else if board.open != nil { board.close() } else if project != nil { project = nil } else { page = nil }
         }
     }
 
-    func home() { withAnimation(Glass.open) { messages.close(); project = nil; page = nil } }
+    func home() { withAnimation(Glass.open) { messages.close(); board.close(); project = nil; page = nil } }
 
     // MARK: Data
 
@@ -69,6 +70,7 @@ final class DeskModel: ObservableObject {
 
     let notch: NotchModel
     let messages = MessagesModel()
+    let board: BoardModel
     private let hub = HubClient.shared
     private let reader = SessionReader()
     private let store = EKEventStore()
@@ -76,10 +78,10 @@ final class DeskModel: ObservableObject {
     /// Set by the window: nothing is fetched while it's closed or fully covered.
     var visible = true
 
-    init(notch: NotchModel) { self.notch = notch }
+    init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages) }
 
     func start() {
-        every(3) { await $0.messages.refresh() }
+        every(3) { await $0.messages.refresh(); await $0.board.refresh() }
         every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
         every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
         every(30) { await $0.loadPis(); await $0.loadJobs() }
@@ -197,14 +199,17 @@ final class DeskModel: ObservableObject {
     // MARK: Quick chat
 
     enum Agent: String, CaseIterable, Identifiable {
-        case jarvis, claude, builder
+        case jarvis, claude, builder, team
+        /// The ones the dashboard runs itself; the board belongs to the agents you text.
+        static let own: [Agent] = [.jarvis, .claude, .builder]
         var id: String { rawValue }
-        var name: String { rawValue.capitalized }
+        var name: String { self == .team ? "Board" : rawValue.capitalized }
         var role: String {
             switch self {
             case .jarvis: "Runs the house"
             case .claude: "Works in your projects"
             case .builder: "Changes your apps"
+            case .team: "Tasks for the agents you text"
             }
         }
     }
@@ -236,7 +241,7 @@ final class DeskModel: ObservableObject {
     func talk(to agent: Agent, about project: Project? = nil) {
         self.agent = agent
         // An open conversation has the bar to itself; the agents get it back.
-        withAnimation(Glass.open) { messages.close() }
+        withAnimation(Glass.open) { messages.close(); board.close() }
         if let project { claudeProject = project.id }
         withAnimation(Glass.open) { chatOpen = !(threads[agent]?.lines.isEmpty ?? true) }
         focusChat += 1
@@ -246,6 +251,7 @@ final class DeskModel: ObservableObject {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !thread.busy else { return }
         let agent = agent
+        if agent == .team { return sendToBoard(text) }
         if agent == .builder, text.count < 8 { NSSound.beep(); return }
         draft = ""
         var t = thread
@@ -260,7 +266,23 @@ final class DeskModel: ObservableObject {
         case .jarvis: askJarvis(Array(history.suffix(16)), reply.id)
         case .claude: askClaude(text, reply.id)
         case .builder: askBuilder(text, reply.id)
+        case .team: break
         }
+    }
+
+    /// Which of your text agents gets the next task.
+    @Published var boardAgent: BoardAgent.ID?
+    var taskAgent: BoardAgent? { board.agents.first { $0.id == boardAgent } ?? board.agents.first }
+
+    func newTask(for agent: BoardAgent.ID) {
+        boardAgent = agent
+        talk(to: .team)
+    }
+
+    private func sendToBoard(_ text: String) {
+        // With nobody on the board yet, keep what was typed and go and add someone.
+        if let agent = taskAgent { draft = ""; board.start(text, with: agent.id) }
+        if page != .agents { open(.agents) }
     }
 
     func stop() {

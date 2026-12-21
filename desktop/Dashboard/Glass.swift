@@ -188,6 +188,7 @@ struct Orb: View {
         switch agent {
         case .jarvis: [Color(hex: 0x5AA9E6), Color(hex: 0xBFE3F7), Color(hex: 0x2F6FB0), Color(hex: 0x5AA9E6)]
         case .claude: [Color(hex: 0xD97757), Color(hex: 0xF6CDB6), Color(hex: 0xB4522F), Color(hex: 0xD97757)]
+        case .team: [Color(hex: 0x6F9E8B), Color(hex: 0xD3E6DC), Color(hex: 0x3F6B5A), Color(hex: 0x6F9E8B)]
         case .builder: [Color(hex: 0x6E7F8D), Color(hex: 0xD5DEE5), Color(hex: 0x3F4E5B), Color(hex: 0x6E7F8D)]
         }
     }

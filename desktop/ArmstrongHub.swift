@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 720, height: 620)
         window.delegate = self
-        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages))
+        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages).environmentObject(desk.board))
         host.sizingOptions = []
         window.contentView = host
         applyLook()
@@ -51,6 +51,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // `--ask jarvis "…"` sends a message, `--first-project` opens the newest project (test builds only).
         if let i = args.firstIndex(of: "--ask"), i + 2 < args.count, let agent = DeskModel.Agent(rawValue: args[i + 1]) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.desk.agent = agent; self.desk.draft = args[i + 2]; self.desk.send() }
+        }
+        // `--first-task` opens the task that changed hands most and drafts a hand-off (only with a test database).
+        if args.contains("--first-task") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                let board = self.desk.board
+                guard args.contains("--messages-db"), let t = board.tasks.max(by: { $0.steps.count < $1.steps.count }) else { return }
+                board.show(t.id)
+                if let other = board.agents.first(where: { a in !t.steps.contains { $0.agent == a.id } }) { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { board.choose(other.id, for: t.id) } }
+            }
         }
         // `--first-chat` opens the newest conversation, `--type "…"` sends to it (only with a test database).
         if args.contains("--first-chat") {
