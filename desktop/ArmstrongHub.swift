@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 720, height: 620)
         window.delegate = self
-        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages).environmentObject(desk.board).environmentObject(desk.automations))
+        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages).environmentObject(desk.board).environmentObject(desk.automations).environmentObject(desk.muse))
         host.sizingOptions = []
         window.contentView = host
         applyLook()
@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         // Runs jobs from a hub on this Mac only, with made-up messages.
         if args.contains("--work"), args.contains("--messages-db"), HubClient.shared.baseURL.host() == "127.0.0.1" { desk.automations.startWorker() }
+        if let i = args.firstIndex(of: "--talk"), i + 1 < args.count, let agent = DeskModel.Agent(rawValue: args[i + 1]) { desk.talk(to: agent) }
         if args.contains("--new-automation") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.desk.automations.edit(args.contains("--first") ? self.desk.automations.all?.first : nil) } }
         // `--first-task` opens the task that changed hands most and drafts a hand-off (only with a test database).
         if args.contains("--first-task") {

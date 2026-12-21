@@ -211,6 +211,7 @@ private struct AccountTile: View {
 
 private struct AgentsPage: View {
     @EnvironmentObject private var desk: DeskModel
+    @EnvironmentObject private var muse: MuseModel
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             HStack(spacing: Glass.gap) {
@@ -280,6 +281,8 @@ private struct AgentsPage: View {
     }
 
     private func status(_ a: DeskModel.Agent) -> String {
+        if a == .muse, !muse.connected { return "Not connected" }
+        if a == .muse, muse.unread { return "New reply" }
         if busy(a) { return "Working" }
         return a == .builder && !desk.builderOnline ? "Offline" : a.role
     }

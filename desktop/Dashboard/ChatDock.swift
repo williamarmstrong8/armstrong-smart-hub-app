@@ -3,12 +3,15 @@ import SwiftUI
 /// The bar at the bottom of every screen: pick an agent, type, send. The conversation opens above it.
 struct ChatDock: View {
     @EnvironmentObject private var desk: DeskModel
+    @EnvironmentObject private var muse: MuseModel
     @FocusState private var typing: Bool
 
     var body: some View {
         GlassEffectContainer(spacing: 12) {
             VStack(spacing: 12) {
-                if desk.chatOpen, !desk.thread.lines.isEmpty {
+                if desk.chatOpen, desk.agent == .muse, !muse.connected || muse.editing {
+                    MuseSetup().transition(.scale(scale: 0.94, anchor: .bottom).combined(with: .opacity))
+                } else if desk.chatOpen, !desk.thread.lines.isEmpty {
                     AgentConversation().transition(.scale(scale: 0.94, anchor: .bottom).combined(with: .opacity))
                 }
                 bar
@@ -16,6 +19,7 @@ struct ChatDock: View {
         }
         .frame(maxWidth: 740)
         .onChange(of: desk.focusChat) { typing = true }
+        .onChange(of: desk.chatOpen) { if desk.chatOpen, desk.agent == .muse { muse.seen() } }
         .onChange(of: typing) { if typing, !desk.thread.lines.isEmpty { withAnimation(Glass.open) { desk.chatOpen = true } } }
     }
 
@@ -44,15 +48,17 @@ struct ChatDock: View {
             target
 
             let ready = !desk.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            Button { desk.thread.busy ? desk.stop() : desk.send() } label: {
-                Image(systemName: desk.thread.busy ? "stop.fill" : "arrow.up").font(.system(size: 14, weight: .bold))
+            // Email doesn't take turns: you can add something while Muse is still working.
+            let stops = desk.thread.busy && !(desk.agent == .muse && ready)
+            Button { stops ? desk.stop() : desk.send() } label: {
+                Image(systemName: stops ? "stop.fill" : "arrow.up").font(.system(size: 14, weight: .bold))
                     .foregroundStyle(ready || desk.thread.busy ? .white : .secondary)
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(ready || desk.thread.busy ? AnyShapeStyle(Glass.accent) : AnyShapeStyle(.primary.opacity(0.08))))
                     .contentShape(.circle)
             }
-            .buttonStyle(.plain).disabled(!ready && !desk.thread.busy)
-            .accessibilityLabel(desk.thread.busy ? "Stop" : "Send")
+            .buttonStyle(.plain).disabled(!ready && !stops)
+            .accessibilityLabel(stops ? "Stop" : "Send")
         }
         .padding(.leading, 14).padding(.trailing, 9).padding(.vertical, 9)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 27))
@@ -63,6 +69,7 @@ struct ChatDock: View {
         switch desk.agent {
         case .jarvis: "Lights, music, timers, anything…"
         case .claude: "Ask about or change this project…"
+        case .muse: "Ask Muse anything…"
         case .builder: "Describe a change to your app…"
         case .team: desk.taskAgent.map { "Give \($0.name) a task…" } ?? "Add an agent to the board first…"
         }
@@ -71,7 +78,7 @@ struct ChatDock: View {
     /// Where the message goes: a project for Claude, an app for the builder.
     @ViewBuilder private var target: some View {
         switch desk.agent {
-        case .jarvis: EmptyView()
+        case .jarvis, .muse: EmptyView()
         case .claude:
             Picker("Project", selection: Binding(get: { desk.target?.id }, set: { desk.claudeProject = $0 })) {
                 ForEach(desk.projects ?? []) { Text($0.name).tag(Optional($0.id)) }
@@ -104,6 +111,7 @@ private struct AgentConversation: View {
                 if desk.agent == .claude, let session = desk.thread.session, !desk.thread.busy {
                     Button("Continue in Claude") { desk.openInClaude(session) }
                 }
+                if desk.agent == .muse { Button("Email settings") { withAnimation(Glass.open) { desk.muse.editing = true } } }
                 Button("New chat") { withAnimation(Glass.open) { desk.newChat(); desk.chatOpen = false } }
                 Button { withAnimation(Glass.open) { desk.chatOpen = false } } label: { Image(systemName: "chevron.down").padding(4).contentShape(.rect) }
                     .accessibilityLabel("Hide the conversation")
