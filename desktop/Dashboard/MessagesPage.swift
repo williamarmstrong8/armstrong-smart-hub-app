@@ -1,34 +1,5 @@
 import SwiftUI
 
-struct MessagesCard: View {
-    @EnvironmentObject private var messages: MessagesModel
-    var body: some View {
-        Card(page: .messages) {
-            if messages.problem == .denied {
-                VStack(alignment: .leading, spacing: 6) {
-                    Image(systemName: "lock").font(.system(size: 22, weight: .light))
-                    Text("Needs your OK").font(.system(size: 20, weight: .light))
-                    Caption("Open to connect Messages")
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            } else if let all = messages.conversations, let latest = all.first {
-                let unread = all.count { messages.unread($0) > 0 }
-                VStack(alignment: .leading, spacing: 10) {
-                    Spacer(minLength: 0)
-                    HStack(spacing: 10) { ForEach(all.prefix(4)) { Face(conversation: $0, size: 48) } }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(unread == 0 ? messages.name(latest) : unread == 1 ? "1 new conversation" : "\(unread) new conversations").font(.system(size: 20, weight: .light)).lineLimit(1)
-                        Caption(unread == 0 ? (latest.mine ? "You: " : "") + latest.preview : "Latest from \(messages.name(latest))")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else if messages.conversations != nil { Quiet(error: "No conversations on this Mac yet.") }
-            else if case .failed(let why)? = messages.problem { Quiet(error: why) }
-            else { Quiet(error: nil) }
-        }
-    }
-}
-
 /// Who a conversation is with: their photo, their initials, or a group.
 struct Face: View {
     let conversation: Conversation
@@ -78,6 +49,7 @@ struct MessagesPage: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: Glass.gap, alignment: .top)], spacing: Glass.gap) {
                 ForEach(shown) { c in
                     Button { messages.show(c) } label: { tile(c) }.buttonStyle(.plain)
+                        .contextMenu { if c.last > 0 { PinButton(conversation: c) } }
                 }
             }
         } else if case .failed(let why)? = messages.problem { Quiet(error: why).frame(height: 120).panel() }
@@ -98,6 +70,19 @@ struct MessagesPage: View {
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect(cornerRadius: Glass.radius))
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Glass.radius))
+    }
+}
+
+/// Pins a conversation to get back to, or takes it down.
+private struct PinButton: View {
+    let conversation: Conversation
+    var said: String?
+    @EnvironmentObject private var pins: PinsModel
+    var body: some View {
+        let pin = pins.pin(for: conversation)
+        Button(pin == nil ? "Pin to home" : "Unpin", systemImage: pin == nil ? "pin" : "pin.slash") {
+            if let pin { pins.remove(pin.id) } else { pins.add(conversation, saying: said) }
+        }
     }
 }
 
@@ -149,6 +134,7 @@ struct ThreadPage: View {
                 Face(conversation: conversation, size: 42)
                 Text(messages.name(conversation)).font(.system(size: 34, weight: .light)).lineLimit(1)
                 Spacer()
+                if conversation.last > 0 { PinButton(conversation: conversation, said: messages.bubbles?.last { !$0.mine && !$0.text.isEmpty }?.text).buttonStyle(.glass).controlSize(.large) }
             }
             ScrollView {
                 VStack(spacing: 3) {

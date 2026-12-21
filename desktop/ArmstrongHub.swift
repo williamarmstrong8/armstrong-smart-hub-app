@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 720, height: 620)
         window.delegate = self
-        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages).environmentObject(desk.board).environmentObject(desk.automations).environmentObject(desk.muse).environmentObject(desk.instinct))
+        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages).environmentObject(desk.board).environmentObject(desk.automations).environmentObject(desk.muse).environmentObject(desk.instinct).environmentObject(desk.pins).environmentObject(desk.dictation))
         host.sizingOptions = []
         window.contentView = host
         applyLook()
@@ -62,6 +62,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // `--ask jarvis "…"` sends a message, `--first-project` opens the newest project (test builds only).
         if let i = args.firstIndex(of: "--ask"), i + 2 < args.count, let agent = DeskModel.Agent(rawValue: args[i + 1]) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.desk.agent = agent; self.desk.draft = args[i + 2]; self.desk.send() }
+        }
+        // `--dictate <recording>` speaks a recording into the bar, `--send` sends it. `--pin` puts up made-up pins and hands
+        // the first one to `--talk`'s agent (only with a test database).
+        if let i = args.firstIndex(of: "--dictate"), i + 1 < args.count {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                self.desk.dictation.start(after: self.desk.draft, file: URL(fileURLWithPath: args[i + 1])) { self.desk.draft = $0 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if args.contains("--send") { self.desk.send() } else { self.desk.toggleSpeaking() } }
+            }
+        }
+        if args.contains("--pin"), args.contains("--messages-db") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                for c in (self.desk.messages.conversations ?? []).filter({ !$0.mine && !$0.group }).prefix(2) { self.desk.pins.add(c) }
+                for t in ["Renew the passport", "Find a cabin near the lift for six people, two nights, under $200", "Send the invoice"] { self.desk.pins.add(t) }
+                if args.contains("--hand"), let pin = self.desk.pins.all.first(where: { $0.conversation != nil }), let to = self.desk.chosen { self.desk.hand(pin, to: to) }
+                if args.contains("--send"), !args.contains("--dictate") { self.desk.send() }
+            }
         }
         // Runs jobs from a hub on this Mac only, with made-up messages.
         if args.contains("--work"), args.contains("--messages-db"), HubClient.shared.baseURL.host() == "127.0.0.1" { desk.automations.startWorker() }
@@ -147,11 +163,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func back(_ sender: Any?) { desk.back() }
     @objc private func reload(_ sender: Any?) { desk.refreshAll() }
     @objc private func quickChat(_ sender: Any?) { showWindow(nil); desk.talk(to: desk.agent) }
+    @objc private func speak(_ sender: Any?) { showWindow(nil); if desk.dictation.on { desk.toggleSpeaking() } else if let to = desk.chosen { desk.speak(to: to) } }
     @objc private func showWindow(_ sender: Any?) { window.makeKeyAndOrderFront(nil) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleLook(_:)) { item.state = followsSystem ? .on : .off }
-        return item.action == #selector(back(_:)) ? desk.page != nil || desk.chatOpen : true
+        return item.action == #selector(back(_:)) ? desk.page != nil || desk.chatOpen || desk.dictation.on : true
     }
 
     private func makeMenu() -> NSMenu {
@@ -189,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         escape.keyEquivalentModifierMask = []
         escape.target = self
         go.addItem(withTitle: "Quick Chat", action: #selector(quickChat(_:)), keyEquivalent: "k").target = self
+        go.addItem(withTitle: "Speak to Agent", action: #selector(speak(_:)), keyEquivalent: "d").target = self
         go.addItem(withTitle: "Refresh", action: #selector(reload(_:)), keyEquivalent: "r").target = self
         go.addItem(.separator())
         for (index, page) in Page.allCases.enumerated() {

@@ -13,7 +13,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 swiftc -O -parse-as-library -target arm64-apple-macos26.0 \
-  -framework AppKit -framework SwiftUI -framework Charts -framework EventKit -framework Contacts -framework ServiceManagement -framework Carbon -lsqlite3 \
+  -framework AppKit -framework SwiftUI -framework Charts -framework EventKit -framework Contacts -framework ServiceManagement -framework Carbon -framework AVFoundation -framework Speech -lsqlite3 \
   "$here/ArmstrongHub.swift" "$here"/Notch/*.swift "$here"/Dashboard/*.swift -o "$app/Contents/MacOS/ArmstrongHub"
 
 # The dashboard's background, the card art and the Pi boards (the last two shared with the iPhone app).
@@ -50,6 +50,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSCalendarsFullAccessUsageDescription</key><string>The dashboard and the notch show what's on your calendar.</string>
   <key>NSContactsUsageDescription</key><string>Messages shows names and photos instead of phone numbers.</string>
+  <key>NSMicrophoneUsageDescription</key><string>So you can speak to your agents. Your voice is turned into text on this Mac.</string>
   <key>NSAppleEventsUsageDescription</key><string>The dashboard sends your texts through Messages.</string>
 </dict>
 </plist>

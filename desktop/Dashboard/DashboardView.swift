@@ -24,7 +24,8 @@ struct RootView: View {
                         .transition(still ? .opacity : .scale(scale: 1.05, anchor: desk.origin).combined(with: .opacity))
                 }
             }
-            if desk.chatOpen {
+            // At home the chat sits under the agents, in the page itself.
+            if desk.chatOpen, desk.page != nil {
                 // A click anywhere else puts the chat away.
                 Color.black.opacity(0.001).ignoresSafeArea()
                     .onTapGesture { withAnimation(Glass.open) { desk.chatOpen = false } }
@@ -32,11 +33,11 @@ struct RootView: View {
             }
             Group {
                 if desk.page == .messages, let c = messages.open { MessageBar(conversation: c).id(c.id) }
-                else if let t = task { BoardBar(task: t).id(t.id) } else { ChatDock() }
+                else if let t = task { BoardBar(task: t).id(t.id) } else if desk.page == nil { GlanceStrip() } else { ChatDock() }
             }
             .padding(.bottom, 22).padding(.horizontal, Glass.gutter)
         }
-        .overlay(alignment: .topTrailing) { NoticeStack() }
+        .overlay(alignment: .topTrailing) { if desk.page != nil { NoticeStack() } }
         .coordinateSpace(.named("window"))
         .frame(minWidth: 720, minHeight: 620)
     }
@@ -44,42 +45,38 @@ struct RootView: View {
     private var task: BoardTask? { desk.page == .agents ? board.tasks.first { $0.id == board.open } : nil }
 }
 
+/// Home: your agents out in the open with the message bar under them, then what you pinned beside the day.
 struct DashboardView: View {
     static let dock: CGFloat = 96
-    static let header: CGFloat = 118
 
     var body: some View {
         GeometryReader { geo in
-            let columns = geo.size.width >= 1080 ? 4 : geo.size.width >= 800 ? 3 : 2
-            let rows = CGFloat(columns == 4 ? 3 : columns == 3 ? 4 : 6)
-            // Fills the window when it can, scrolls when it can't.
-            let row = max(186, (geo.size.height - Self.header - Self.dock - (rows - 1) * Glass.gap) / rows)
             ScrollView {
                 VStack(spacing: 0) {
-                    Greeting().frame(height: Self.header)
-                    GlassEffectContainer(spacing: 0) {
-                        Bento(columns: columns, rowHeight: min(row, 300)) {
-                            FinanceCard()
-                            AgentsCard()
-                            MessagesCard()
-                            AutomationsCard()
-                            FitnessCard()
-                            HouseCard()
-                            ProjectsCard()
-                            TodayCard()
-                            MusicCard()
-                            WatchCard()
-                            ServersCard()
-                        }
+                    Greeting().frame(height: 88)
+                    Stage().padding(.top, 18)
+                    if geo.size.width >= 980 {
+                        HStack(alignment: .top, spacing: 30) { PinBoard(); DayRail().frame(width: 320) }.padding(.top, 32)
+                    } else {
+                        VStack(spacing: 30) { PinBoard(); DayRail() }.padding(.top, 32)
                     }
                 }
-                .frame(maxWidth: Glass.maxWidth)
+                .frame(maxWidth: 1320)
                 .padding(.horizontal, Glass.gutter)
                 .padding(.bottom, Self.dock)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.never)
+            // What scrolls fades out above the strip instead of showing through it.
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 26)
+                    Color.clear.frame(height: 70)
+                }
+                .ignoresSafeArea()
+            }
         }
     }
 }
@@ -107,8 +104,7 @@ private struct Greeting: View {
                 }
             }
             .padding(.horizontal, 6)
-            .padding(.bottom, 20)
-            .frame(maxHeight: .infinity, alignment: .bottom)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
         }
     }
 
@@ -119,85 +115,308 @@ private struct Greeting: View {
     }
 }
 
-// MARK: Cards
+// MARK: The agents
 
-private struct FinanceCard: View {
+struct SpotFace: View {
+    let spot: DeskModel.Spot
+    var working = false
+    var size: CGFloat
+    var body: some View {
+        if let own = spot.own { Orb(agent: own, working: working, size: size) } else { AgentFace(agent: BoardAgent(id: spot.id, name: spot.name), size: size) }
+    }
+}
+
+/// Every agent, what it's doing, and one bar to tell the chosen one something.
+private struct Stage: View {
     @EnvironmentObject private var desk: DeskModel
+    @EnvironmentObject private var board: BoardModel
+    @State private var adding = false
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(desk.spots) { AgentSpot(spot: $0) }
+                Button { adding = true } label: {
+                    VStack(spacing: 12) {
+                        Image(systemName: "plus").font(.system(size: 20, weight: .light)).frame(width: 68, height: 68)
+                            .background(Circle().strokeBorder(.primary.opacity(0.22), style: StrokeStyle(lineWidth: 1.2, dash: [4, 4]))).contentShape(.circle)
+                        Text("Add").font(.system(size: 15))
+                    }
+                    .foregroundStyle(.secondary).padding(.vertical, 8)
+                }
+                .buttonStyle(.plain).frame(maxWidth: 110).help("Add an agent you text").accessibilityLabel("Add an agent you text")
+                .popover(isPresented: $adding, arrowEdge: .bottom) { AgentPicker() }
+            }
+            ChatDock(home: true)
+        }
+    }
+}
+
+private struct AgentSpot: View {
+    let spot: DeskModel.Spot
+    @EnvironmentObject private var desk: DeskModel
+    @EnvironmentObject private var board: BoardModel
+    @EnvironmentObject private var dictation: Dictation
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var hovering = false
+    @State private var target = false
+
+    var body: some View {
+        let chosen = desk.chosen?.id == spot.id, now = status, notice = desk.notices.first { $0.agent == spot.own }
+        let listening = chosen && dictation.on
+        Button { desk.talk(to: spot) } label: {
+            VStack(spacing: 12) {
+                SpotFace(spot: spot, working: now.working, size: 68)
+                    .overlay { if chosen || target { Circle().stroke(Glass.accent, lineWidth: 2).padding(-6) } }
+                    .overlay(alignment: .topTrailing) {
+                        if let notice {
+                            Text("\(notice.count)").font(.system(size: 11.5, weight: .bold)).monospacedDigit().foregroundStyle(.white)
+                                .padding(.horizontal, 6).frame(minWidth: 21, minHeight: 21).background(Glass.accent, in: .capsule).offset(x: 6, y: -4)
+                                .accessibilityLabel("\(notice.count) new")
+                        }
+                    }
+                    .scaleEffect(target ? 1.14 : hovering && !still ? 1.05 : 1)
+                    .shadow(color: .black.opacity(0.14), radius: 12, y: 7)
+                VStack(spacing: 3) {
+                    Text(spot.name).font(.system(size: 15, weight: chosen ? .semibold : .medium)).lineLimit(1)
+                    Text(now.text).font(.system(size: 12)).foregroundStyle(now.loud ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        .lineLimit(2, reservesSpace: true).multilineTextAlignment(.center).frame(maxWidth: 168)
+                }
+            }
+            .padding(.horizontal, 6).padding(.vertical, 8).frame(maxWidth: .infinity).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .top) {
+            if chosen || hovering {
+                Button { listening ? desk.toggleSpeaking() : desk.speak(to: spot) } label: {
+                    Image(systemName: listening ? "waveform" : "mic.fill").font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(listening ? .white : .primary).frame(width: 30, height: 30)
+                        .background(listening ? AnyShapeStyle(Glass.accent) : AnyShapeStyle(.regularMaterial), in: .circle).contentShape(.circle)
+                }
+                .buttonStyle(.plain).offset(x: 30, y: 52)
+                .help(listening ? "Stop listening" : "Speak to \(spot.name)").accessibilityLabel(listening ? "Stop listening" : "Speak to \(spot.name)")
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: hovering)
+        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: target)
+        .onHover { hovering = $0 }
+        // A pin, or any text from another app.
+        .dropDestination(for: String.self) { items, _ in
+            guard let text = items.first else { return false }
+            return desk.hand(dropped: text, to: spot)
+        } isTargeted: { target = $0 }
+        .help(notice.map { String($0.preview.characters) } ?? "Tell \(spot.name) something")
+        .contextMenu {
+            Button("Message \(spot.name)") { desk.talk(to: spot) }
+            Button("Speak to \(spot.name)") { desk.speak(to: spot) }
+            if let own = spot.own, notice != nil { Button("Mark reply as seen") { desk.dismiss(own) } }
+            Divider()
+            Button("Everything your agents are doing") { desk.open(.agents) }
+        }
+    }
+
+    /// What it's doing right now, in a few words. Loud when there's something for you.
+    private var status: (text: String, working: Bool, loud: Bool) {
+        guard let own = spot.own else {
+            let tasks = board.tasks.filter { $0.steps.last?.agent == spot.id }
+            if let t = tasks.first(where: { board.column($0) == .you }) {
+                return (t.steps.last.map { $0.state == .failed || board.undelivered.contains($0.id) } == true ? "Didn't get: \(t.goal)" : "Replied: \(t.goal)", false, true)
+            }
+            if let t = tasks.first(where: { board.column($0) == .working }) { return ("On: \(t.goal)", true, false) }
+            return (spot.role, false, false)
+        }
+        let thread = desk.threads[own]
+        if let n = desk.notices.first(where: { $0.agent == own }) { return (String(n.preview.characters), thread?.busy == true, true) }
+        if thread?.busy == true { return (thread?.activity ?? "Thinking…", true, false) }
+        if desk.needsSetup(own) { return ("Not connected", false, false) }
+        switch own {
+        case .claude:
+            let all = desk.sessions ?? [], working = all.count { $0.state == .working }, waiting = desk.waitingSessions.count
+            let parts = [working > 0 ? "\(working) working" : nil, waiting > 0 ? "\(waiting) waiting on you" : nil].compactMap { $0 }
+            return (parts.isEmpty ? own.role : parts.joined(separator: ", "), working > 0, waiting > 0)
+        case .builder:
+            if let job = desk.jobs.first(where: { $0.status == "running" }) { return ("Building: \(job.request)", true, false) }
+            return (own.role, false, false)
+        default: return (own.role, false, false)
+        }
+    }
+}
+
+// MARK: The day
+
+/// One pane down the side: what's next, the Claude sessions that matter, your body, your projects, the schedule.
+private struct DayRail: View {
+    @EnvironmentObject private var desk: DeskModel
+    @EnvironmentObject private var notch: NotchModel
+    @EnvironmentObject private var automations: AutomationsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            section(.today) {
+                let left = notch.events.filter { Calendar.current.isDateInToday($0.start) || $0.start < Date() }
+                if !notch.calendarAccess { Caption("Allow calendar access in System Settings") }
+                else if left.isEmpty { Text("Nothing left today").font(.system(size: 14)) }
+                ForEach(Array(left.prefix(3).enumerated()), id: \.offset) { _, e in
+                    HStack(spacing: 10) {
+                        Capsule().fill(e.color).frame(width: 4, height: 30)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(e.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                            Caption(e.allDay ? "All day" : e.start.formatted(date: .omitted, time: .shortened))
+                        }
+                    }
+                }
+            }
+            let sessions = Array(((desk.sessions ?? []).filter { $0.state == .working } + desk.waitingSessions).prefix(3))
+            if !sessions.isEmpty {
+                line
+                section(.agents, title: "Claude sessions") {
+                    ForEach(sessions) { s in
+                        Button { desk.openInClaude(s.id) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                                Circle().fill(s.state == .working ? Glass.good : Glass.warn).frame(width: 7, height: 7)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(s.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                                    Caption(s.state == .working ? "Working" : "Needs you")
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).help("Open in Claude")
+                    }
+                }
+            }
+            line
+            row(.fitness) {
+                if let f = desk.fitness {
+                    Ring(value: Double(f.readiness ?? 0) / 100, width: 4.5) { Text(f.readiness.map(String.init) ?? "–").font(.system(size: 13, weight: .medium)).monospacedDigit() }.frame(width: 42, height: 42)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(Int(f.steps.last?.value ?? 0).formatted()) steps").font(.system(size: 14, weight: .medium)).monospacedDigit()
+                        Caption([f.nights.first.map { String(format: "%.1f h sleep", $0.hours) }, f.staleDay].compactMap { $0 }.joined(separator: ", "))
+                    }
+                } else { Caption(desk.fitnessError == nil ? "Loading fitness…" : "Fitness isn't available") }
+            }
+            line
+            HStack(spacing: 9) {
+                ForEach((desk.projects ?? []).prefix(4)) { p in
+                    Button { desk.open(.projects); desk.project = p } label: { ProjectIcon(project: p, size: 34) }.buttonStyle(.plain).help(p.name).accessibilityLabel(p.name)
+                }
+                Opens(.projects) {
+                    HStack { Spacer(minLength: 0); Caption(desk.projects.map { "\($0.count { $0.thisMonth > 0 }) active" } ?? "Loading projects…"); chevron }.frame(height: 34)
+                }
+                .accessibilityLabel("Open Projects")
+            }
+            .padding(.horizontal, 20).padding(.vertical, 11)
+            line
+            row(.automations) {
+                let stopped = automations.all != nil && !automations.clockRunning, bad = automations.troubled
+                Image(systemName: stopped || bad > 0 ? "exclamationmark.triangle.fill" : "clock").font(.system(size: 14)).foregroundStyle(stopped || bad > 0 ? AnyShapeStyle(Glass.warn) : AnyShapeStyle(.secondary))
+                if stopped || bad > 0 { Text(stopped ? "The Pi's clock isn't answering" : "\(bad) didn't run last time").font(.system(size: 14, weight: .medium)).lineLimit(1) }
+                else if let next = automations.next, let at = next.next {
+                    Text(next.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                    Caption(Calendar.current.isDateInToday(at) ? at.formatted(date: .omitted, time: .shortened) : at.formatted(.dateTime.weekday(.abbreviated).hour().minute())).layoutPriority(1)
+                } else { Caption(automations.all == nil ? (automations.error == nil ? "Loading automations…" : "Automations aren't available") : "No automations coming up") }
+            }
+        }
+        .padding(.vertical, 6)
+        .glassEffect(.regular, in: .rect(cornerRadius: Glass.radius))
+    }
+
+    private var line: some View { Rectangle().fill(.primary.opacity(0.08)).frame(height: 1).padding(.horizontal, 20) }
+
+    private var chevron: some View { Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary) }
+
+    /// Something small enough to need no title.
+    private func row(_ page: Page, @ViewBuilder _ content: () -> some View) -> some View {
+        Opens(page) { HStack(spacing: 12) { content(); Spacer(minLength: 0); chevron } }
+            .padding(.horizontal, 20).padding(.vertical, 11).help(page.title)
+    }
+
+    private func section(_ page: Page, title: String? = nil, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Opens(page) {
+                HStack {
+                    Text(title ?? page.title).font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    chevron
+                }
+                .foregroundStyle(.secondary)
+            }
+            .accessibilityLabel("Open \(page.title)")
+            content()
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+    }
+}
+
+// MARK: The small things
+
+/// Money, house, texts, movies, music and the Pis, a few words each.
+private struct GlanceStrip: View {
+    @EnvironmentObject private var desk: DeskModel
+    @EnvironmentObject private var notch: NotchModel
+    @EnvironmentObject private var messages: MessagesModel
     @AppStorage("desk.hideMoney") private var hidden = false
 
     var body: some View {
-        Card(page: .finance) {
-            if let f = desk.finances {
-                VStack(alignment: .leading, spacing: 4) {
-                    Spacer(minLength: 0)
-                    Hero(text: f.total.money(hidden: hidden), size: 38)
-                    Caption("\(f.thisMonth.money(hidden: hidden)) on cards this month")
-                    Bars(values: f.daily().map(\.spent), highlight: 29).frame(maxHeight: 44).padding(.top, 6)
-                        .accessibilityLabel("Card spending each day for 30 days")
+        HStack(spacing: 0) {
+            glance(.finance, "creditcard", desk.finances.map { $0.total.money(hidden: hidden) } ?? missing(desk.financeError))
+            let on = notch.lights.count { $0.on }
+            glance(.house, on > 0 ? "lightbulb.fill" : "lightbulb", notch.lights.isEmpty ? missing(notch.lightsError) : on == 0 ? "Lights off" : on == 1 ? "1 light on" : "\(on) lights on")
+            let unread = (messages.conversations ?? []).count { messages.unread($0) > 0 }
+            glance(.messages, "message", messages.problem == .denied ? "Connect" : messages.problem != nil ? "Not available" : unread > 0 ? "\(unread) new" : nil, loud: unread > 0)
+            let coming = (desk.titles ?? []).count { !$0.ready && $0.progress > 0 }
+            glance(.watch, "film", desk.titles.map { t in coming > 0 ? "\(coming) downloading" : "\(t.count { $0.ready }) ready" } ?? missing(desk.watchError))
+            HStack(spacing: 0) {
+                glance(.music, "music.note", notch.playing?.title)
+                if let p = notch.playing {
+                    Button { notch.control("toggle") } label: { Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 12)).frame(width: 30, height: 34).contentShape(.rect) }
+                        .buttonStyle(.plain).padding(.trailing, 6).accessibilityLabel(p.isPlaying ? "Pause" : "Play")
                 }
-            } else { Quiet(error: desk.financeError) }
+            }
+            let down = (desk.pis ?? []).flatMap(\.services).filter { !$0.up }
+            glance(.servers, down.isEmpty ? "server.rack" : "exclamationmark.triangle.fill", desk.pis == nil ? missing(desk.piError) : down.isEmpty ? "All healthy" : down.count == 1 ? "\(down[0].name) is down" : "\(down.count) down", loud: !down.isEmpty)
         }
+        .padding(.horizontal, 8).frame(height: 50)
+        .glassEffect(.regular, in: .capsule)
+        .shadow(color: .black.opacity(0.08), radius: 14, y: 6)
+        .frame(maxWidth: 940)
+    }
+
+    private func missing(_ error: String?) -> String? { error == nil ? nil : "Not available" }
+
+    private func glance(_ page: Page, _ symbol: String, _ value: String?, loud: Bool = false) -> some View {
+        Opens(page) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(loud ? AnyShapeStyle(Glass.accent) : AnyShapeStyle(.secondary))
+                Text(value ?? page.title).font(.system(size: 13, weight: loud ? .semibold : .regular)).monospacedDigit().lineLimit(1)
+            }
+            .padding(.horizontal, 6).frame(maxWidth: .infinity).frame(height: 38)
+        }
+        .help(page.title).accessibilityLabel("\(page.title)\(value.map { ": \($0)" } ?? "")")
     }
 }
 
-private struct AgentsCard: View {
+/// Opens a page, growing it out of what you clicked.
+private struct Opens<Label: View>: View {
+    let page: Page
+    let label: Label
     @EnvironmentObject private var desk: DeskModel
-    @EnvironmentObject private var board: BoardModel
+    @State private var hovering = false
+    @State private var origin = UnitPoint.center
+
+    init(_ page: Page, @ViewBuilder label: () -> Label) { self.page = page; self.label = label() }
 
     var body: some View {
-        Card(page: .agents, span: 2) {
-            if let all = desk.sessions {
-                let working = all.count { $0.state == .working }
-                let waiting = all.count { $0.state == .needsYou && $0.at > Date().addingTimeInterval(-3 * 86400) }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 14) {
-                        HStack(spacing: -8) {
-                            ForEach(DeskModel.Agent.own) { a in Orb(agent: a, working: busy(a, working), size: 34) }
-                        }
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(working > 0 ? "\(working) working" : waiting > 0 ? "\(waiting) waiting on you" : "All quiet").font(.system(size: 24, weight: .light))
-                            if working > 0, waiting > 0 { Caption("\(waiting) waiting on you") }
-                        }
-                        Spacer(minLength: 0)
-                        if board.waitingOnYou + board.working > 0 {
-                            HStack(spacing: 6) {
-                                Circle().fill(board.waitingOnYou > 0 ? Glass.accent : Glass.good).frame(width: 8, height: 8)
-                                Text(board.waitingOnYou > 0 ? "\(board.waitingOnYou) on the board for you" : "\(board.working) out on the board").font(.system(size: 12.5, weight: .medium))
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 7).background(.primary.opacity(0.055), in: .capsule)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    HStack(spacing: 10) {
-                        ForEach(all.prefix(3)) { SessionChip(session: $0) }
-                    }
-                }
-                .padding(.top, 10)
-            } else { Quiet(error: nil) }
-        }
-    }
-
-    private func busy(_ agent: DeskModel.Agent, _ working: Int) -> Bool {
-        switch agent {
-        case .jarvis: desk.threads[.jarvis]?.busy == true
-        case .claude: working > 0 || desk.threads[.claude]?.busy == true
-        case .builder: desk.jobs.contains { $0.status == "running" }
-        case .muse, .instinct: desk.threads[agent]?.busy == true
-        case .team: false
-        }
-    }
-}
-
-private struct SessionChip: View {
-    let session: AgentSession
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            StateLabel(state: session.state, at: session.at)
-            Text(session.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2, reservesSpace: true)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.055), in: .rect(cornerRadius: 16))
+        Button { desk.open(page, from: origin) } label: { label.contentShape(.rect) }
+            .buttonStyle(.plain)
+            .opacity(hovering ? 0.6 : 1)
+            .onHover { hovering = $0 }
+            .onGeometryChange(for: UnitPoint.self) { g in
+                let f = g.frame(in: .named("window")), w = g.bounds(of: .named("window"))?.size ?? CGSize(width: 1, height: 1)
+                return UnitPoint(x: f.midX / max(1, w.width), y: f.midY / max(1, w.height))
+            } action: { origin = $0 }
     }
 }
 
@@ -212,206 +431,6 @@ struct StateLabel: View {
     }
 }
 
-private struct FitnessCard: View {
-    @EnvironmentObject private var desk: DeskModel
-    var body: some View {
-        Card(page: .fitness) {
-            if let f = desk.fitness {
-                HStack(spacing: 18) {
-                    Ring(value: Double(f.readiness ?? 0) / 100) {
-                        VStack(spacing: 0) {
-                            Text(f.readiness.map(String.init) ?? "–").font(.system(size: 30, weight: .light)).monospacedDigit()
-                            Text(f.staleDay ?? "Ready").font(.system(size: 11)).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: 112)
-                    VStack(alignment: .leading, spacing: 12) {
-                        Small(value: Int(f.steps.last?.value ?? 0).formatted(), label: f.staleDay.map { "Steps, \($0)" } ?? "Steps")
-                        Small(value: f.nights.first.map { String(format: "%.1f h", $0.hours) } ?? "–", label: "Last sleep")
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.top, 8)
-            } else { Quiet(error: desk.fitnessError) }
-        }
-    }
-}
-
-private struct Small: View {
-    let value: String, label: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(.system(size: 17, weight: .medium)).monospacedDigit().lineLimit(1)
-            Caption(label)
-        }
-    }
-}
-
-private struct HouseCard: View {
-    @EnvironmentObject private var notch: NotchModel
-    var body: some View {
-        Card(page: .house) {
-            if notch.lights.isEmpty { Quiet(error: notch.lightsError) } else {
-                let on = notch.lights.count { $0.on }
-                VStack(alignment: .leading, spacing: 14) {
-                    Spacer(minLength: 0)
-                    HStack(spacing: 12) {
-                        ForEach(notch.lights.prefix(4)) { light in
-                            Button { notch.toggle(light) } label: {
-                                Image(systemName: light.dimmable ? "lightbulb.fill" : "powerplug.fill").font(.system(size: 18))
-                                    .foregroundStyle(light.on ? Color(hex: 0x3A2A12) : .secondary)
-                                    .frame(width: 48, height: 48)
-                                    .background(Circle().fill(light.on ? AnyShapeStyle(light.glow) : AnyShapeStyle(.primary.opacity(0.08))))
-                                    .shadow(color: light.on ? light.glow.opacity(0.9) : .clear, radius: 12)
-                                    .contentShape(.circle)
-                            }
-                            .buttonStyle(.plain)
-                            .help("\(light.name): \(light.on ? "on" : "off")")
-                            .accessibilityLabel(light.name).accessibilityValue(light.on ? "On" : "Off")
-                        }
-                    }
-                    Text(on == 0 ? "Lights are off" : on == notch.lights.count ? "Every light is on" : "\(on) of \(notch.lights.count) on")
-                        .font(.system(size: 20, weight: .light))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(.easeOut(duration: 0.2), value: on)
-            }
-        }
-    }
-}
-
-private struct ProjectsCard: View {
-    @EnvironmentObject private var desk: DeskModel
-    var body: some View {
-        Card(page: .projects) {
-            if let all = desk.projects {
-                let active = all.filter { $0.thisMonth > 0 }
-                VStack(alignment: .leading, spacing: 0) {
-                    Spacer(minLength: 0)
-                    HStack(alignment: .top, spacing: 0) {
-                        ForEach(all.prefix(3)) { p in
-                            VStack(spacing: 9) {
-                                ProjectIcon(project: p, size: 56)
-                                Text(p.name).font(.system(size: 11.5, weight: .medium)).multilineTextAlignment(.center).lineLimit(2, reservesSpace: true)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Caption("\(active.count) active this month, \(active.reduce(0) { $0 + $1.thisMonth }) commits")
-                }
-            } else { Quiet(error: nil) }
-        }
-    }
-}
-
-private struct TodayCard: View {
-    @EnvironmentObject private var notch: NotchModel
-    var body: some View {
-        Card(page: .today) {
-            if !notch.calendarAccess {
-                Quiet(error: "Allow calendar access in System Settings.")
-            } else {
-                let next = notch.events.first { !$0.allDay && Calendar.current.isDateInToday($0.start) }
-                VStack(alignment: .leading, spacing: 6) {
-                    Spacer(minLength: 0)
-                    if let next {
-                        Hero(text: next.start.formatted(date: .omitted, time: .shortened), size: 34)
-                        HStack(spacing: 8) {
-                            Capsule().fill(next.color).frame(width: 4, height: 32)
-                            Text(next.title).font(.system(size: 13.5, weight: .medium)).lineLimit(2)
-                        }
-                    } else {
-                        Hero(text: Date().formatted(.dateTime.day()), size: 54)
-                        Caption(notch.events.first { $0.allDay && $0.start <= Date() }?.title ?? "Nothing left today")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-}
-
-private struct MusicCard: View {
-    @EnvironmentObject private var notch: NotchModel
-    var body: some View {
-        Card(page: .music) {
-            if let p = notch.playing {
-                HStack(alignment: .bottom, spacing: 14) {
-                    Artwork(url: p.image, size: 96, radius: 16).shadow(color: .black.opacity(0.25), radius: 10, y: 5)
-                    VStack(alignment: .leading, spacing: 3) {
-                        RoundButton(symbol: p.isPlaying ? "pause.fill" : "play.fill", label: p.isPlaying ? "Pause" : "Play", size: 36) { notch.control("toggle") }
-                        Spacer(minLength: 0)
-                        Text(p.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                        Caption(p.subtitle)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 110)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    Spacer(minLength: 0)
-                    if !notch.playlists.isEmpty {
-                        HStack(spacing: 9) {
-                            ForEach(notch.playlists.prefix(3)) { list in
-                                Artwork(url: list.image, size: 66, radius: 14).shadow(color: .black.opacity(0.16), radius: 6, y: 3)
-                            }
-                        }
-                    }
-                    Text(notch.spotifyStatus == "connected" ? "Nothing playing" : "Spotify is disconnected").font(.system(size: 20, weight: .light))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .task { await notch.loadPlaylists() }
-            }
-        }
-    }
-}
-
-private struct WatchCard: View {
-    @EnvironmentObject private var desk: DeskModel
-    var body: some View {
-        Card(page: .watch) {
-            if let titles = desk.titles, !titles.isEmpty {
-                let coming = titles.count { !$0.ready && $0.progress > 0 }
-                VStack(alignment: .leading, spacing: 0) {
-                    ZStack {
-                        ForEach(Array(titles.prefix(3).enumerated()).reversed(), id: \.element.id) { i, t in
-                            Poster(url: t.poster, width: 68).rotationEffect(.degrees(Double(i - 1) * 9), anchor: .bottom).offset(x: CGFloat(i - 1) * 48, y: i == 1 ? -12 : -6)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Caption(coming > 0 ? "\(coming) downloading" : "\(titles.count { $0.ready }) ready to watch")
-                }
-            } else { Quiet(error: desk.watchError ?? (desk.titles == nil ? nil : "No movies or shows yet.")) }
-        }
-    }
-}
-
-private struct ServersCard: View {
-    @EnvironmentObject private var desk: DeskModel
-    var body: some View {
-        Card(page: .servers) {
-            if let pis = desk.pis, let main = pis.first {
-                let services = pis.flatMap(\.services), down = services.filter { !$0.up }
-                ZStack(alignment: .topTrailing) {
-                    Glass.image(main.board).resizable().scaledToFit().frame(width: 132)
-                        .rotationEffect(.degrees(-8)).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Spacer(minLength: 0)
-                        HStack(spacing: 7) {
-                            Image(systemName: down.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(down.isEmpty ? Glass.good : Glass.warn)
-                            Text(down.isEmpty ? "All healthy" : down.count == 1 ? "\(down[0].name) is down" : "\(down.count) down").font(.system(size: 20, weight: .light)).lineLimit(1)
-                        }
-                        Caption("\(services.count) services, \(main.temperature.map { "\(Int($0))°C" } ?? "running")")
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else { Quiet(error: desk.piError) }
-        }
-    }
-}
-
 /// Hierarchical rather than multicolor: the system's white moon and clouds vanish against the snow.
 struct WeatherIcon: View {
     let weather: WeatherNow
@@ -422,7 +441,7 @@ struct WeatherIcon: View {
     }
 }
 
-/// Thin bars with no axis, for a card.
+/// Thin bars with no axis.
 struct Bars: View {
     let values: [Double]
     var highlight: Int?

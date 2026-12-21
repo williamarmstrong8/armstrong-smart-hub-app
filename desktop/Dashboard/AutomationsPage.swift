@@ -1,28 +1,5 @@
 import SwiftUI
 
-struct AutomationsCard: View {
-    @EnvironmentObject private var automations: AutomationsModel
-    var body: some View {
-        Card(page: .automations) {
-            if let all = automations.all {
-                VStack(alignment: .leading, spacing: 5) {
-                    Spacer(minLength: 0)
-                    if let next = automations.next, let at = next.next {
-                        Hero(text: at.formatted(date: .omitted, time: .shortened), size: 34)
-                        Text(next.name).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
-                    } else { Text(all.isEmpty ? "Put work on a schedule" : "Nothing coming up").font(.system(size: 20, weight: .light)) }
-                    HStack(spacing: 6) {
-                        let bad = automations.troubled
-                        if !automations.clockRunning || bad > 0 { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Glass.warn) }
-                        Caption(!automations.clockRunning ? "The Pi's clock isn't answering" : bad > 0 ? "\(bad) didn't run last time" : all.isEmpty ? "Reminders, Jarvis, Claude and your agents" : "\(all.count { !$0.paused }) on a schedule")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else { Quiet(error: automations.error) }
-        }
-    }
-}
-
 struct RunnerFace: View {
     let automation: Automation
     var size: CGFloat = 44

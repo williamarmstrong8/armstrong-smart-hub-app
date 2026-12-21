@@ -87,23 +87,30 @@ regression checks, and the on-device acceptance checklist.
 
 ## Mac app
 
-`desktop/` is a native SwiftUI dashboard for the Mac (macOS 26 or later) in Liquid Glass. Every part of the day is a
-card that opens into its own page: finance, agents, messages, fitness, house, projects, calendar, music, movies & TV
-and servers.
-The chat bar at the bottom (⌘K) sends to Jarvis, to Claude in a chosen project, or to the Builder, which queues an app
-change on the hub. ⌘1–⌘9 open the first nine cards, ⌘0 or Esc goes back. The notch lives in the same app.
+`desktop/` is a native SwiftUI app for the Mac (macOS 26 or later) in Liquid Glass. Home has your agents out in the
+open with one message bar under them: click an agent and tell it something. Below are your pins, and beside them the
+day: calendar, Claude sessions, fitness, projects and automations. Finance, house, messages, movies, music and servers
+are a strip of short facts along the bottom. Everything opens into its own page. ⌘K goes to the message bar, ⌘D speaks
+into it, ⌘1–⌘9 open the first nine pages, ⌘0 or Esc goes back. The notch lives in the same app.
+
+Pins are things to do and texts to get back to. Pin a text from home or from its conversation; it is marked answered
+once you reply, from any device. Drag a pin onto an agent (or use its arrow) and the message is written for you to
+check and send. Pins stay on this Mac, in `~/Library/Application Support/Armstrong Hub/pins.json`.
+
+Speaking uses Apple's on-device transcriber, so no audio leaves the Mac. It types into the bar and never sends by
+itself, and the microphone turns off after 20 seconds of silence.
 
 Hub data comes from the Pi. Finance reads through the finance tracker's own MCP server, projects come from the git
-repositories in the home folder and `~/Development`, and agents from the Claude sessions on this Mac. Habits, to-dos
-and food stay on the iPhone, so they are not shown here.
+repositories in the home folder and `~/Development`, and agents from the Claude sessions on this Mac. Habits, food
+and the iPhone's own to-dos stay on the iPhone, so they are not shown here.
 
 Messages reads this Mac's own iMessage and SMS history (`~/Library/Messages/chat.db`, read-only) and sends through the
 Messages app. It needs Full Disk Access to read, and asks once for Contacts and for control of Messages. Texts are
 never sent to the hub. `build.sh` signs with the developer certificate so these permissions
 survive a rebuild.
 
-The board on the Agents page is for agents you text. Pick them from your conversations, send a task from the chat bar
-(choose Board), and pass it from one agent to the next: the hand-off is drafted with what the others found, and
+The board on the Agents page is for agents you text. Pick them from your conversations, send a task from home
+(click the agent), and pass it from one agent to the next: the hand-off is drafted with what the others found, and
 nothing goes out until you send it. An agent works on one task at a time, since it has one text thread; the next one waits.
 The board keeps its agents and the messages it sent in `~/Library/Application Support/Armstrong Hub/board.json`.
 

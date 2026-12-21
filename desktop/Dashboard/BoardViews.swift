@@ -134,7 +134,7 @@ private struct BoardTile: View {
 }
 
 /// Adds an agent from the people and services you text one to one.
-private struct AgentPicker: View {
+struct AgentPicker: View {
     @EnvironmentObject private var board: BoardModel
     @EnvironmentObject private var messages: MessagesModel
     @State private var search = ""

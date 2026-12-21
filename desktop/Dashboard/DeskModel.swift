@@ -39,13 +39,26 @@ final class DeskModel: ObservableObject {
         messages.close()
         board.close()
         automations.close()
+        fromPin = false
+        if agent == .team { chatOpen = false }
         withAnimation(Glass.open) { self.page = page; project = nil }
         Task { await refresh(page) }
     }
 
+    /// The open conversation came from a pin, so going back means going home.
+    private var fromPin = false
+
+    func openText(_ pin: Pin) {
+        guard let c = messages.conversations?.first(where: { $0.id == pin.conversation }) else { return open(.messages) }
+        open(.messages)
+        fromPin = true
+        messages.show(c)
+    }
+
     func back() {
+        if dictation.on { return dictation.cancel() }
         withAnimation(Glass.open) {
-            if chatOpen { chatOpen = false } else if messages.open != nil { messages.close() } else if board.open != nil { board.close() } else if automations.draft != nil { automations.close() } else if project != nil { project = nil } else { page = nil }
+            if chatOpen { chatOpen = false } else if messages.open != nil { messages.close(); if fromPin { page = nil } } else if board.open != nil { board.close() } else if automations.draft != nil { automations.close() } else if project != nil { project = nil } else { page = nil }
         }
     }
 
@@ -73,6 +86,8 @@ final class DeskModel: ObservableObject {
     let notch: NotchModel
     let messages = MessagesModel()
     let board: BoardModel
+    let pins: PinsModel
+    let dictation = Dictation()
     let automations: AutomationsModel
     let muse = MuseModel()
     let instinct: TextAgentModel
@@ -83,7 +98,7 @@ final class DeskModel: ObservableObject {
     /// Set by the window: nothing is fetched while it's closed or fully covered.
     var visible = true { didSet { if visible != oldValue { messages.hidden = !visible; if visible { looked(); Task { await messages.refresh(force: true) } } } } }
 
-    init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages); instinct = TextAgentModel(agent: .instinct, messages: messages, board: board); automations = AutomationsModel(messages: messages, board: board) }
+    init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages); pins = PinsModel(messages: messages); instinct = TextAgentModel(agent: .instinct, messages: messages, board: board); automations = AutomationsModel(messages: messages, board: board) }
 
     func start() {
         muse.show = { [weak self] in self?.mirror(.muse, $0, $1, $2) }
@@ -96,7 +111,7 @@ final class DeskModel: ObservableObject {
         muse.news = { [weak self] in self?.notify(.muse, $0) }
         instinct.news = { [weak self] in self?.notify(.instinct, $0) }
         muse.start()
-        every(3) { await $0.messages.refresh(); await $0.board.refresh(); await $0.instinct.refresh() }
+        every(3) { await $0.messages.refresh(); $0.pins.refresh(); await $0.board.refresh(); await $0.instinct.refresh() }
         // Replies have to be noticed while the window is closed too.
         every(5, hidden: true) { await $0.messages.refresh(); await $0.instinct.refresh() }
         every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
@@ -247,7 +262,15 @@ final class DeskModel: ObservableObject {
 
     @Published var agent: Agent = .jarvis
     @Published var threads: [Agent: Thread] = [:]
-    @Published var draft = ""
+    @Published var draft = "" {
+        didSet {
+            if draft.isEmpty { handing = nil }
+            // Typing takes over from the microphone.
+            if dictation.on, draft != dictation.written { dictation.cancel() }
+        }
+    }
+    /// The pin the draft came from, marked as given once it's sent.
+    private var handing: Pin.ID?
     @Published var chatOpen = false
     /// Bumped to put the cursor in the chat field.
     @Published var focusChat = 0
@@ -284,7 +307,71 @@ final class DeskModel: ObservableObject {
         focusChat += 1
     }
 
+    // MARK: Agents in the open
+
+    /// One of the agents standing on the home screen: your own, or one you text from the board.
+    struct Spot: Identifiable, Equatable {
+        /// The agent's own key, or its number or email for one from the board.
+        let id: String
+        let name: String
+        let role: String
+        var own: Agent?
+    }
+    var spots: [Spot] {
+        // Instinct has its own chat, so it doesn't stand there twice.
+        Agent.own.map { Spot(id: $0.rawValue, name: $0.name, role: $0.role, own: $0) }
+            + board.agents.filter { $0.id != instinct.handle }.map { Spot(id: $0.id, name: $0.name, role: "Takes tasks by text") }
+    }
+    func spot(_ id: String) -> Spot? { spots.first { $0.id == id } }
+    var chosen: Spot? { agent == .team ? taskAgent.flatMap { spot($0.id) } : spot(agent.rawValue) }
+    /// Claude sessions that stopped for you in the last three days.
+    var waitingSessions: [AgentSession] { (sessions ?? []).filter { $0.state == .needsYou && $0.at > Date().addingTimeInterval(-3 * 86400) } }
+
+    func talk(to spot: Spot) {
+        if let own = spot.own { talk(to: own) } else { newTask(for: spot.id) }
+    }
+
+    func speak(to spot: Spot) {
+        talk(to: spot)
+        if !needsSetup(agent), !dictation.on { toggleSpeaking() }
+    }
+    /// The microphone writes into the message bar. Nothing goes out until you send it.
+    func toggleSpeaking() {
+        if dictation.on { Task { await dictation.finish() } } else { dictation.start(after: draft) { [weak self] in self?.draft = $0 } }
+    }
+
+    static func payload(_ pin: Pin) -> String { "armstrong-pin:\(pin.id.uuidString)" }
+    static func pinned(_ payload: String) -> Pin.ID? { payload.hasPrefix("armstrong-pin:") ? UUID(uuidString: String(payload.dropFirst(14))) : nil }
+
+    /// Writes the message to the agent for you to check and send.
+    func hand(_ pin: Pin, to spot: Spot) {
+        ask(pin.conversation == nil ? pin.text : "\(pin.name ?? "Someone") texted me: “\(pin.text)”\n\nHelp me write a reply.", spot)
+        handing = pin.id
+    }
+    func hand(dropped text: String, to spot: Spot) -> Bool {
+        if let id = Self.pinned(text) {
+            guard let pin = pins.all.first(where: { $0.id == id }) else { return false }
+            hand(pin, to: spot)
+        } else { ask(text, spot) }
+        return true
+    }
+    private func ask(_ text: String, _ spot: Spot) {
+        dictation.cancel()
+        talk(to: spot)
+        // Another pin's words make way; your own stay.
+        let typed = handing == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        draft = typed.isEmpty ? text : typed + "\n\n" + text
+    }
+
     func send() {
+        // The last words are still settling: send once they're in.
+        if dictation.on { Task { await dictation.finish(); send() }; return }
+        let pin = handing, to = chosen?.id, had = !draft.isEmpty
+        dispatch()
+        if had, draft.isEmpty, let pin, let to { pins.give(pin, to: to) }
+    }
+
+    private func dispatch() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !thread.busy || agent.takesMore else { return }
         let agent = agent
@@ -315,12 +402,22 @@ final class DeskModel: ObservableObject {
     func newTask(for agent: BoardAgent.ID) {
         boardAgent = agent
         talk(to: .team)
+        // At home, what it's already on opens under the bar.
+        if page == nil, !openTasks.isEmpty { withAnimation(Glass.open) { chatOpen = true } }
     }
+
+    /// The chosen text agent's unfinished tasks: the one it's on, then what waits for it.
+    var openTasks: [BoardTask] {
+        guard let id = taskAgent?.id else { return [] }
+        return board.tasks.filter { !$0.done && $0.steps.last?.agent == id }.sorted { ($0.steps.last?.state == .queued ? 1 : 0, $0.created) < ($1.steps.last?.state == .queued ? 1 : 0, $1.created) }
+    }
+    func openTask(_ id: UUID) { open(.agents); board.show(id) }
 
     private func sendToBoard(_ text: String) {
         // With nobody on the board yet, keep what was typed and go and add someone.
         if let agent = taskAgent { draft = ""; board.start(text, with: agent.id) }
-        if page != .agents { open(.agents) }
+        // At home its task shows under its name.
+        if taskAgent == nil || page != nil && page != .agents { open(.agents) } else if page == nil { withAnimation(Glass.open) { chatOpen = true } }
     }
 
     /// Whether the agent has to be connected, or its settings are open.
