@@ -34,6 +34,10 @@ struct NotchRoot: View {
                     OpenNotch(model: model, controller: controller)
                         .padding(.horizontal, model.topRadius)
                         .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .top)).animation(.easeOut(duration: 0.18)))
+                } else if let notice = model.peeking {
+                    NotchPeek(notice: notice, model: model)
+                        .padding(.horizontal, model.topRadius)
+                        .transition(.opacity.animation(.easeOut(duration: 0.18)))
                 } else {
                     ClosedNotch(model: model)
                         .padding(.horizontal, model.topRadius)
@@ -43,12 +47,13 @@ struct NotchRoot: View {
             .frame(width: model.size.width, height: model.size.height, alignment: .top)
             .background(Color.black)
             .clipShape(NotchShape(topRadius: model.topRadius, bottomRadius: model.bottomRadius))
-            .shadow(color: .black.opacity(model.isOpen ? 0.45 : 0), radius: 14, y: 6)
+            .shadow(color: .black.opacity(model.isOpen || model.peeking != nil ? 0.45 : 0), radius: 14, y: 6)
             Spacer(minLength: 0)
         }
         .frame(width: NotchController.canvas.width, height: NotchController.canvas.height, alignment: .top)
         .animation(NotchStyle.spring, value: model.isOpen)
         .animation(NotchStyle.spring, value: model.live)
+        .animation(NotchStyle.spring, value: model.peeking)
         .animation(NotchStyle.spring, value: model.tab)
         .preferredColorScheme(.dark)
     }
@@ -124,6 +129,14 @@ struct ClosedNotch: View {
                     .font(.system(size: h * 0.4, weight: .bold).monospacedDigit())
                     .foregroundStyle(NotchStyle.claude)
                     .frame(width: h + 14)
+            case .agent:
+                if let first = model.notices.first {
+                    Orb(agent: first.agent, size: h * 0.5).frame(width: h + 14)
+                    Spacer(minLength: model.notchSize.width)
+                    Text("\(model.notices.reduce(0) { $0 + $1.count })")
+                        .font(.system(size: h * 0.4, weight: .bold).monospacedDigit())
+                        .frame(width: h + 14)
+                }
             case .none:
                 Color.clear
             }
@@ -499,6 +512,7 @@ struct AgendaCard: View {
             }
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 5) {
+                    ForEach(model.notices) { n in NoticeRow(notice: n) { model.openAgent?(n.agent) } }
                     ForEach(model.claude.prefix(3)) { session in
                         ClaudeRow(session: session, now: model.now, open: model.openClaude) { model.dismiss(session) }
                     }
@@ -508,7 +522,7 @@ struct AgendaCard: View {
                     if !model.calendarAccess {
                         Button("Let the notch read your calendar", action: model.openCalendarPrivacy)
                             .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(NotchStyle.action)
-                    } else if model.events.isEmpty && model.timers.isEmpty && model.claude.isEmpty {
+                    } else if model.events.isEmpty && model.timers.isEmpty && model.claude.isEmpty && model.notices.isEmpty {
                         Text("Nothing else today.").font(.system(size: 12)).foregroundStyle(NotchStyle.secondary)
                     }
                     ForEach(model.events) { EventRow(event: $0, now: model.now) }

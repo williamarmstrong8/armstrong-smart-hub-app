@@ -36,6 +36,7 @@ struct RootView: View {
             }
             .padding(.bottom, 22).padding(.horizontal, Glass.gutter)
         }
+        .overlay(alignment: .topTrailing) { NoticeStack() }
         .coordinateSpace(.named("window"))
         .frame(minWidth: 720, minHeight: 620)
     }

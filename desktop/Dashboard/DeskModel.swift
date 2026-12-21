@@ -81,17 +81,24 @@ final class DeskModel: ObservableObject {
     private let store = EKEventStore()
     private var loops: [Task<Void, Never>] = []
     /// Set by the window: nothing is fetched while it's closed or fully covered.
-    var visible = true
+    var visible = true { didSet { if visible != oldValue { messages.hidden = !visible; if visible { looked(); Task { await messages.refresh(force: true) } } } } }
 
-    init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages); instinct = TextAgentModel(name: "Instinct", messages: messages, board: board); automations = AutomationsModel(messages: messages, board: board) }
+    init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages); instinct = TextAgentModel(agent: .instinct, messages: messages, board: board); automations = AutomationsModel(messages: messages, board: board) }
 
     func start() {
         muse.show = { [weak self] in self?.mirror(.muse, $0, $1, $2) }
         instinct.show = { [weak self] in self?.mirror(.instinct, $0, $1, $2) }
-        instinct.watching = { [weak self] in self.map { $0.chatOpen && $0.agent == .instinct && $0.visible } ?? false }
-        muse.watching = { [weak self] in self.map { $0.chatOpen && $0.agent == .muse && $0.visible } ?? false }
+        instinct.watching = { [weak self] in
+            guard let self else { return false }
+            return self.watching(.instinct) || (NSApp.isActive && self.visible && self.page == .messages && self.messages.open.map { $0.id == self.instinct.handle } == true)
+        }
+        muse.watching = { [weak self] in self?.watching(.muse) ?? false }
+        muse.news = { [weak self] in self?.notify(.muse, $0) }
+        instinct.news = { [weak self] in self?.notify(.instinct, $0) }
         muse.start()
         every(3) { await $0.messages.refresh(); await $0.board.refresh(); await $0.instinct.refresh() }
+        // Replies have to be noticed while the window is closed too.
+        every(5, hidden: true) { await $0.messages.refresh(); await $0.instinct.refresh() }
         every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
         every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
         every(10) { await $0.automations.refresh() }
@@ -101,11 +108,11 @@ final class DeskModel: ObservableObject {
         every(900) { await $0.loadFinances() }
     }
 
-    private func every(_ seconds: Double, _ work: @escaping @MainActor (DeskModel) async -> Void) {
+    private func every(_ seconds: Double, hidden: Bool = false, _ work: @escaping @MainActor (DeskModel) async -> Void) {
         loops.append(Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                if self.visible { await work(self) }
+                if self.visible != hidden { await work(self) }
                 try? await Task.sleep(for: .seconds(seconds))
             }
         })
@@ -321,8 +328,32 @@ final class DeskModel: ObservableObject {
 
     /// You've seen the open conversation.
     func looked() {
+        guard chatOpen else { return }
         if agent == .muse { muse.seen() } else if agent == .instinct { instinct.seen() }
     }
+
+    // MARK: Notifications
+
+    @Published private(set) var notices: [AgentNotice] = []
+
+    /// The chat is open in a window you're actually using.
+    private func watching(_ a: Agent) -> Bool { chatOpen && agent == a && visible && NSApp.isActive }
+
+    private func notify(_ a: Agent, _ notice: AgentNotice?) {
+        let old = notices.first { $0.agent == a }
+        guard notice != old else { return }
+        withAnimation(Glass.open) { notices = (notices.filter { $0.agent != a } + (notice.map { [$0] } ?? [])).sorted { $0.at > $1.at } }
+        notch.notices = notices
+        let count = notices.reduce(0) { $0 + $1.count }
+        NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
+        if let notice, notice.count > old?.count ?? 0 || notice.at > old?.at ?? .distantPast {
+            // The window shows its own when it's in front of you.
+            if !(visible && NSApp.isActive) { notch.peek(notice) }
+        } else if notch.peeking?.agent == a { notch.endPeek() }
+    }
+
+    /// Puts a notification away without opening the chat.
+    func dismiss(_ a: Agent) { if a == .muse { muse.seen() } else if a == .instinct { instinct.seen() } }
 
     private func sendAway(_ text: String) {
         // Until it's connected, keep what was typed.

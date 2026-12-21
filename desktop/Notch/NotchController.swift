@@ -108,6 +108,8 @@ final class NotchController {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
             }
         } else {
+            // A reply hanging out of the notch is for clicking, not for opening the notch over.
+            if model.peeking != nil { openWork?.cancel(); openWork = nil; return }
             // A little slack below and beside the notch, as the pointer flicks up to it.
             if shapeRect(padding: 6).contains(p) {
                 guard openWork == nil else { return }

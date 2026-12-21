@@ -16,14 +16,17 @@ final class TextAgentModel: ObservableObject {
     }
     private struct Sending { let line: ChatLine; let after: Int64; let at = Date(); var error: String? }
 
-    let name: String
-    @Published private(set) var unread = false
+    let agent: DeskModel.Agent
+    var name: String { agent.name }
+    var unread: Bool { !fresh.isEmpty }
     /// Shows the list of conversations to pick from.
     @Published var choosing = false
     @Published private var saved = Saved()
 
     var show: (([ChatLine], Bool, String?) -> Void)?
     var watching: () -> Bool = { false }
+    /// What to notify about, nil when there's nothing new.
+    var news: ((AgentNotice?) -> Void)?
 
     private let messages: MessagesModel
     private let board: BoardModel
@@ -34,11 +37,11 @@ final class TextAgentModel: ObservableObject {
     private var problems: [Int64: ChatLine] = [:]
     private var newest: Int64 = 0
 
-    init(name: String, messages: MessagesModel, board: BoardModel) {
-        self.name = name
+    init(agent: DeskModel.Agent, messages: MessagesModel, board: BoardModel) {
+        self.agent = agent
         self.messages = messages
         self.board = board
-        let file = "\(name.lowercased())-chat.json"
+        let file = "\(agent.rawValue)-chat.json"
         self.file = messages.testFile.map { URL(fileURLWithPath: "\($0).\(file)") } ?? URL.applicationSupportDirectory.appending(path: "Armstrong Hub/\(file)")
         if let data = try? Data(contentsOf: self.file), let s = try? JSONDecoder().decode(Saved.self, from: data) { saved = s }
     }
@@ -96,18 +99,28 @@ final class TextAgentModel: ObservableObject {
     private func clear() {
         bubbles = []; outgoing = []; lines = [:]; problems = [:]; newest = 0
         saved.after = nil
-        unread = false
         save()
     }
 
     func seen() {
-        unread = false
-        if saved.seen < newest { saved.seen = newest; save() }
+        if saved.seen < newest { saved.seen = newest; save(); tell() }
+    }
+
+    /// What it has said since you last looked, or since you last wrote to it from anywhere.
+    private var fresh: [Bubble] {
+        let answered = bubbles.last { $0.mine && !$0.failed }?.id ?? 0
+        return bubbles.filter { $0.id > max(saved.seen, answered) && (!$0.mine || $0.failed) }
+    }
+    private func tell() {
+        let new = fresh
+        news?(new.last.map { b in AgentNotice(agent: agent, text: b.mine ? "Your text wasn't delivered." : lines[b.id]?.text ?? b.text, count: new.count, at: b.at, failed: b.mine) })
     }
 
     // MARK: Showing
 
     func refresh() async {
+        // Listening starts as soon as its conversation is known, not at your first message here.
+        if saved.after == nil, outgoing.isEmpty, messages.problem == nil, handle != nil, let mark = try? await messages.newest(), saved.after == nil { saved.after = mark; save() }
         guard let handle, let after = saved.after, let found = try? await messages.bubbles(with: handle, after: after, until: nil), saved.after == after else { return }
         bubbles = found
         newest = found.map(\.id).max() ?? 0
@@ -124,7 +137,7 @@ final class TextAgentModel: ObservableObject {
         for i in outgoing.indices where outgoing[i].error == nil && Date().timeIntervalSince(outgoing[i].at) > 60 {
             outgoing[i].error = "This hasn't shown up in Messages, so it may not have gone out. Check there before you send it again."
         }
-        if watching() { seen() } else if found.contains(where: { !$0.mine && $0.id > saved.seen }) { unread = true }
+        if watching() { seen() }
         publish()
     }
 
@@ -145,6 +158,7 @@ final class TextAgentModel: ObservableObject {
         let asked = last.map { $0.mine && !$0.failed && $0.reactions.isEmpty && $0.id > saved.stopped && Date().timeIntervalSince($0.at) < 1800 } ?? false
         let long = last.map { Date().timeIntervalSince($0.at) > 120 } ?? false
         show?(out, sending || asked, sending ? "Sending…" : asked ? (long ? "Still waiting. You can leave, the answer will be here." : "\(name) is on it…") : nil)
+        tell()
     }
     private func problem(_ id: Int64, _ text: String) -> ChatLine {
         if let p = problems[id], p.text == text { return p }

@@ -43,6 +43,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         NSApp.mainMenu = makeMenu()
         NSApp.activate()
+        // Clicking a reply in the notch brings the window up on that chat.
+        notch.model.openAgent = { [weak self] agent in
+            guard let self else { return }
+            self.notch.model.endPeek()
+            self.notch.close()
+            self.showWindow(nil)
+            NSApp.activate()
+            self.desk.talk(to: agent)
+        }
         desk.start()
         // Only the installed app does the hub's work: a copy being checked must never take a real job.
         if !args.contains("--no-notch") { desk.automations.startWorker() }
@@ -57,6 +66,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // Runs jobs from a hub on this Mac only, with made-up messages.
         if args.contains("--work"), args.contains("--messages-db"), HubClient.shared.baseURL.host() == "127.0.0.1" { desk.automations.startWorker() }
         if let i = args.firstIndex(of: "--talk"), i + 1 < args.count, let agent = DeskModel.Agent(rawValue: args[i + 1]) { desk.talk(to: agent) }
+        // `--notice open|dismiss` does what a click on the first notification does.
+        if let i = args.firstIndex(of: "--notice"), i + 1 < args.count {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                guard let n = self.desk.notices.first else { return }
+                if args[i + 1] == "open" { self.desk.talk(to: n.agent) } else { self.desk.dismiss(n.agent) }
+            }
+        }
+        // `--notch-image <file>` draws the notch into pictures instead of over the installed one's.
+        if let i = args.firstIndex(of: "--notch-image"), i + 1 < args.count {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 9) {
+                let m = self.notch.model, host = NSHostingView(rootView: NotchRoot(model: m, controller: self.notch))
+                let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -9000, y: -9000), size: NotchController.canvas), styleMask: .borderless, backing: .buffered, defer: false)
+                w.contentView = host
+                w.orderBack(nil)
+                func shoot(_ n: Int) {
+                    guard let r = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+                    host.cacheDisplay(in: host.bounds, to: r)
+                    try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(args[i + 1])\(n).png"))
+                }
+                if let n = m.notices.first { m.peek(n) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { shoot(1); m.endPeek() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { shoot(2); m.isOpen = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { shoot(3) }
+            }
+        }
         if args.contains("--new-automation") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.desk.automations.edit(args.contains("--first") ? self.desk.automations.all?.first : nil) } }
         // `--first-task` opens the task that changed hands most and drafts a hand-off (only with a test database).
         if args.contains("--first-task") {
@@ -80,6 +114,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         #endif
     }
+
+    /// The chat you left open is in front of you again.
+    func applicationDidBecomeActive(_ notification: Notification) { if desk?.visible == true { desk.looked() } }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 

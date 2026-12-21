@@ -7,7 +7,7 @@ import SwiftUI
 
 @MainActor
 final class MuseModel: ObservableObject {
-    struct Line: Codable, Equatable { var mine: Bool; var text: String; var failed = false }
+    struct Line: Codable, Equatable { var mine: Bool; var text: String; var failed = false; var at: Date? = Date() }
     /// The one conversation that's open: an email thread.
     private struct Chat: Codable {
         var subject: String
@@ -18,6 +18,8 @@ final class MuseModel: ObservableObject {
         var validity: UInt32
         var uid: UInt32
         var waiting: Date?
+        /// How many of the last lines you haven't looked at.
+        var fresh: Int?
     }
     struct Setup: Codable, Equatable { var account = ""; var agent = "" }
 
@@ -28,11 +30,13 @@ final class MuseModel: ObservableObject {
     /// Shows the address and password fields over the conversation.
     @Published var editing = false
     /// A reply came in that you haven't looked at.
-    @Published private(set) var unread = false
+    var unread: Bool { (chat?.fresh ?? 0) > 0 }
 
     /// Shows the conversation: its lines, whether it's waiting, and what to say meanwhile.
     var show: (([ChatLine], Bool, String?) -> Void)?
     var watching: () -> Bool = { false }
+    /// What to notify about, nil when there's nothing new.
+    var news: ((AgentNotice?) -> Void)?
 
     private var chat: Chat?
     private var shown: [ChatLine] = []
@@ -137,6 +141,7 @@ final class MuseModel: ObservableObject {
     func send(_ text: String) {
         guard let password, let reader, !sending else { return }
         sending = true
+        chat?.fresh = nil
         let mine = (chat?.lines.count ?? 0)
         let first = text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(70)) } ?? "Hello"
         if chat == nil { chat = Chat(subject: first, validity: 0, uid: 0) }
@@ -173,14 +178,20 @@ final class MuseModel: ObservableObject {
             } catch {
                 guard chat?.started == started, chat!.lines.count > mine else { return }
                 chat?.lines.append(Line(mine: false, text: error.localizedDescription, failed: true))
+                arrived()
             }
         }
     }
 
     /// Stops the spinner. Muse may still be working, and a late answer still shows up.
     func stopWaiting() { chat?.waiting = nil; saveChat(); publish() }
-    func newChat() { chat = nil; shown = []; unread = false; saveChat(); publish() }
-    func seen() { if unread { unread = false } }
+    func newChat() { chat = nil; shown = []; saveChat(); publish() }
+    func seen() { if unread { chat?.fresh = nil; saveChat(); tell() } }
+    private func arrived() { if !watching() { let n = chat?.fresh ?? 0; chat?.fresh = n + 1 } }
+    private func tell() {
+        let lines = (chat?.lines ?? []).suffix(chat?.fresh ?? 0).filter { !$0.mine }
+        news?(lines.last.map { AgentNotice(agent: .muse, text: $0.text, count: lines.count, at: $0.at ?? Date(), failed: $0.failed) })
+    }
 
     private func look() async {
         guard let reader, let c = chat, !c.ids.isEmpty else { return }
@@ -210,6 +221,7 @@ final class MuseModel: ObservableObject {
             // Only a bounce of something said here.
             guard let last = c.ids.last(where: { raw.firstRange(of: Data($0.utf8)) != nil }), !last.isEmpty else { return }
             chat?.lines.append(Line(mine: false, text: "The email couldn't be delivered. Check Muse's address in Email settings.", failed: true))
+            arrived()
             chat?.waiting = nil
             return
         }
@@ -222,7 +234,7 @@ final class MuseModel: ObservableObject {
         let text = [m.text, files].filter { !$0.isEmpty }.joined(separator: "\n\n")
         chat?.lines.append(Line(mine: false, text: text.isEmpty ? "(An empty email)" : text))
         chat?.waiting = nil
-        if !watching() { unread = true }
+        arrived()
     }
 
     private func publish() {
@@ -237,6 +249,7 @@ final class MuseModel: ObservableObject {
             activity = trouble ?? (sending ? "Sending…" : long ? "Still waiting. You can leave, the answer will be here." : "Muse is on it…")
         }
         show?(shown, busy, activity)
+        tell()
     }
 
     // MARK: Saving

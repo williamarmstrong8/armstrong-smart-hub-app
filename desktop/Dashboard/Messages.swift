@@ -349,6 +349,8 @@ final class MessagesModel: ObservableObject {
     private var limit = 120
     private var photos: [String: NSImage] = [:]
     private var askedNames = false
+    /// Nothing counts as looked at while the window is out of sight.
+    var hidden = false
 
     init() {
         #if DEBUG
@@ -419,7 +421,7 @@ final class MessagesModel: ObservableObject {
     func close() { open = nil; bubbles = nil }
 
     private func markSeen(_ c: Conversation) {
-        guard c.last > seen[c.id] ?? 0 else { return }
+        guard !hidden, c.last > seen[c.id] ?? 0 else { return }
         seen[c.id] = c.last
         if !test { UserDefaults.standard.set(seen, forKey: "desk.messagesSeen") }
     }

@@ -30,13 +30,14 @@ final class NotchModel: ObservableObject {
         }
     }
     /// The outward curve where the notch meets the top edge, and the rounding at its bottom.
-    var topRadius: CGFloat { isOpen ? 18 : 6 }
-    var bottomRadius: CGFloat { isOpen ? 26 : 12 }
+    var topRadius: CGFloat { isOpen ? 18 : peeking != nil ? 12 : 6 }
+    var bottomRadius: CGFloat { isOpen ? 26 : peeking != nil ? 24 : 12 }
 
     /// What the notch shows while closed, beside the camera.
-    enum Live: Equatable { case none, music, timer, claude }
+    enum Live: Equatable { case none, music, timer, claude, agent }
     var live: Live {
         if let next = nextTimer, next.at.timeIntervalSinceNow < 3600, next.at.timeIntervalSinceNow > -60 { return .timer }
+        if !notices.isEmpty { return .agent }
         // A session that needs you right now beats the music; a finished one only shows as a dot beside it.
         if claude.contains(where: { $0.state == .needsYou }) { return .claude }
         if playing?.isPlaying == true { return .music }
@@ -47,9 +48,29 @@ final class NotchModel: ObservableObject {
     /// The black shape's size, flares included.
     var size: CGSize {
         if isOpen { return openSize }
+        if peeking != nil { return CGSize(width: max(420, notchSize.width + 200), height: notchSize.height + 72) }
         let wing: CGFloat = live == .none ? 0 : notchSize.height + 14
         return CGSize(width: notchSize.width + 2 * topRadius + 2 * wing, height: notchSize.height)
     }
+
+    // MARK: Replies from agents
+
+    @Published var notices: [AgentNotice] = []
+    /// The one hanging out of the notch right now.
+    @Published private(set) var peeking: AgentNotice?
+    var openAgent: ((DeskModel.Agent) -> Void)?
+    private var peekEnd: Task<Void, Never>?
+
+    func peek(_ notice: AgentNotice) {
+        peeking = notice
+        peekEnd?.cancel()
+        // Long enough to read; after that the notch keeps a count.
+        peekEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { self?.peeking = nil }
+        }
+    }
+    func endPeek() { peekEnd?.cancel(); peeking = nil }
 
     // MARK: Hub state
 
