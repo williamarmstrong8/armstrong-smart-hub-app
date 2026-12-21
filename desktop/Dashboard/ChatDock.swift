@@ -4,13 +4,14 @@ import SwiftUI
 struct ChatDock: View {
     @EnvironmentObject private var desk: DeskModel
     @EnvironmentObject private var muse: MuseModel
+    @EnvironmentObject private var instinct: TextAgentModel
     @FocusState private var typing: Bool
 
     var body: some View {
         GlassEffectContainer(spacing: 12) {
             VStack(spacing: 12) {
-                if desk.chatOpen, desk.agent == .muse, !muse.connected || muse.editing {
-                    MuseSetup().transition(.scale(scale: 0.94, anchor: .bottom).combined(with: .opacity))
+                if desk.chatOpen, desk.needsSetup(desk.agent) {
+                    Group { if desk.agent == .muse { MuseSetup() } else { TextAgentSetup(agent: instinct) } }.transition(.scale(scale: 0.94, anchor: .bottom).combined(with: .opacity))
                 } else if desk.chatOpen, !desk.thread.lines.isEmpty {
                     AgentConversation().transition(.scale(scale: 0.94, anchor: .bottom).combined(with: .opacity))
                 }
@@ -19,7 +20,7 @@ struct ChatDock: View {
         }
         .frame(maxWidth: 740)
         .onChange(of: desk.focusChat) { typing = true }
-        .onChange(of: desk.chatOpen) { if desk.chatOpen, desk.agent == .muse { muse.seen() } }
+        .onChange(of: desk.chatOpen) { if desk.chatOpen { desk.looked() } }
         .onChange(of: typing) { if typing, !desk.thread.lines.isEmpty { withAnimation(Glass.open) { desk.chatOpen = true } } }
     }
 
@@ -48,8 +49,7 @@ struct ChatDock: View {
             target
 
             let ready = !desk.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            // Email doesn't take turns: you can add something while Muse is still working.
-            let stops = desk.thread.busy && !(desk.agent == .muse && ready)
+            let stops = desk.thread.busy && !(desk.agent.takesMore && ready)
             Button { stops ? desk.stop() : desk.send() } label: {
                 Image(systemName: stops ? "stop.fill" : "arrow.up").font(.system(size: 14, weight: .bold))
                     .foregroundStyle(ready || desk.thread.busy ? .white : .secondary)
@@ -70,6 +70,7 @@ struct ChatDock: View {
         case .jarvis: "Lights, music, timers, anything…"
         case .claude: "Ask about or change this project…"
         case .muse: "Ask Muse anything…"
+        case .instinct: "Ask Instinct anything…"
         case .builder: "Describe a change to your app…"
         case .team: desk.taskAgent.map { "Give \($0.name) a task…" } ?? "Add an agent to the board first…"
         }
@@ -78,7 +79,7 @@ struct ChatDock: View {
     /// Where the message goes: a project for Claude, an app for the builder.
     @ViewBuilder private var target: some View {
         switch desk.agent {
-        case .jarvis, .muse: EmptyView()
+        case .jarvis, .muse, .instinct: EmptyView()
         case .claude:
             Picker("Project", selection: Binding(get: { desk.target?.id }, set: { desk.claudeProject = $0 })) {
                 ForEach(desk.projects ?? []) { Text($0.name).tag(Optional($0.id)) }
@@ -112,6 +113,7 @@ private struct AgentConversation: View {
                     Button("Continue in Claude") { desk.openInClaude(session) }
                 }
                 if desk.agent == .muse { Button("Email settings") { withAnimation(Glass.open) { desk.muse.editing = true } } }
+                if desk.agent == .instinct { Button("Change conversation") { withAnimation(Glass.open) { desk.instinct.choosing = true } } }
                 Button("New chat") { withAnimation(Glass.open) { desk.newChat(); desk.chatOpen = false } }
                 Button { withAnimation(Glass.open) { desk.chatOpen = false } } label: { Image(systemName: "chevron.down").padding(4).contentShape(.rect) }
                     .accessibilityLabel("Hide the conversation")
@@ -144,10 +146,15 @@ private struct AgentConversation: View {
             }
             .defaultScrollAnchor(.bottom)
             .frame(maxHeight: 380)
-            .fixedSize(horizontal: false, vertical: desk.thread.lines.count < 3 && (desk.thread.lines.last?.text.count ?? 0) < 700)
+            .fixedSize(horizontal: false, vertical: rows < 14)
         }
         .glassEffect(.regular, in: .rect(cornerRadius: Glass.radius))
         .shadow(color: .black.opacity(0.14), radius: 26, y: 12)
+    }
+
+    /// Roughly how many rows of text there are: a short conversation hugs its words, a long one scrolls.
+    private var rows: Int {
+        desk.thread.lines.reduce(0) { n, l in n + 1 + l.text.components(separatedBy: "\n").reduce(0) { $0 + 1 + $1.count / 85 } }
     }
 
     /// Bold, italics, code and links, with the line breaks kept.

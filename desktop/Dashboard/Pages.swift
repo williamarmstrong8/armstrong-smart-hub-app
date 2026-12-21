@@ -212,20 +212,21 @@ private struct AccountTile: View {
 private struct AgentsPage: View {
     @EnvironmentObject private var desk: DeskModel
     @EnvironmentObject private var muse: MuseModel
+    @EnvironmentObject private var instinct: TextAgentModel
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            HStack(spacing: Glass.gap) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: Glass.gap)], spacing: Glass.gap) {
                 ForEach(DeskModel.Agent.own) { a in
                     Button { desk.talk(to: a) } label: {
-                        HStack(spacing: 18) {
-                            Orb(agent: a, working: busy(a), size: 64)
+                        HStack(spacing: 14) {
+                            Orb(agent: a, working: busy(a), size: 56)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(a.name).font(.system(size: 22, weight: .light))
                                 Caption(status(a))
                             }
                             Spacer(minLength: 0)
                         }
-                        .padding(22).contentShape(.rect(cornerRadius: Glass.radius))
+                        .padding(18).contentShape(.rect(cornerRadius: Glass.radius))
                         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Glass.radius))
                     }
                     .buttonStyle(.plain).help("Message \(a.name)")
@@ -282,7 +283,8 @@ private struct AgentsPage: View {
 
     private func status(_ a: DeskModel.Agent) -> String {
         if a == .muse, !muse.connected { return "Not connected" }
-        if a == .muse, muse.unread { return "New reply" }
+        if a == .instinct, !instinct.connected { return "Not connected" }
+        if a == .muse && muse.unread || a == .instinct && instinct.unread { return "New reply" }
         if busy(a) { return "Working" }
         return a == .builder && !desk.builderOnline ? "Offline" : a.role
     }

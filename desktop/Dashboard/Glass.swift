@@ -189,6 +189,7 @@ struct Orb: View {
         case .jarvis: [Color(hex: 0x5AA9E6), Color(hex: 0xBFE3F7), Color(hex: 0x2F6FB0), Color(hex: 0x5AA9E6)]
         case .claude: [Color(hex: 0xD97757), Color(hex: 0xF6CDB6), Color(hex: 0xB4522F), Color(hex: 0xD97757)]
         case .muse: [Color(hex: 0xA58BD6), Color(hex: 0xE6DBF7), Color(hex: 0x6B4FA3), Color(hex: 0xA58BD6)]
+        case .instinct: [Color(hex: 0xE0A93B), Color(hex: 0xF8E6B8), Color(hex: 0xA87415), Color(hex: 0xE0A93B)]
         case .team: [Color(hex: 0x6F9E8B), Color(hex: 0xD3E6DC), Color(hex: 0x3F6B5A), Color(hex: 0x6F9E8B)]
         case .builder: [Color(hex: 0x6E7F8D), Color(hex: 0xD5DEE5), Color(hex: 0x3F4E5B), Color(hex: 0x6E7F8D)]
         }

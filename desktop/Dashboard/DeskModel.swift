@@ -75,6 +75,7 @@ final class DeskModel: ObservableObject {
     let board: BoardModel
     let automations: AutomationsModel
     let muse = MuseModel()
+    let instinct: TextAgentModel
     private let hub = HubClient.shared
     private let reader = SessionReader()
     private let store = EKEventStore()
@@ -82,22 +83,15 @@ final class DeskModel: ObservableObject {
     /// Set by the window: nothing is fetched while it's closed or fully covered.
     var visible = true
 
-    init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages); automations = AutomationsModel(messages: messages, board: board) }
+    init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages); instinct = TextAgentModel(name: "Instinct", messages: messages, board: board); automations = AutomationsModel(messages: messages, board: board) }
 
     func start() {
-        muse.show = { [weak self] lines, busy, activity in
-            guard let self else { return }
-            var t = self.threads[.muse] ?? Thread()
-            t.lines = lines
-            // The spinner sits in a reply that hasn't come yet.
-            if busy { t.lines.append(self.museWait) }
-            t.busy = busy
-            t.activity = activity
-            if t.lines != self.threads[.muse]?.lines || t.busy != self.threads[.muse]?.busy || t.activity != self.threads[.muse]?.activity { self.threads[.muse] = t }
-        }
+        muse.show = { [weak self] in self?.mirror(.muse, $0, $1, $2) }
+        instinct.show = { [weak self] in self?.mirror(.instinct, $0, $1, $2) }
+        instinct.watching = { [weak self] in self.map { $0.chatOpen && $0.agent == .instinct && $0.visible } ?? false }
         muse.watching = { [weak self] in self.map { $0.chatOpen && $0.agent == .muse && $0.visible } ?? false }
         muse.start()
-        every(3) { await $0.messages.refresh(); await $0.board.refresh() }
+        every(3) { await $0.messages.refresh(); await $0.board.refresh(); await $0.instinct.refresh() }
         every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
         every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
         every(10) { await $0.automations.refresh() }
@@ -217,16 +211,19 @@ final class DeskModel: ObservableObject {
     // MARK: Quick chat
 
     enum Agent: String, CaseIterable, Identifiable {
-        case jarvis, claude, muse, builder, team
-        /// The ones the dashboard runs itself; the board belongs to the agents you text.
-        static let own: [Agent] = [.jarvis, .claude, .muse, .builder]
+        case jarvis, claude, muse, instinct, builder, team
+        /// The ones you chat with; the board is for tasks that pass between the agents you text.
+        static let own: [Agent] = [.jarvis, .claude, .muse, .instinct, .builder]
         var id: String { rawValue }
+        /// These answer in their own time, so you can add something while they work.
+        var takesMore: Bool { self == .muse || self == .instinct }
         var name: String { self == .team ? "Board" : rawValue.capitalized }
         var role: String {
             switch self {
             case .jarvis: "Runs the house"
             case .claude: "Works in your projects"
             case .muse: "Answers by email"
+            case .instinct: "Answers by text"
             case .builder: "Changes your apps"
             case .team: "Tasks for the agents you text"
             }
@@ -253,7 +250,19 @@ final class DeskModel: ObservableObject {
 
     static let builderApps = [("hub", "Hub app"), ("tv", "TV app")]
     private var running: [Agent: () -> Void] = [:]
-    private let museWait = ChatLine(role: .jarvis, text: "")
+    private let waitLines: [Agent: ChatLine] = [.muse: ChatLine(role: .jarvis, text: ""), .instinct: ChatLine(role: .jarvis, text: "")]
+
+    /// Shows a conversation that lives somewhere else: Muse's in your email, Instinct's in Messages.
+    private func mirror(_ agent: Agent, _ lines: [ChatLine], _ busy: Bool, _ activity: String?) {
+        var t = Thread()
+        t.lines = lines
+        // The spinner sits in a reply that hasn't come yet.
+        if busy, let wait = waitLines[agent] { t.lines.append(wait) }
+        t.busy = busy
+        t.activity = activity
+        let old = threads[agent]
+        if t.lines != old?.lines || t.busy != old?.busy || t.activity != old?.activity { threads[agent] = t }
+    }
 
     var thread: Thread { threads[agent] ?? Thread() }
     var target: Project? { projects?.first { $0.id == claudeProject } ?? projects?.first }
@@ -263,16 +272,16 @@ final class DeskModel: ObservableObject {
         // An open conversation has the bar to itself; the agents get it back.
         withAnimation(Glass.open) { messages.close(); board.close() }
         if let project { claudeProject = project.id }
-        withAnimation(Glass.open) { chatOpen = !(threads[agent]?.lines.isEmpty ?? true) || (agent == .muse && !muse.connected) }
-        if agent == .muse { muse.seen() }
+        withAnimation(Glass.open) { chatOpen = !(threads[agent]?.lines.isEmpty ?? true) || needsSetup(agent) }
+        looked()
         focusChat += 1
     }
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !thread.busy || agent == .muse else { return }
+        guard !text.isEmpty, !thread.busy || agent.takesMore else { return }
         let agent = agent
-        if agent == .muse { return sendToMuse(text) }
+        if agent.takesMore { return sendAway(text) }
         if agent == .team { return sendToBoard(text) }
         if agent == .builder, text.count < 8 { NSSound.beep(); return }
         draft = ""
@@ -288,7 +297,7 @@ final class DeskModel: ObservableObject {
         case .jarvis: askJarvis(Array(history.suffix(16)), reply.id)
         case .claude: askClaude(text, reply.id)
         case .builder: askBuilder(text, reply.id)
-        case .muse, .team: break
+        case .muse, .instinct, .team: break
         }
     }
 
@@ -307,24 +316,34 @@ final class DeskModel: ObservableObject {
         if page != .agents { open(.agents) }
     }
 
-    private func sendToMuse(_ text: String) {
+    /// Whether the agent has to be connected, or its settings are open.
+    func needsSetup(_ a: Agent) -> Bool { a == .muse ? !muse.connected || muse.editing : a == .instinct && (!instinct.connected || instinct.choosing) }
+
+    /// You've seen the open conversation.
+    func looked() {
+        if agent == .muse { muse.seen() } else if agent == .instinct { instinct.seen() }
+    }
+
+    private func sendAway(_ text: String) {
         // Until it's connected, keep what was typed.
-        if muse.connected, !muse.editing {
-            guard threads[.muse]?.activity != "Sending…" else { return }
+        if !needsSetup(agent) {
+            guard thread.activity != "Sending…" else { return }
             draft = ""
-            muse.send(text)
+            if agent == .muse { muse.send(text) } else { instinct.send(text) }
         }
         withAnimation(Glass.open) { chatOpen = true }
     }
 
     func stop() {
         if agent == .muse { return muse.stopWaiting() }
+        if agent == .instinct { return instinct.stopWaiting() }
         running[agent]?()
         finish(agent, fallback: "Stopped.")
     }
 
     func newChat() {
         if agent == .muse { return muse.newChat() }
+        if agent == .instinct { return instinct.newChat() }
         if thread.busy { stop() }
         threads[agent] = nil
     }

@@ -181,7 +181,7 @@ private struct AgentsCard: View {
         case .jarvis: desk.threads[.jarvis]?.busy == true
         case .claude: working > 0 || desk.threads[.claude]?.busy == true
         case .builder: desk.jobs.contains { $0.status == "running" }
-        case .muse: desk.threads[.muse]?.busy == true
+        case .muse, .instinct: desk.threads[agent]?.busy == true
         case .team: false
         }
     }

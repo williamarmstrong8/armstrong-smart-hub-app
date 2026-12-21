@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 720, height: 620)
         window.delegate = self
-        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages).environmentObject(desk.board).environmentObject(desk.automations).environmentObject(desk.muse))
+        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages).environmentObject(desk.board).environmentObject(desk.automations).environmentObject(desk.muse).environmentObject(desk.instinct))
         host.sizingOptions = []
         window.contentView = host
         applyLook()
