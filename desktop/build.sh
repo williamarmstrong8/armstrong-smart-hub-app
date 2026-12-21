@@ -7,24 +7,27 @@ set -euo pipefail
 here=${0:A:h}
 out=$here/build
 app="$out/Armstrong Hub.app"
-hub=https://armstrong-smart-hub.vercel.app
+art="$here/../Armstrong-Smart-Hub-App/Assets.xcassets"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-swiftc -O -parse-as-library -target arm64-apple-macos14.0 \
-  -framework AppKit -framework WebKit -framework SwiftUI -framework EventKit -framework Carbon \
-  "$here/ArmstrongHub.swift" "$here"/Notch/*.swift -o "$app/Contents/MacOS/ArmstrongHub"
+swiftc -O -parse-as-library -target arm64-apple-macos26.0 \
+  -framework AppKit -framework SwiftUI -framework Charts -framework EventKit -framework Contacts -framework Carbon -lsqlite3 \
+  "$here/ArmstrongHub.swift" "$here"/Notch/*.swift "$here"/Dashboard/*.swift -o "$app/Contents/MacOS/ArmstrongHub"
 
-# The hub's own icon (app/icon.tsx), as an .icns.
+# The dashboard's background, the card art and the Pi boards (the last two shared with the iPhone app).
+cp "$here/Resources/background.jpg" "$art"/Card*.imageset/Card*.png "$app/Contents/Resources/"
+cp "$art/Pi4Board.imageset/pi4-board.png" "$app/Contents/Resources/Pi4Board.png"
+cp "$art/Pi5Board.imageset/pi5-board.png" "$app/Contents/Resources/Pi5Board.png"
+
+# The iPhone app's icon, as an .icns.
+icon="$art/AppIcon.appiconset/AppIcon.png"
 iconset=$out/AppIcon.iconset
 rm -rf "$iconset" && mkdir -p "$iconset"
-# Keep the last good copy if the hub doesn't serve it (it's API-only now).
-curl -fsS "$hub/icon" -o "$out/icon.new.png" && mv "$out/icon.new.png" "$out/icon.png" || rm -f "$out/icon.new.png"
-[[ -f "$out/icon.png" ]] || { echo "No app icon: put one at $out/icon.png" >&2; exit 1; }
 for size in 16 32 128 256 512; do
-  sips -z $size $size "$out/icon.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-  sips -z $((size * 2)) $((size * 2)) "$out/icon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+  sips -z $size $size "$icon" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) "$icon" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
@@ -39,19 +42,23 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>ArmstrongHub</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>CFBundleShortVersionString</key><string>2.0</string>
+  <key>CFBundleVersion</key><string>2</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-  <key>NSCalendarsFullAccessUsageDescription</key><string>The notch shows what's next on your calendar today.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>The dashboard and the notch show what's on your calendar.</string>
+  <key>NSContactsUsageDescription</key><string>Messages shows names and photos instead of phone numbers.</string>
+  <key>NSAppleEventsUsageDescription</key><string>The dashboard sends your texts through Messages.</string>
 </dict>
 </plist>
 PLIST
 
-# Ad-hoc signature: enough to run on this Mac.
-codesign --force --deep --sign - "$app"
+# Signed with the developer certificate when there is one, so macOS keeps the permissions you gave the app
+# (Full Disk Access, Contacts, Calendar) across builds. Ad-hoc otherwise: it runs, but asks again.
+identity=$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')
+codesign --force --deep --sign "${identity:--}" "$app"
 
 if [[ ${1:-} != --no-install ]]; then
   mkdir -p ~/Applications

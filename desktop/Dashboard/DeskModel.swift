@@ -1,0 +1,500 @@
+import AppKit
+import EventKit
+import SwiftUI
+
+enum Page: String, CaseIterable, Identifiable {
+    case finance, agents, messages, fitness, house, projects, today, music, watch, servers
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .finance: "Finance"
+        case .agents: "Agents"
+        case .messages: "Messages"
+        case .fitness: "Fitness"
+        case .house: "House"
+        case .projects: "Projects"
+        case .today: "Calendar"
+        case .music: "Music"
+        case .watch: "Movies & TV"
+        case .servers: "Servers"
+        }
+    }
+}
+
+/// What the dashboard shows that the notch doesn't already keep: money, fitness, projects, agents,
+/// movies, the Pis and the quick chat. Music, lights, timers and weather come from NotchModel.
+@MainActor
+final class DeskModel: ObservableObject {
+    // MARK: Navigation
+
+    @Published private(set) var page: Page?
+    @Published var project: Project?
+    /// Where the opened card sits in the window (0…1), so its page grows out of it.
+    @Published private(set) var origin: UnitPoint = .center
+
+    func open(_ page: Page, from origin: UnitPoint = .center) {
+        self.origin = origin
+        messages.close()
+        withAnimation(Glass.open) { self.page = page; project = nil }
+        Task { await refresh(page) }
+    }
+
+    func back() {
+        withAnimation(Glass.open) {
+            if chatOpen { chatOpen = false } else if messages.open != nil { messages.close() } else if project != nil { project = nil } else { page = nil }
+        }
+    }
+
+    func home() { withAnimation(Glass.open) { messages.close(); project = nil; page = nil } }
+
+    // MARK: Data
+
+    @Published var finances: Finances?
+    @Published var financeError: String?
+    @Published var fitness: Fitness?
+    @Published var fitnessError: String?
+    @Published var projects: [Project]?
+    @Published var sessions: [AgentSession]?
+    @Published var jobs: [BuildJob] = []
+    @Published var builderOnline = false
+    @Published var titles: [Title]?
+    @Published var watchError: String?
+    /// The TV has been asked at least once, so no state means it isn't answering.
+    @Published var tvChecked = false
+    @Published var pis: [PiBox]?
+    @Published var piError: String?
+    /// Nil until the calendar has been read, so a week waiting on permission doesn't look free.
+    @Published var week: [CalendarEvent]?
+
+    let notch: NotchModel
+    let messages = MessagesModel()
+    private let hub = HubClient.shared
+    private let reader = SessionReader()
+    private let store = EKEventStore()
+    private var loops: [Task<Void, Never>] = []
+    /// Set by the window: nothing is fetched while it's closed or fully covered.
+    var visible = true
+
+    init(notch: NotchModel) { self.notch = notch }
+
+    func start() {
+        every(3) { await $0.messages.refresh() }
+        every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
+        every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
+        every(30) { await $0.loadPis(); await $0.loadJobs() }
+        every(120) { await $0.loadProjects(); await $0.loadTitles(); await $0.loadWeek() }
+        every(300) { await $0.loadFitness() }
+        every(900) { await $0.loadFinances() }
+    }
+
+    private func every(_ seconds: Double, _ work: @escaping @MainActor (DeskModel) async -> Void) {
+        loops.append(Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.visible { await work(self) }
+                try? await Task.sleep(for: .seconds(seconds))
+            }
+        })
+    }
+
+    func refreshAll() {
+        for p in Page.allCases { Task { await refresh(p) } }
+    }
+
+    func refresh(_ page: Page) async {
+        switch page {
+        case .finance: await loadFinances()
+        case .agents: await loadSessions(); await loadJobs()
+        case .messages: await messages.refresh(force: true)
+        case .fitness: await loadFitness()
+        case .house: await notch.loadLights()
+        case .projects: await loadProjects()
+        case .today: await loadWeek()
+        case .music: await notch.loadMusic(); await notch.loadPlaylists()
+        case .watch: await loadTitles(); await notch.loadTV(); tvChecked = true
+        case .servers: await loadPis()
+        }
+    }
+
+    private var loadingFinances = false
+    private func loadFinances() async {
+        guard !loadingFinances else { return }
+        loadingFinances = true
+        defer { loadingFinances = false }
+        do { finances = try await Ledger.load(); financeError = nil } catch { financeError = error.localizedDescription }
+    }
+
+    private func loadFitness() async {
+        do { fitness = Fitness(try await hub.get("/api/mobile/fitness/shared")); fitnessError = nil } catch { fitnessError = error.localizedDescription }
+    }
+
+    private var scanning = false
+    private func loadProjects() async {
+        guard !scanning else { return }
+        scanning = true
+        defer { scanning = false }
+        let found = await ProjectScanner.scan()
+        if found != projects { projects = found }
+    }
+
+    private func loadSessions() async {
+        let reader = reader, waiting = Set(notch.claude.filter { $0.state == .needsYou }.map(\.id))
+        let found = await Task.detached(priority: .utility) { reader.scan(waiting: waiting) }.value
+        if found != sessions { sessions = found }
+    }
+
+    private func loadJobs() async {
+        guard let json = try? await hub.post("/api/mobile/voice/tool", ["name": "appChangeStatus", "arguments": [String: Any]()]),
+              let output = json["output"] as? [String: Any] else { builderOnline = false; return }
+        jobs = (output["jobs"] as? [[String: Any]] ?? []).compactMap(BuildJob.init)
+        builderOnline = output["macOnline"] as? Bool ?? false
+    }
+
+    private func loadTitles() async {
+        do {
+            let json = try await hub.get("/api/home")
+            guard let list = json["requests"] as? [[String: Any]] else {
+                throw HubError(message: (json["errors"] as? [String: Any])?["requests"] as? String ?? "The movie library isn't answering.")
+            }
+            titles = list.compactMap(Title.init).filter { $0.stage != "declined" }
+            watchError = nil
+        } catch { watchError = error.localizedDescription }
+    }
+
+    private func loadPis() async {
+        do {
+            let json = try await hub.get("/api/mobile/pi")
+            pis = [PiBox(json), (json["audio"] as? [String: Any]).flatMap(PiBox.init)].compactMap { $0 }
+            piError = nil
+        } catch { piError = error.localizedDescription }
+    }
+
+    private func loadWeek() async {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return }
+        let start = Calendar.current.startOfDay(for: Date())
+        let end = Calendar.current.date(byAdding: .day, value: 7, to: start)!
+        week = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+            .sorted { $0.startDate < $1.startDate }.map(CalendarEvent.init)
+    }
+
+    // MARK: Movies
+
+    @Published var playStatus: String?
+
+    func play(_ title: Title) {
+        playStatus = "Starting \(title.name)…"
+        Task {
+            do {
+                let json = try await hub.post("/api/mobile/voice/tool", ["name": "playTitle", "arguments": ["id": title.tmdb, "type": title.kind]], timeout: 90)
+                playStatus = (json["output"] as? [String: Any])?["error"] as? String ?? "\(title.name) is on the TV"
+            } catch { playStatus = error.localizedDescription }
+            try? await Task.sleep(for: .seconds(5))
+            playStatus = nil
+        }
+    }
+
+    // MARK: Quick chat
+
+    enum Agent: String, CaseIterable, Identifiable {
+        case jarvis, claude, builder
+        var id: String { rawValue }
+        var name: String { rawValue.capitalized }
+        var role: String {
+            switch self {
+            case .jarvis: "Runs the house"
+            case .claude: "Works in your projects"
+            case .builder: "Changes your apps"
+            }
+        }
+    }
+
+    struct Thread {
+        var lines: [ChatLine] = []
+        var busy = false
+        var activity: String?
+        var session: String?
+        var folder: URL?
+    }
+
+    @Published var agent: Agent = .jarvis
+    @Published var threads: [Agent: Thread] = [:]
+    @Published var draft = ""
+    @Published var chatOpen = false
+    /// Bumped to put the cursor in the chat field.
+    @Published var focusChat = 0
+    /// Which project Claude works in, and which app the builder changes.
+    @Published var claudeProject: Project.ID?
+    @Published var builderApp = "hub"
+
+    static let builderApps = [("hub", "Hub app"), ("tv", "TV app")]
+    private var running: [Agent: () -> Void] = [:]
+
+    var thread: Thread { threads[agent] ?? Thread() }
+    var target: Project? { projects?.first { $0.id == claudeProject } ?? projects?.first }
+
+    func talk(to agent: Agent, about project: Project? = nil) {
+        self.agent = agent
+        // An open conversation has the bar to itself; the agents get it back.
+        withAnimation(Glass.open) { messages.close() }
+        if let project { claudeProject = project.id }
+        withAnimation(Glass.open) { chatOpen = !(threads[agent]?.lines.isEmpty ?? true) }
+        focusChat += 1
+    }
+
+    func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !thread.busy else { return }
+        let agent = agent
+        if agent == .builder, text.count < 8 { NSSound.beep(); return }
+        draft = ""
+        var t = thread
+        t.lines.append(ChatLine(role: .you, text: text))
+        let history = t.lines.map { ["role": $0.role == .you ? "user" : "assistant", "content": $0.text] }
+        let reply = ChatLine(role: .jarvis, text: "")
+        t.lines.append(reply)
+        t.busy = true
+        threads[agent] = t
+        withAnimation(Glass.open) { chatOpen = true }
+        switch agent {
+        case .jarvis: askJarvis(Array(history.suffix(16)), reply.id)
+        case .claude: askClaude(text, reply.id)
+        case .builder: askBuilder(text, reply.id)
+        }
+    }
+
+    func stop() {
+        running[agent]?()
+        finish(agent, fallback: "Stopped.")
+    }
+
+    func newChat() {
+        if thread.busy { stop() }
+        threads[agent] = nil
+    }
+
+    private func append(_ text: String, _ agent: Agent, _ id: UUID) {
+        guard let i = threads[agent]?.lines.firstIndex(where: { $0.id == id }) else { return }
+        // A new paragraph when the agent picks up again after using a tool.
+        if threads[agent]?.activity != nil, threads[agent]?.lines[i].text.isEmpty == false { threads[agent]?.lines[i].text += "\n\n" }
+        threads[agent]?.activity = nil
+        threads[agent]?.lines[i].text += text
+    }
+
+    private func fail(_ message: String, _ agent: Agent, _ id: UUID) {
+        guard let i = threads[agent]?.lines.firstIndex(where: { $0.id == id }) else { return }
+        let said = threads[agent]?.lines[i].text ?? ""
+        threads[agent]?.lines[i].text = said.isEmpty ? message : said + "\n\n" + message
+        threads[agent]?.lines[i].failed = true
+    }
+
+    private func finish(_ agent: Agent, fallback: String = "Done.") {
+        running[agent] = nil
+        guard var t = threads[agent] else { return }
+        t.busy = false
+        t.activity = nil
+        if let last = t.lines.indices.last, t.lines[last].role == .jarvis, t.lines[last].text.isEmpty { t.lines[last].text = fallback }
+        threads[agent] = t
+    }
+
+    private func askJarvis(_ history: [[String: String]], _ id: UUID) {
+        let task = Task {
+            do {
+                try await JarvisChat.shared.turn(history: history) { event in
+                    Task { @MainActor in
+                        switch event {
+                        case .text(let piece): self.append(piece, .jarvis, id)
+                        case .tool(let name): self.threads[.jarvis]?.activity = JarvisChat.label(for: name)
+                        case .failed(let message): self.fail(message, .jarvis, id)
+                        }
+                    }
+                }
+            } catch {
+                if Task.isCancelled { return }
+                fail(error.localizedDescription, .jarvis, id)
+            }
+            if Task.isCancelled { return }
+            // Let the last streamed words land before the reply is marked finished.
+            await Task.yield()
+            finish(.jarvis)
+            await notch.refreshHub()
+            await notch.loadLights()
+        }
+        running[.jarvis] = { task.cancel() }
+    }
+
+    private func askClaude(_ text: String, _ id: UUID) {
+        guard let folder = target?.path else { fail("No project to work in yet.", .claude, id); return finish(.claude) }
+        // A session belongs to its folder: another project starts a new one.
+        let resume = threads[.claude]?.folder == folder ? threads[.claude]?.session : nil
+        threads[.claude]?.folder = folder
+        do {
+            let process = try ClaudeRunner.send(text, in: folder, resume: resume) { event in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        // Stopped, or the chat was cleared: ignore what's still arriving.
+                        guard self.threads[.claude]?.lines.contains(where: { $0.id == id }) == true, self.running[.claude] != nil else { return }
+                        switch event {
+                        case .session(let s): self.threads[.claude]?.session = s
+                        case .text(let piece): self.append(piece, .claude, id)
+                        case .tool(let name): self.threads[.claude]?.activity = ClaudeRunner.label(name)
+                        case .done(let error, let denied):
+                            if let error { self.fail(error, .claude, id) }
+                            else if denied > 0 { self.append("\n\nI needed your permission for \(denied == 1 ? "one step" : "\(denied) steps"). Continue in Claude to allow it.", .claude, id) }
+                            self.finish(.claude)
+                            Task { await self.loadProjects() }
+                        }
+                    }
+                }
+            }
+            running[.claude] = { process.terminate() }
+        } catch {
+            fail(error.localizedDescription, .claude, id)
+            finish(.claude)
+        }
+    }
+
+    private func askBuilder(_ text: String, _ id: UUID) {
+        threads[.builder]?.activity = "Handing it over…"
+        let app = builderApp
+        let task = Task {
+            do {
+                let json = try await hub.post("/api/mobile/voice/tool", ["name": "shipAppChange", "arguments": ["app": app, "request": text]])
+                let output = json["output"] as? [String: Any]
+                if let error = output?["error"] as? String { fail(error, .builder, id) }
+                else {
+                    threads[.builder]?.activity = nil
+                    append(output?["macOnline"] as? Bool == false ? "Queued. It starts when the builder is back online."
+                                                                  : "On it. You'll get a text when it's coded, before anything is installed.", .builder, id)
+                }
+            } catch { fail(error.localizedDescription, .builder, id) }
+            finish(.builder)
+            await loadJobs()
+        }
+        running[.builder] = { task.cancel() }
+    }
+
+    /// Opens a session in the Claude app.
+    func openInClaude(_ session: String) {
+        guard let tool = ClaudeRunner.tool else { return notch.openClaude() }
+        Task {
+            // Falls back to just opening the app when the session can't be handed over.
+            if await Shell.output(tool, ["--desktop", "--resume", session], in: Shell.home, timeout: 20) == nil { notch.openClaude() }
+        }
+    }
+}
+
+// MARK: Values
+
+struct Title: Identifiable, Equatable {
+    let id: String
+    let tmdb: Int
+    let name: String
+    let kind: String
+    let stage: String
+    let progress: Double
+    let poster: URL?
+
+    init?(_ json: [String: Any]) {
+        guard let name = json["title"] as? String, let tmdb = (json["tmdbId"] as? NSNumber)?.intValue else { return nil }
+        self.name = name
+        self.tmdb = tmdb
+        kind = json["mediaType"] as? String ?? "movie"
+        id = "\(kind)-\(tmdb)-\((json["id"] as? NSNumber)?.intValue ?? 0)"
+        stage = json["stage"] as? String ?? ""
+        progress = (json["progress"] as? NSNumber)?.doubleValue ?? 0
+        poster = (json["posterURL"] as? String).flatMap(URL.init(string:))
+    }
+    var ready: Bool { stage == "available" }
+}
+
+struct PiBox: Identifiable, Equatable {
+    struct Service: Identifiable, Equatable { let name: String; let up: Bool; var id: String { name } }
+    let id: String
+    let name: String
+    let temperature: Double?
+    let load, memory, disk: Double
+    let memoryText, diskText: String
+    let uptime: TimeInterval
+    let services: [Service]
+
+    init?(_ json: [String: Any]) {
+        guard json["available"] as? Bool == true else { return nil }
+        func n(_ v: Any?) -> Double { (v as? NSNumber)?.doubleValue ?? 0 }
+        name = json["name"] as? String ?? "Pi"
+        id = json["host"] as? String ?? name
+        temperature = (json["temperature"] as? NSNumber)?.doubleValue
+        load = min(1, n((json["load"] as? [Any])?.first) / max(1, n(json["cores"])))
+        let m = json["memory"] as? [String: Any], d = json["disk"] as? [String: Any]
+        memory = n(m?["usedMB"]) / max(1, n(m?["totalMB"]))
+        memoryText = String(format: "%.1f of %.0f GB", n(m?["usedMB"]) / 1024, n(m?["totalMB"]) / 1024)
+        disk = n(d?["usedGB"]) / max(1, n(d?["totalGB"]))
+        diskText = String(format: "%.0f of %.0f GB", n(d?["usedGB"]), n(d?["totalGB"]))
+        uptime = n(json["uptimeSeconds"])
+        services = (json["services"] as? [[String: Any]] ?? []).map { Service(name: $0["name"] as? String ?? "", up: $0["up"] as? Bool ?? false) }
+    }
+    var board: String { name.contains("4") ? "Pi4Board" : "Pi5Board" }
+}
+
+/// The iPhone's latest fitness snapshot, as it shares it through the hub.
+struct Fitness {
+    struct Point: Identifiable { let at: Date; let value: Double; var id: Date { at } }
+    struct Night: Identifiable { let id: String; let day: Date; let hours: Double; let score: Int? }
+    struct Workout: Identifiable { let id: String; let sport: String; let at: Date; let minutes: Int; let meters: Double?; let heart: Int? }
+
+    var asOf: Date?
+    var readiness: Int?
+    var readinessLevel: String?
+    var battery: Int?
+    var batterySeries: [Point]
+    var heart: [Point]
+    var steps: [Point]
+    var stepGoal: Int
+    var nights: [Night]
+    var workouts: [Workout]
+    var restingHeart: Int?
+    var hrv: Int?
+    var vo2: Double?
+    var bodyAge: Double?
+
+    /// "Saturday" when the phone hasn't shared anything today, so old numbers don't pass for today's.
+    var staleDay: String? {
+        guard let day = steps.last?.at, !Calendar.current.isDateInToday(day) else { return nil }
+        if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
+        return Date().timeIntervalSince(day) < 6 * 86400 ? day.formatted(.dateTime.weekday(.wide)) : day.formatted(.dateTime.month().day())
+    }
+
+    init(_ json: [String: Any]) {
+        typealias J = [String: Any]
+        func n(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        func at(_ v: Any?) -> Date? { (v as? String).flatMap(ISO8601.date) }
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+
+        let metrics = json["metrics"] as? J, body = metrics?["bodyBattery"] as? J, ready = metrics?["readiness"] as? J
+        asOf = at(json["allDayThrough"])
+        readiness = n(ready?["score"]).map { Int($0) }
+        readinessLevel = ready?["level"] as? String
+        battery = n(body?["current"]).map { Int($0) }
+        batterySeries = (body?["series"] as? [J] ?? []).compactMap { p in at(p["at"]).flatMap { a in n(p["value"]).map { Point(at: a, value: $0) } } }.sorted { $0.at < $1.at }
+        heart = (json["heartRate"] as? [J] ?? []).compactMap { p in at(p["at"]).flatMap { a in n(p["bpm"]).map { Point(at: a, value: $0) } } }.sorted { $0.at < $1.at }
+        let days = json["days"] as? [J] ?? []
+        steps = days.prefix(14).compactMap { d in (d["day"] as? String).flatMap(day.date).map { Point(at: $0, value: n(d["steps"]) ?? 0) } }.reversed()
+        stepGoal = Int(n(days.first?["stepGoal"]) ?? 0)
+        nights = (json["sleep"] as? [J] ?? []).prefix(14).compactMap { s in
+            guard let id = s["id"] as? String, let end = at(s["end"]) else { return nil }
+            let seconds = ["deepSeconds", "lightSeconds", "remSeconds"].reduce(0) { $0 + (n(s[$1]) ?? 0) }
+            return Night(id: id, day: Calendar.current.startOfDay(for: end), hours: seconds / 3600, score: n(s["score"]).map { Int($0) })
+        }
+        workouts = (json["activities"] as? [J] ?? []).prefix(8).compactMap { a in
+            guard let id = a["id"] as? String, let start = at(a["startTime"]) else { return nil }
+            return Workout(id: id, sport: a["sport"] as? String ?? "workout", at: start, minutes: Int((n(a["movingSeconds"]) ?? n(a["elapsedSeconds"]) ?? 0) / 60),
+                           meters: n(a["distanceMeters"]), heart: n(a["avgHr"]).map { Int($0) })
+        }
+        restingHeart = (n(days.first?["restingHr"]) ?? n((metrics?["profile"] as? J)?["restingHr"])).map { Int($0) }
+        hrv = n((json["hrv"] as? [J])?.first?["lastNightAverage"]).map { Int($0) }
+        vo2 = n((metrics?["vo2max"] as? J)?["value"])
+        bodyAge = n((((json["insights"] as? J)?["age"] as? J)?["hubAge"] as? J)?["age"])
+    }
+}

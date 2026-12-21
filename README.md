@@ -87,10 +87,23 @@ regression checks, and the on-device acceptance checklist.
 
 ## Mac app
 
-`desktop/` is a small native Mac app (AppKit + WKWebView) that opens the hub's web app, which follows this app's
-design system and tabs. It keeps the hub's session cookie between launches, opens outside links in the default
-browser, and maps the tabs to ⌘1–⌘7. `./desktop/build.sh` compiles it with `swiftc` (no Xcode project) and installs
-`Armstrong Hub.app` in `~/Applications`.
+`desktop/` is a native SwiftUI dashboard for the Mac (macOS 26 or later) in Liquid Glass. Every part of the day is a
+card that opens into its own page: finance, agents, messages, fitness, house, projects, calendar, music, movies & TV
+and servers.
+The chat bar at the bottom (⌘K) sends to Jarvis, to Claude in a chosen project, or to the Builder, which queues an app
+change on the hub. ⌘1–⌘9 open the first nine cards, ⌘0 or Esc goes back. The notch lives in the same app.
+
+Hub data comes from the Pi. Finance reads through the finance tracker's own MCP server, projects come from the git
+repositories in the home folder and `~/Development`, and agents from the Claude sessions on this Mac. Habits, to-dos
+and food stay on the iPhone, so they are not shown here.
+
+Messages reads this Mac's own iMessage and SMS history (`~/Library/Messages/chat.db`, read-only) and sends through the
+Messages app. It needs Full Disk Access to read, and asks once for Contacts and for control of Messages. Texts are
+never sent to the hub or saved anywhere else. `build.sh` signs with the developer certificate so these permissions
+survive a rebuild.
+
+`./desktop/build.sh` compiles it with `swiftc` (no Xcode project) and installs `Armstrong Hub.app` in
+`~/Applications`; `--no-install` only builds it.
 
 ## Build
 

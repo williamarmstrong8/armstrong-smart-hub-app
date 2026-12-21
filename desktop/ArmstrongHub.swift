@@ -1,22 +1,13 @@
 import AppKit
-import WebKit
+import SwiftUI
 
-/// The Mac app: the hub's web app in a native window. Everything (data, sign-in,
-/// secrets) stays on the hub; this only hosts the page, keeps its cookies between
-/// launches and adds the menus a Mac app needs.
-@main
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
-    static let hub = URL(string: "https://armstrong-smart-hub.vercel.app")!
-    /// Same order as the web app's nav (components/shell/nav.ts), on ⌘1–⌘7.
-    static let tabs: [(String, String)] = [
-        ("Home", "/home"), ("Finance", "/finance"), ("Calendar", "/calendar"), ("Fitness", "/fitness"),
-        ("Habits", "/habits"), ("Food", "/food"), ("Agent", "/"),
-    ]
-
+/// The Mac app: one window of glass cards (Dashboard/), and the notch (Notch/). Data comes from the
+/// house hub on the Pi and from this Mac; the old hub web pages it used to show are gone.
+@main @MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private var window: NSWindow!
-    private var web: WKWebView!
-    /// The notch: now playing, timers, today and typed Jarvis, hanging from the camera (Notch/).
     private var notch: NotchController!
+    private var desk: DeskModel!
 
     static func main() {
         let app = NSApplication.shared
@@ -27,120 +18,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let config = WKWebViewConfiguration()
-        // The default store persists to disk, so the hub's session cookie survives a relaunch.
-        config.websiteDataStore = .default()
-        config.preferences.isElementFullscreenEnabled = true
+        let args = CommandLine.arguments
+        notch = NotchController()
+        // `--no-notch` keeps a second copy (a build being checked) from drawing over the installed one's notch.
+        if args.contains("--no-notch") { notch.model.start() } else { notch.start() }
+        desk = DeskModel(notch: notch.model)
 
-        web = WKWebView(frame: .zero, configuration: config)
-        web.navigationDelegate = self
-        web.uiDelegate = self
-        web.allowsBackForwardNavigationGestures = true
-        web.allowsMagnification = true
-        // Safari's user agent: Google refuses to sign in inside an app's web view otherwise.
-        web.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-        // Matches the page color (HubDesign.page) so launch and resize don't flash white.
-        web.underPageBackgroundColor = NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 0x16 / 255, green: 0x14 / 255, blue: 0x14 / 255, alpha: 1)
-                : NSColor(srgbRed: 0xF2 / 255, green: 0xF0 / 255, blue: 0xEE / 255, alpha: 1)
-        }
-
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 880),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Armstrong Hub"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = web.underPageBackgroundColor
-        window.minSize = NSSize(width: 420, height: 560)
-        window.contentView = web
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 720, height: 620)
+        window.delegate = self
+        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages))
+        host.sizingOptions = []
+        window.contentView = host
+        applyLook()
         window.center()
-        window.setFrameAutosaveName("HubWindow")
+        window.setFrameAutosaveName("HubDashboard")
         window.makeKeyAndOrderFront(nil)
 
         NSApp.mainMenu = makeMenu()
         NSApp.activate()
-        open("/home")
+        desk.start()
 
-        notch = NotchController()
-        notch.start()
+        // `--page finance` opens a card at launch (for checks).
+        if let i = args.firstIndex(of: "--page"), i + 1 < args.count, let page = Page(rawValue: args[i + 1]) { desk.open(page) }
+        #if DEBUG
+        // `--ask jarvis "…"` sends a message, `--first-project` opens the newest project (test builds only).
+        if let i = args.firstIndex(of: "--ask"), i + 2 < args.count, let agent = DeskModel.Agent(rawValue: args[i + 1]) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.desk.agent = agent; self.desk.draft = args[i + 2]; self.desk.send() }
+        }
+        // `--first-chat` opens the newest conversation, `--type "…"` sends to it (only with a test database).
+        if args.contains("--first-chat") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                guard args.contains("--messages-db"), let c = self.desk.messages.conversations?.first else { return }
+                self.desk.messages.show(c)
+                if let i = args.firstIndex(of: "--type"), i + 1 < args.count { self.desk.messages.drafts[c.id] = args[i + 1]; self.desk.messages.send() }
+            }
+        }
+        if args.contains("--first-project") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.desk.project = self.desk.projects?.first }
+        }
+        #endif
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Clicking the Dock icon with the window closed brings it back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { window.makeKeyAndOrderFront(nil) }
+        if !flag { showWindow(nil) }
         return true
     }
 
-    private func open(_ path: String) {
-        web.load(URLRequest(url: URL(string: path, relativeTo: Self.hub)!))
+    /// Nothing is fetched for a window you can't see.
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        desk.visible = window.occlusionState.contains(.visible)
     }
 
-    // MARK: Navigation
-
-    /// The hub (and Google's sign-in, which returns to it) stays in the window; any other link opens in the browser.
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url, let host = url.host else { return decisionHandler(.allow) }
-        // Sign-in redirects through Google's hosts; a link the user clicks to Google opens in the browser.
-        let signIn = host.hasSuffix(".google.com") && action.navigationType != .linkActivated
-        if host == Self.hub.host || signIn || action.targetFrame?.isMainFrame == false {
-            decisionHandler(.allow)
-        } else {
-            NSWorkspace.shared.open(url)
-            decisionHandler(.cancel)
-        }
+    /// The photograph is a bright one, so the window is light unless you ask it to follow the Mac.
+    private var followsSystem: Bool {
+        get { UserDefaults.standard.bool(forKey: "desk.followSystemLook") }
+        set { UserDefaults.standard.set(newValue, forKey: "desk.followSystemLook"); applyLook() }
     }
-
-    /// target="_blank" links (calendar events, Google Calendar) open in the default browser.
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url {
-            if url.host == Self.hub.host { webView.load(action.request) } else { NSWorkspace.shared.open(url) }
-        }
-        return nil
-    }
-
-    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        completionHandler(alert.runModal() == .alertFirstButtonReturn)
-    }
-
-    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.runModal()
-        completionHandler()
-    }
-
-    /// File inputs (food photos, receipts).
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.canChooseDirectories = parameters.allowsDirectories
-        completionHandler(panel.runModal() == .OK ? panel.urls : nil)
-    }
+    private func applyLook() { window.appearance = followsSystem ? nil : NSAppearance(named: .aqua) }
 
     // MARK: Menus
 
-    @objc private func goToTab(_ sender: NSMenuItem) { open(Self.tabs[sender.tag].1) }
-    @objc private func reload(_ sender: Any?) { web.reload() }
-    @objc private func goBack(_ sender: Any?) { web.goBack() }
-    @objc private func goForward(_ sender: Any?) { web.goForward() }
-    @objc private func actualSize(_ sender: Any?) { web.pageZoom = 1 }
-    @objc private func zoomIn(_ sender: Any?) { web.pageZoom = min(web.pageZoom + 0.1, 2) }
-    @objc private func zoomOut(_ sender: Any?) { web.pageZoom = max(web.pageZoom - 0.1, 0.5) }
-    @objc private func openInBrowser(_ sender: Any?) { NSWorkspace.shared.open(web.url ?? Self.hub) }
+    @objc private func toggleLook(_ sender: Any?) { followsSystem.toggle() }
+
+    @objc private func openCard(_ sender: NSMenuItem) { showWindow(nil); desk.open(Page.allCases[sender.tag]) }
+    @objc private func home(_ sender: Any?) { showWindow(nil); desk.home() }
+    @objc private func back(_ sender: Any?) { desk.back() }
+    @objc private func reload(_ sender: Any?) { desk.refreshAll() }
+    @objc private func quickChat(_ sender: Any?) { showWindow(nil); desk.talk(to: desk.agent) }
     @objc private func showWindow(_ sender: Any?) { window.makeKeyAndOrderFront(nil) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleLook(_:)) { item.state = followsSystem ? .on : .off }
+        return item.action == #selector(back(_:)) ? desk.page != nil || desk.chatOpen : true
+    }
 
     private func makeMenu() -> NSMenu {
         let main = NSMenu()
@@ -156,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         app.addItem(withTitle: "Quit Armstrong Hub", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         main.addItem(submenu(app, title: "Armstrong Hub"))
 
-        // Without an Edit menu, ⌘C/⌘V/⌘A don't reach the page.
+        // Without an Edit menu, ⌘C/⌘V/⌘A don't reach the text fields.
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
@@ -168,33 +128,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         main.addItem(submenu(edit, title: "Edit"))
 
         let view = NSMenu(title: "View")
-        view.addItem(withTitle: "Reload", action: #selector(reload(_:)), keyEquivalent: "r").target = self
-        view.addItem(.separator())
-        view.addItem(withTitle: "Actual Size", action: #selector(actualSize(_:)), keyEquivalent: "0").target = self
-        view.addItem(withTitle: "Zoom In", action: #selector(zoomIn(_:)), keyEquivalent: "+").target = self
-        view.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-").target = self
-        view.addItem(.separator())
-        let fullScreen = view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
-        fullScreen.keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "Follow System Appearance", action: #selector(toggleLook(_:)), keyEquivalent: "").target = self
         main.addItem(submenu(view, title: "View"))
 
         let go = NSMenu(title: "Go")
-        go.addItem(withTitle: "Back", action: #selector(goBack(_:)), keyEquivalent: "[").target = self
-        go.addItem(withTitle: "Forward", action: #selector(goForward(_:)), keyEquivalent: "]").target = self
+        go.addItem(withTitle: "Dashboard", action: #selector(home(_:)), keyEquivalent: "0").target = self
+        let escape = go.addItem(withTitle: "Back", action: #selector(back(_:)), keyEquivalent: "\u{1b}")
+        escape.keyEquivalentModifierMask = []
+        escape.target = self
+        go.addItem(withTitle: "Quick Chat", action: #selector(quickChat(_:)), keyEquivalent: "k").target = self
+        go.addItem(withTitle: "Refresh", action: #selector(reload(_:)), keyEquivalent: "r").target = self
         go.addItem(.separator())
-        for (index, tab) in Self.tabs.enumerated() {
-            let item = go.addItem(withTitle: tab.0, action: #selector(goToTab(_:)), keyEquivalent: "\(index + 1)")
+        for (index, page) in Page.allCases.enumerated() {
+            let item = go.addItem(withTitle: page.title, action: #selector(openCard(_:)), keyEquivalent: index < 9 ? "\(index + 1)" : "")
             item.tag = index
             item.target = self
         }
-        go.addItem(.separator())
-        go.addItem(withTitle: "Open in Browser", action: #selector(openInBrowser(_:)), keyEquivalent: "").target = self
         main.addItem(submenu(go, title: "Go"))
 
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let full = windowMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        full.keyEquivalentModifierMask = [.command, .control]
         windowMenu.addItem(.separator())
         windowMenu.addItem(withTitle: "Armstrong Hub", action: #selector(showWindow(_:)), keyEquivalent: "").target = self
         main.addItem(submenu(windowMenu, title: "Window"))
