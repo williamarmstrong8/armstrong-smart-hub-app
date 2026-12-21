@@ -159,6 +159,9 @@ struct ReflectionView: View {
     @State private var journalLock = JournalLock()
     /// Apple's picker of moments from your day (workouts, places, photos, music).
     @State private var pickingMoment = false
+    @State private var spanish = SpanishStore.shared
+    @State private var studyingSpanish = false
+    @State private var addingSpanish = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -167,6 +170,7 @@ struct ReflectionView: View {
                 hero
             }, content: {
                 meditateSection
+                SpanishSection(store: spanish, onStart: { studyingSpanish = true }, onAdd: { addingSpanish = true })
                 booksSection
                 quotesSection
                 journalSection
@@ -204,6 +208,12 @@ struct ReflectionView: View {
             }
             .navigationDestination(isPresented: $startingSession) {
                 StartSessionPage(store: store)
+            }
+            .navigationDestination(isPresented: $studyingSpanish) {
+                SpanishReviewPage(store: spanish)
+            }
+            .sheet(isPresented: $addingSpanish) {
+                SpanishAddSheet(store: spanish)
             }
             .sheet(item: $journal) { target in
                 switch target {

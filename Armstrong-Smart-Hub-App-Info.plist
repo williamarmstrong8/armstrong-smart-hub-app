@@ -50,7 +50,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Lets you wake Jarvis by just saying "Jarvis", and turns what you say you ate into a meal in the diet log. It's all transcribed on this device.</string>
+	<string>Lets you wake Jarvis by just saying "Jarvis", turns what you say you ate into a meal in the diet log, and checks your Spanish when you practice speaking. It's transcribed on this device where possible.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

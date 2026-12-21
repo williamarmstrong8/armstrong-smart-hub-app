@@ -244,6 +244,24 @@ nonisolated enum LocalSchema {
           created_at text not null, updated_at text not null
         );
         """,
+        // 15: Spanish. A card row is made the first time a card is studied (the starter deck itself
+        // is bundled, spanish-deck.json), or when you save a sentence of your own. Its FSRS memory
+        // state (stability in days, difficulty 1-10) and when it's next due. Each grade is logged.
+        """
+        create table if not exists spanish_cards (
+          id text primary key, es text not null, en text not null, note text,
+          source text not null default 'deck', deck_order integer,
+          state integer not null default 0, stability real, difficulty real, due text,
+          last_review text, reps integer not null default 0, lapses integer not null default 0,
+          created_at text not null, updated_at text not null
+        );
+        create index if not exists spanish_cards_due on spanish_cards (due);
+        create table if not exists spanish_reviews (
+          id text primary key, card_id text not null, rating integer not null, logged_at text not null,
+          day text not null, elapsed_days real, spoken text, spoken_score real
+        );
+        create index if not exists spanish_reviews_day on spanish_reviews (day);
+        """,
     ]
 
     static func migrate(_ db: LocalDB) {
