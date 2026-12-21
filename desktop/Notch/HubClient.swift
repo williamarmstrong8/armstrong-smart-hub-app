@@ -66,6 +66,8 @@ final class HubClient: @unchecked Sendable {
         try await call(path, method: "POST", body: body, timeout: timeout)
     }
 
+    func delete(_ path: String) async throws { _ = try await call(path, method: "DELETE", body: nil, timeout: 15) }
+
     private func call(_ path: String, method: String, body: [String: Any]?, timeout: TimeInterval) async throws -> [String: Any] {
         try await pairIfNeeded()
         var (data, http) = try await raw(path, method: method, body: body, timeout: timeout)

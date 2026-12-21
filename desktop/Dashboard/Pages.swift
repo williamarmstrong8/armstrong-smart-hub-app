@@ -5,13 +5,14 @@ import SwiftUI
 struct PageView: View {
     let page: Page
     @EnvironmentObject private var desk: DeskModel
+    @EnvironmentObject private var automations: AutomationsModel
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 16) {
                     RoundButton(symbol: "chevron.left", label: "Back (Esc)", size: 42) { desk.back() }
-                    Text(desk.project?.name ?? page.title).font(.system(size: 34, weight: .light)).lineLimit(1)
+                    Text(desk.project?.name ?? (page == .automations ? automations.draft.map { $0.id == nil ? "New automation" : $0.name } : nil) ?? page.title).font(.system(size: 34, weight: .light)).lineLimit(1)
                     Spacer()
                     if page == .finance { HideMoney() }
                     if page == .messages { MessageSearch() }
@@ -20,6 +21,7 @@ struct PageView: View {
                 case .finance: FinancePage()
                 case .agents: AgentsPage()
                 case .messages: MessagesPage()
+                case .automations: AutomationsPage()
                 case .fitness: FitnessPage()
                 case .house: HousePage()
                 case .projects: if let p = desk.project { ProjectPage(project: p) } else { ProjectsPage() }

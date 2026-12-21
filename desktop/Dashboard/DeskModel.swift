@@ -3,7 +3,7 @@ import EventKit
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case finance, agents, messages, fitness, house, projects, today, music, watch, servers
+    case finance, agents, messages, automations, fitness, house, projects, today, music, watch, servers
     var id: String { rawValue }
 
     var title: String {
@@ -11,6 +11,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .finance: "Finance"
         case .agents: "Agents"
         case .messages: "Messages"
+        case .automations: "Automations"
         case .fitness: "Fitness"
         case .house: "House"
         case .projects: "Projects"
@@ -37,17 +38,18 @@ final class DeskModel: ObservableObject {
         self.origin = origin
         messages.close()
         board.close()
+        automations.close()
         withAnimation(Glass.open) { self.page = page; project = nil }
         Task { await refresh(page) }
     }
 
     func back() {
         withAnimation(Glass.open) {
-            if chatOpen { chatOpen = false } else if messages.open != nil { messages.close() } else if board.open != nil { board.close() } else if project != nil { project = nil } else { page = nil }
+            if chatOpen { chatOpen = false } else if messages.open != nil { messages.close() } else if board.open != nil { board.close() } else if automations.draft != nil { automations.close() } else if project != nil { project = nil } else { page = nil }
         }
     }
 
-    func home() { withAnimation(Glass.open) { messages.close(); board.close(); project = nil; page = nil } }
+    func home() { withAnimation(Glass.open) { messages.close(); board.close(); automations.close(); project = nil; page = nil } }
 
     // MARK: Data
 
@@ -71,6 +73,7 @@ final class DeskModel: ObservableObject {
     let notch: NotchModel
     let messages = MessagesModel()
     let board: BoardModel
+    let automations: AutomationsModel
     private let hub = HubClient.shared
     private let reader = SessionReader()
     private let store = EKEventStore()
@@ -78,12 +81,13 @@ final class DeskModel: ObservableObject {
     /// Set by the window: nothing is fetched while it's closed or fully covered.
     var visible = true
 
-    init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages) }
+    init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages); automations = AutomationsModel(messages: messages, board: board) }
 
     func start() {
         every(3) { await $0.messages.refresh(); await $0.board.refresh() }
         every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
         every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
+        every(10) { await $0.automations.refresh() }
         every(30) { await $0.loadPis(); await $0.loadJobs() }
         every(120) { await $0.loadProjects(); await $0.loadTitles(); await $0.loadWeek() }
         every(300) { await $0.loadFitness() }
@@ -109,6 +113,7 @@ final class DeskModel: ObservableObject {
         case .finance: await loadFinances()
         case .agents: await loadSessions(); await loadJobs()
         case .messages: await messages.refresh(force: true)
+        case .automations: await automations.refresh()
         case .fitness: await loadFitness()
         case .house: await notch.loadLights()
         case .projects: await loadProjects()

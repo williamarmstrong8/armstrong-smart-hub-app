@@ -13,7 +13,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 swiftc -O -parse-as-library -target arm64-apple-macos26.0 \
-  -framework AppKit -framework SwiftUI -framework Charts -framework EventKit -framework Contacts -framework Carbon -lsqlite3 \
+  -framework AppKit -framework SwiftUI -framework Charts -framework EventKit -framework Contacts -framework ServiceManagement -framework Carbon -lsqlite3 \
   "$here/ArmstrongHub.swift" "$here"/Notch/*.swift "$here"/Dashboard/*.swift -o "$app/Contents/MacOS/ArmstrongHub"
 
 # The dashboard's background, the card art and the Pi boards (the last two shared with the iPhone app).

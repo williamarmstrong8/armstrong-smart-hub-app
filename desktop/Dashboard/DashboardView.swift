@@ -61,6 +61,7 @@ struct DashboardView: View {
                             FinanceCard()
                             AgentsCard()
                             MessagesCard()
+                            AutomationsCard()
                             FitnessCard()
                             HouseCard()
                             ProjectsCard()
@@ -124,16 +125,13 @@ private struct FinanceCard: View {
     @AppStorage("desk.hideMoney") private var hidden = false
 
     var body: some View {
-        Card(page: .finance, span: 2) {
+        Card(page: .finance) {
             if let f = desk.finances {
-                HStack(alignment: .bottom, spacing: 28) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Spacer(minLength: 0)
-                        Hero(text: f.total.money(hidden: hidden), size: 46)
-                        Caption("\(f.thisMonth.money(hidden: hidden)) on cards this month")
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    Bars(values: f.daily().map(\.spent), highlight: 29).frame(maxHeight: 110)
+                VStack(alignment: .leading, spacing: 4) {
+                    Spacer(minLength: 0)
+                    Hero(text: f.total.money(hidden: hidden), size: 38)
+                    Caption("\(f.thisMonth.money(hidden: hidden)) on cards this month")
+                    Bars(values: f.daily().map(\.spent), highlight: 29).frame(maxHeight: 44).padding(.top, 6)
                         .accessibilityLabel("Card spending each day for 30 days")
                 }
             } else { Quiet(error: desk.financeError) }

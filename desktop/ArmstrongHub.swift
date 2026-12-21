@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 720, height: 620)
         window.delegate = self
-        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages).environmentObject(desk.board))
+        let host = NSHostingView(rootView: RootView().environmentObject(desk).environmentObject(notch.model).environmentObject(desk.messages).environmentObject(desk.board).environmentObject(desk.automations))
         host.sizingOptions = []
         window.contentView = host
         applyLook()
@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.mainMenu = makeMenu()
         NSApp.activate()
         desk.start()
+        // Only the installed app does the hub's work: a copy being checked must never take a real job.
+        if !args.contains("--no-notch") { desk.automations.startWorker() }
 
         // `--page finance` opens a card at launch (for checks).
         if let i = args.firstIndex(of: "--page"), i + 1 < args.count, let page = Page(rawValue: args[i + 1]) { desk.open(page) }
@@ -52,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let i = args.firstIndex(of: "--ask"), i + 2 < args.count, let agent = DeskModel.Agent(rawValue: args[i + 1]) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.desk.agent = agent; self.desk.draft = args[i + 2]; self.desk.send() }
         }
+        // Runs jobs from a hub on this Mac only, with made-up messages.
+        if args.contains("--work"), args.contains("--messages-db"), HubClient.shared.baseURL.host() == "127.0.0.1" { desk.automations.startWorker() }
+        if args.contains("--new-automation") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.desk.automations.edit(args.contains("--first") ? self.desk.automations.all?.first : nil) } }
         // `--first-task` opens the task that changed hands most and drafts a hand-off (only with a test database).
         if args.contains("--first-task") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
