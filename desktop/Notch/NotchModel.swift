@@ -58,7 +58,7 @@ final class NotchModel: ObservableObject {
     @Published var notices: [AgentNotice] = []
     /// The one hanging out of the notch right now.
     @Published private(set) var peeking: AgentNotice?
-    var openAgent: ((DeskModel.Agent) -> Void)?
+    var openAgent: ((AgentNotice) -> Void)?
     private var peekEnd: Task<Void, Never>?
 
     func peek(_ notice: AgentNotice) {

@@ -167,6 +167,7 @@ final class MuseModel: ObservableObject {
                 do { try await MailSender.send(mail, server, MailLogin(address: setup.account, password: password)) } catch let e as MailError where e.maybeSent {
                     guard chat?.started == started else { return }
                     chat?.lines.append(Line(mine: false, text: e.message + " If Muse answers, you'll see it here.", failed: true))
+                    arrived()
                     chat?.waiting = Date()
                     return
                 } catch {
@@ -300,7 +301,7 @@ struct MuseSetup: View {
                     Text("Muse works by email. Your messages go out from your Gmail, and its answers show up here.").font(.system(size: 13)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Button { withAnimation(Glass.open) { if muse.connected { muse.editing = false } else { desk.chatOpen = false } } } label: { Image(systemName: muse.connected ? "xmark" : "chevron.down").padding(4).contentShape(.rect) }
+                Button { withAnimation(Glass.open) { if muse.connected { muse.editing = false } else { desk.barOpen = false } } } label: { Image(systemName: muse.connected ? "xmark" : "chevron.down").padding(4).contentShape(.rect) }
                     .buttonStyle(.plain).accessibilityLabel("Close")
             }
             VStack(spacing: 10) {

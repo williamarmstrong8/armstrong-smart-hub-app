@@ -512,7 +512,7 @@ struct AgendaCard: View {
             }
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(model.notices) { n in NoticeRow(notice: n) { model.openAgent?(n.agent) } }
+                    ForEach(model.notices) { n in NoticeRow(notice: n) { model.openAgent?(n) } }
                     ForEach(model.claude.prefix(3)) { session in
                         ClaudeRow(session: session, now: model.now, open: model.openClaude) { model.dismiss(session) }
                     }

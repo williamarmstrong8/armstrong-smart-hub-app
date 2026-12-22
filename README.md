@@ -88,9 +88,11 @@ regression checks, and the on-device acceptance checklist.
 ## Mac app
 
 `desktop/` is a native SwiftUI app for the Mac (macOS 26 or later) in Liquid Glass. Home has your agents out in the
-open with one message bar under them: click an agent and tell it something. Below are your pins, and beside them the
+open: click one and a bar appears to tell it something, and goes away once you've sent. A badge on the agent shows it's
+working. Its reply arrives as a notification in the window (and in the notch while you're in another app), and clicking
+the notification or the agent opens the answer in a sidebar, where you can reply. Below are your pins, and beside them the
 day: calendar, Claude sessions, fitness, projects and automations. Finance, house, messages, movies, music and servers
-are a strip of short facts along the bottom. Everything opens into its own page. ⌘K goes to the message bar, ⌘D speaks
+are a strip of short facts along the bottom. Everything opens into its own page. ⌘K opens the message bar, ⌘D speaks
 into it, ⌘1–⌘9 open the first nine pages, ⌘0 or Esc goes back. The notch lives in the same app.
 
 Pins are things to do and texts to get back to. Pin a text from home or from its conversation; it is marked answered

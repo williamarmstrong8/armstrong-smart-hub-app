@@ -36,6 +36,8 @@ final class TextAgentModel: ObservableObject {
     private var lines: [Int64: ChatLine] = [:]
     private var problems: [Int64: ChatLine] = [:]
     private var newest: Int64 = 0
+    /// Messages that didn't go out and that you know about.
+    private var seenErrors: Set<UUID> = []
 
     init(agent: DeskModel.Agent, messages: MessagesModel, board: BoardModel) {
         self.agent = agent
@@ -103,7 +105,9 @@ final class TextAgentModel: ObservableObject {
     }
 
     func seen() {
-        if saved.seen < newest { saved.seen = newest; save(); tell() }
+        let bad = Set(outgoing.filter { $0.error != nil }.map(\.line.id)), more = !bad.isSubset(of: seenErrors)
+        seenErrors.formUnion(bad)
+        if saved.seen < newest { saved.seen = newest; save(); tell() } else if more { tell() }
     }
 
     /// What it has said since you last looked, or since you last wrote to it from anywhere.
@@ -112,6 +116,11 @@ final class TextAgentModel: ObservableObject {
         return bubbles.filter { $0.id > max(saved.seen, answered) && (!$0.mine || $0.failed) }
     }
     private func tell() {
+        if watching() { seenErrors.formUnion(outgoing.filter { $0.error != nil }.map(\.line.id)) }
+        if let o = outgoing.last(where: { $0.error != nil && !seenErrors.contains($0.line.id) }), let e = o.error {
+            news?(AgentNotice(agent: agent, text: e, count: 1, at: o.at, failed: true))
+            return
+        }
         let new = fresh
         news?(new.last.map { b in AgentNotice(agent: agent, text: b.mine ? "Your text wasn't delivered." : lines[b.id]?.text ?? b.text, count: new.count, at: b.at, failed: b.mine) })
     }
@@ -189,7 +198,7 @@ struct TextAgentSetup: View {
                     Text(messages.problem == nil ? "Pick the conversation you text it in." : "Connect Messages first, so its answers can show up here.").font(.system(size: 13)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Button { withAnimation(Glass.open) { if agent.connected { agent.choosing = false } else { desk.chatOpen = false } } } label: { Image(systemName: "chevron.down").padding(4).contentShape(.rect) }
+                Button { withAnimation(Glass.open) { if agent.connected { agent.choosing = false } else { desk.barOpen = false } } } label: { Image(systemName: "chevron.down").padding(4).contentShape(.rect) }
                     .buttonStyle(.plain).accessibilityLabel("Close")
             }
             if messages.problem != nil {

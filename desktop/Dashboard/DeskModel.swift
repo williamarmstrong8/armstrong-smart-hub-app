@@ -40,7 +40,7 @@ final class DeskModel: ObservableObject {
         board.close()
         automations.close()
         fromPin = false
-        if agent == .team { chatOpen = false }
+        closeBar()
         withAnimation(Glass.open) { self.page = page; project = nil }
         Task { await refresh(page) }
     }
@@ -58,7 +58,7 @@ final class DeskModel: ObservableObject {
     func back() {
         if dictation.on { return dictation.cancel() }
         withAnimation(Glass.open) {
-            if chatOpen { chatOpen = false } else if messages.open != nil { messages.close(); if fromPin { page = nil } } else if board.open != nil { board.close() } else if automations.draft != nil { automations.close() } else if project != nil { project = nil } else { page = nil }
+            if barOpen { barOpen = false } else if chatOpen { chatOpen = false } else if messages.open != nil { messages.close(); if fromPin { page = nil } } else if board.open != nil { board.close() } else if automations.draft != nil { automations.close() } else if project != nil { project = nil } else { page = nil }
         }
     }
 
@@ -111,13 +111,15 @@ final class DeskModel: ObservableObject {
         muse.news = { [weak self] in self?.notify(.muse, $0) }
         instinct.news = { [weak self] in self?.notify(.instinct, $0) }
         muse.start()
-        every(3) { await $0.messages.refresh(); $0.pins.refresh(); await $0.board.refresh(); await $0.instinct.refresh() }
+        every(3) { await $0.messages.refresh(); $0.pins.refresh(); await $0.board.refresh(); await $0.instinct.refresh(); $0.boardNews() }
         // Replies have to be noticed while the window is closed too.
-        every(5, hidden: true) { await $0.messages.refresh(); await $0.instinct.refresh() }
+        every(5, hidden: true) { await $0.messages.refresh(); await $0.board.refresh(); await $0.instinct.refresh(); $0.boardNews() }
         every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
         every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
         every(10) { await $0.automations.refresh() }
         every(30) { await $0.loadPis(); await $0.loadJobs() }
+        // A finished change shows in the notch too.
+        every(30, hidden: true) { await $0.loadJobs() }
         every(120) { await $0.loadProjects(); await $0.loadTitles(); await $0.loadWeek() }
         every(300) { await $0.loadFitness() }
         every(900) { await $0.loadFinances() }
@@ -183,7 +185,15 @@ final class DeskModel: ObservableObject {
     private func loadJobs() async {
         guard let json = try? await hub.post("/api/mobile/voice/tool", ["name": "appChangeStatus", "arguments": [String: Any]()]),
               let output = json["output"] as? [String: Any] else { builderOnline = false; return }
+        let before = Dictionary(jobs.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
         jobs = (output["jobs"] as? [[String: Any]] ?? []).compactMap(BuildJob.init)
+        // A change that finished since the last look is the builder's reply.
+        for j in jobs where ["done", "failed"].contains(j.status) && before[j.id].map({ $0 != j.status }) == true {
+            var t = threads[.builder] ?? Thread()
+            t.lines.append(ChatLine(role: .jarvis, text: j.detail ?? "\(j.status == "done" ? "Done" : "It failed"): \(j.request)", failed: j.status == "failed"))
+            threads[.builder] = t
+            replied(.builder)
+        }
         builderOnline = output["macOnline"] as? Bool ?? false
     }
 
@@ -271,7 +281,10 @@ final class DeskModel: ObservableObject {
     }
     /// The pin the draft came from, marked as given once it's sent.
     private var handing: Pin.ID?
-    @Published var chatOpen = false
+    /// The sidebar with the chosen agent's answers.
+    @Published private(set) var chatOpen = false
+    /// The bar to tell the chosen agent something. It goes away once you've sent.
+    @Published var barOpen = false
     /// Bumped to put the cursor in the chat field.
     @Published var focusChat = 0
     /// Which project Claude works in, and which app the builder changes.
@@ -297,14 +310,35 @@ final class DeskModel: ObservableObject {
     var thread: Thread { threads[agent] ?? Thread() }
     var target: Project? { projects?.first { $0.id == claudeProject } ?? projects?.first }
 
+    /// Picks an agent: the sidebar when it has something to show you, else the bar to tell it something.
     func talk(to agent: Agent, about project: Project? = nil) {
         self.agent = agent
-        // An open conversation has the bar to itself; the agents get it back.
-        withAnimation(Glass.open) { messages.close(); board.close() }
         if let project { claudeProject = project.id }
-        withAnimation(Glass.open) { chatOpen = !(threads[agent]?.lines.isEmpty ?? true) || needsSetup(agent) }
+        let news = notices.contains { $0.id == chosen?.id } || agent == .team && openTasks.contains { board.column($0) == .you }
+        if !needsSetup(agent), project == nil, news || thread.busy && !agent.takesMore || chatOpen && hasConversation { openChat() } else { compose() }
+    }
+
+    func compose() {
+        // An open conversation has the bar's place to itself; the agents get it back.
+        withAnimation(Glass.open) { messages.close(); board.close(); chatOpen = false; barOpen = true }
+        focusChat += 1
+    }
+    func openChat() {
+        withAnimation(Glass.open) { barOpen = false; chatOpen = true }
         looked()
         focusChat += 1
+    }
+    func closeBar() { if barOpen { dictation.cancel(); withAnimation(Glass.open) { barOpen = false } } }
+    func closeChat() { dictation.cancel(); withAnimation(Glass.open) { chatOpen = false } }
+
+    /// There's something to look back at.
+    var hasConversation: Bool { agent == .team ? !openTasks.isEmpty : !thread.lines.isEmpty }
+
+    /// Opens what a notification is about.
+    func read(_ notice: AgentNotice) {
+        agent = notice.agent
+        if let from = notice.from { boardAgent = from.id }
+        openChat()
     }
 
     // MARK: Agents in the open
@@ -329,6 +363,11 @@ final class DeskModel: ObservableObject {
 
     func talk(to spot: Spot) {
         if let own = spot.own { talk(to: own) } else { newTask(for: spot.id) }
+    }
+
+    /// A click on an agent. A second one puts it away.
+    func tap(_ spot: Spot) {
+        if chosen?.id == spot.id, barOpen { closeBar() } else if chosen?.id == spot.id, chatOpen { closeChat() } else { talk(to: spot) }
     }
 
     func speak(to spot: Spot) {
@@ -357,7 +396,9 @@ final class DeskModel: ObservableObject {
     }
     private func ask(_ text: String, _ spot: Spot) {
         dictation.cancel()
-        talk(to: spot)
+        // Always the bar: in the sidebar it would be a reply to something else.
+        if let own = spot.own { agent = own } else { agent = .team; boardAgent = spot.id }
+        compose()
         // Another pin's words make way; your own stay.
         let typed = handing == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         draft = typed.isEmpty ? text : typed + "\n\n" + text
@@ -368,7 +409,10 @@ final class DeskModel: ObservableObject {
         if dictation.on { Task { await dictation.finish(); send() }; return }
         let pin = handing, to = chosen?.id, had = !draft.isEmpty
         dispatch()
-        if had, draft.isEmpty, let pin, let to { pins.give(pin, to: to) }
+        guard had, draft.isEmpty else { return }
+        if let pin, let to { pins.give(pin, to: to) }
+        // From here on the agent's badge tells you how it's going.
+        withAnimation(Glass.open) { barOpen = false }
     }
 
     private func dispatch() {
@@ -386,7 +430,6 @@ final class DeskModel: ObservableObject {
         t.lines.append(reply)
         t.busy = true
         threads[agent] = t
-        withAnimation(Glass.open) { chatOpen = true }
         switch agent {
         case .jarvis: askJarvis(Array(history.suffix(16)), reply.id)
         case .claude: askClaude(text, reply.id)
@@ -402,8 +445,6 @@ final class DeskModel: ObservableObject {
     func newTask(for agent: BoardAgent.ID) {
         boardAgent = agent
         talk(to: .team)
-        // At home, what it's already on opens under the bar.
-        if page == nil, !openTasks.isEmpty { withAnimation(Glass.open) { chatOpen = true } }
     }
 
     /// The chosen text agent's unfinished tasks: the one it's on, then what waits for it.
@@ -413,60 +454,122 @@ final class DeskModel: ObservableObject {
     }
     func openTask(_ id: UUID) { open(.agents); board.show(id) }
 
+    /// The task a message in the sidebar answers.
+    var answering: BoardTask? { openTasks.first { [.sent, .failed].contains($0.steps.last?.state) } }
+
     private func sendToBoard(_ text: String) {
         // With nobody on the board yet, keep what was typed and go and add someone.
-        if let agent = taskAgent { draft = ""; board.start(text, with: agent.id) }
-        // At home its task shows under its name.
-        if taskAgent == nil || page != nil && page != .agents { open(.agents) } else if page == nil { withAnimation(Glass.open) { chatOpen = true } }
+        guard let to = taskAgent else { return open(.agents) }
+        draft = ""
+        if chatOpen, let t = answering {
+            board.drafts[t.id] = .init(agent: to.id, text: text, suggested: "")
+            board.pass(t.id)
+        } else { board.start(text, with: to.id) }
     }
 
     /// Whether the agent has to be connected, or its settings are open.
     func needsSetup(_ a: Agent) -> Bool { a == .muse ? !muse.connected || muse.editing : a == .instinct && (!instinct.connected || instinct.choosing) }
 
     /// You've seen the open conversation.
-    func looked() {
-        guard chatOpen else { return }
-        if agent == .muse { muse.seen() } else if agent == .instinct { instinct.seen() }
-    }
+    func looked() { if chatOpen, let id = chosen?.id { dismiss(id) } }
 
     // MARK: Notifications
 
     @Published private(set) var notices: [AgentNotice] = []
+    /// The one showing at home for a few seconds.
+    @Published private(set) var toast: AgentNotice?
+    private var toastEnd: Task<Void, Never>?
 
     /// The chat is open in a window you're actually using.
-    private func watching(_ a: Agent) -> Bool { chatOpen && agent == a && visible && NSApp.isActive }
+    private func watching(_ id: String) -> Bool { chatOpen && chosen?.id == id && visible && NSApp.isActive }
+    private func watching(_ a: Agent) -> Bool { watching(a.rawValue) }
 
-    private func notify(_ a: Agent, _ notice: AgentNotice?) {
-        let old = notices.first { $0.agent == a }
+    private func notify(_ a: Agent, _ notice: AgentNotice?) { notify(a.rawValue, notice) }
+    private func notify(_ id: String, _ notice: AgentNotice?) {
+        let old = notices.first { $0.id == id }
         guard notice != old else { return }
-        withAnimation(Glass.open) { notices = (notices.filter { $0.agent != a } + (notice.map { [$0] } ?? [])).sorted { $0.at > $1.at } }
+        withAnimation(Glass.open) { notices = (notices.filter { $0.id != id } + (notice.map { [$0] } ?? [])).sorted { $0.at > $1.at } }
         notch.notices = notices
         let count = notices.reduce(0) { $0 + $1.count }
         NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
         if let notice, notice.count > old?.count ?? 0 || notice.at > old?.at ?? .distantPast {
-            // The window shows its own when it's in front of you.
+            // The window shows its own. The notch does too while you're in another app.
+            if visible { show(notice) }
             if !(visible && NSApp.isActive) { notch.peek(notice) }
-        } else if notch.peeking?.agent == a { notch.endPeek() }
+        } else {
+            if notch.peeking?.id == id { notch.endPeek() }
+            if toast?.id == id { withAnimation(Glass.open) { toast = nil } }
+        }
     }
 
-    /// Puts a notification away without opening the chat.
-    func dismiss(_ a: Agent) { if a == .muse { muse.seen() } else if a == .instinct { instinct.seen() } }
+    private func show(_ notice: AgentNotice) {
+        withAnimation(Glass.open) { toast = notice }
+        toastEnd?.cancel()
+        toastEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { withAnimation(Glass.open) { self?.toast = nil } }
+        }
+    }
+
+    /// Jarvis, Claude or the builder finished an answer.
+    private func replied(_ a: Agent) {
+        guard !watching(a), let line = threads[a]?.lines.last, line.role == .jarvis else { return }
+        notify(a, AgentNotice(agent: a, text: line.text, count: (notices.first { $0.id == a.rawValue }?.count ?? 0) + 1, at: Date(), failed: line.failed))
+    }
+
+    /// The newest reply you've seen from each agent on the board, and the texts to them you know didn't arrive.
+    private lazy var boardSeen: [String: Int64] = messages.testFile == nil ? UserDefaults.standard.dictionary(forKey: "desk.boardSeen") as? [String: Int64] ?? [:] : [:]
+    private var failuresSeen: Set<UUID> = []
+
+    private func boardSteps(_ id: String) -> [BoardStep] {
+        board.tasks.compactMap { t in t.done ? nil : t.steps.last.flatMap { $0.agent == id && $0.until == nil ? $0 : nil } }
+    }
+    private func boardFailed(_ s: BoardStep) -> Bool { s.state == .failed || board.undelivered.contains(s.id) }
+
+    /// Notifies about what the agents on the board said since you last looked.
+    private func boardNews() {
+        for a in board.agents where a.id != instinct.handle {
+            if watching(a.id) { seeBoard(a.id) }
+            let steps = boardSteps(a.id), new = steps.flatMap { board.replies[$0.id] ?? [] }.filter { $0.id > boardSeen[a.id] ?? 0 }.sorted { $0.id < $1.id }
+            if let last = new.last {
+                notify(a.id, AgentNotice(agent: .team, text: last.text.isEmpty ? "Sent a file." : last.text, count: new.count, at: last.at, from: a))
+            } else if let bad = steps.last(where: { boardFailed($0) && !failuresSeen.contains($0.id) }) {
+                notify(a.id, AgentNotice(agent: .team, text: bad.error ?? "Your text wasn't delivered.", count: 1, at: bad.at, failed: true, from: a))
+            } else { notify(a.id, nil) }
+        }
+        // Nothing left to say for an agent that was taken off the board.
+        for n in notices where n.from != nil && !board.agents.contains(where: { $0.id == n.id && $0.id != instinct.handle }) { notify(n.id, nil) }
+    }
+    private func seeBoard(_ id: String) {
+        let steps = boardSteps(id)
+        failuresSeen.formUnion(steps.filter(boardFailed).map(\.id))
+        guard let newest = steps.flatMap({ board.replies[$0.id] ?? [] }).map(\.id).max(), newest > boardSeen[id] ?? 0 else { return }
+        boardSeen[id] = newest
+        if messages.testFile == nil { UserDefaults.standard.set(boardSeen, forKey: "desk.boardSeen") }
+    }
+
+    /// Puts a notification away: you've seen it.
+    func dismiss(_ id: String) {
+        switch Agent(rawValue: id) {
+        case .muse: muse.seen()
+        case .instinct: instinct.seen()
+        case nil: seeBoard(id); notify(id, nil)
+        default: notify(id, nil)
+        }
+    }
 
     private func sendAway(_ text: String) {
-        // Until it's connected, keep what was typed.
-        if !needsSetup(agent) {
-            guard thread.activity != "Sending…" else { return }
-            draft = ""
-            if agent == .muse { muse.send(text) } else { instinct.send(text) }
-        }
-        withAnimation(Glass.open) { chatOpen = true }
+        // Until it's connected, or while the last one is still going out, keep what was typed.
+        guard !needsSetup(agent), thread.activity != "Sending…" else { return }
+        draft = ""
+        if agent == .muse { muse.send(text) } else { instinct.send(text) }
     }
 
     func stop() {
         if agent == .muse { return muse.stopWaiting() }
         if agent == .instinct { return instinct.stopWaiting() }
         running[agent]?()
-        finish(agent, fallback: "Stopped.")
+        finish(agent, fallback: "Stopped.", tell: false)
     }
 
     func newChat() {
@@ -491,13 +594,15 @@ final class DeskModel: ObservableObject {
         threads[agent]?.lines[i].failed = true
     }
 
-    private func finish(_ agent: Agent, fallback: String = "Done.") {
+    private func finish(_ agent: Agent, fallback: String = "Done.", tell: Bool = true) {
         running[agent] = nil
         guard var t = threads[agent] else { return }
         t.busy = false
         t.activity = nil
         if let last = t.lines.indices.last, t.lines[last].role == .jarvis, t.lines[last].text.isEmpty { t.lines[last].text = fallback }
         threads[agent] = t
+        // The builder only said it has the request; its answer is the finished change.
+        if tell, agent != .builder || t.lines.last?.failed == true { replied(agent) }
     }
 
     private func askJarvis(_ history: [[String: String]], _ id: UUID) {

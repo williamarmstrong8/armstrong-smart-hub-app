@@ -44,13 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.mainMenu = makeMenu()
         NSApp.activate()
         // Clicking a reply in the notch brings the window up on that chat.
-        notch.model.openAgent = { [weak self] agent in
+        notch.model.openAgent = { [weak self] notice in
             guard let self else { return }
             self.notch.model.endPeek()
             self.notch.close()
             self.showWindow(nil)
             NSApp.activate()
-            self.desk.talk(to: agent)
+            self.desk.read(notice)
         }
         desk.start()
         // Only the installed app does the hub's work: a copy being checked must never take a real job.
@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let i = args.firstIndex(of: "--notice"), i + 1 < args.count {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
                 guard let n = self.desk.notices.first else { return }
-                if args[i + 1] == "open" { self.desk.talk(to: n.agent) } else { self.desk.dismiss(n.agent) }
+                if args[i + 1] == "open" { self.desk.read(n) } else { self.desk.dismiss(n.id) }
             }
         }
         // `--notch-image <file>` draws the notch into pictures instead of over the installed one's.
@@ -168,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleLook(_:)) { item.state = followsSystem ? .on : .off }
-        return item.action == #selector(back(_:)) ? desk.page != nil || desk.chatOpen || desk.dictation.on : true
+        return item.action == #selector(back(_:)) ? desk.page != nil || desk.chatOpen || desk.barOpen || desk.dictation.on : true
     }
 
     private func makeMenu() -> NSMenu {

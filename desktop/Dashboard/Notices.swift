@@ -8,7 +8,11 @@ struct AgentNotice: Identifiable, Equatable {
     let count: Int
     let at: Date
     var failed = false
-    var id: DeskModel.Agent { agent }
+    /// Which one, when it's an agent from the board.
+    var from: BoardAgent?
+    var id: String { from?.id ?? agent.rawValue }
+    var name: String { from?.name ?? agent.name }
+    var spot: DeskModel.Spot { .init(id: id, name: name, role: "", own: from == nil ? agent : nil) }
 
     /// Its words on a few lines, with the bold kept.
     var preview: AttributedString {
@@ -34,23 +38,36 @@ struct NoticeStack: View {
     }
 }
 
+/// At home the agent keeps the badge, so the notification only drops in for a moment.
+struct NoticeToast: View {
+    @EnvironmentObject private var desk: DeskModel
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        ZStack {
+            if let n = desk.toast { NoticeCard(notice: n, lines: 2).id(n.id).transition(still ? .opacity : .move(edge: .top).combined(with: .opacity)) }
+        }
+        .frame(width: 380).padding(.top, 18)
+    }
+}
+
 private struct NoticeCard: View {
     let notice: AgentNotice
+    var lines = 4
     @EnvironmentObject private var desk: DeskModel
 
     var body: some View {
-        Button { desk.talk(to: notice.agent) } label: {
+        Button { desk.read(notice) } label: {
             HStack(alignment: .top, spacing: 14) {
-                Orb(agent: notice.agent, size: 38)
+                SpotFace(spot: notice.spot, size: 38)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text(notice.agent.name).font(.system(size: 14, weight: .semibold))
+                        Text(notice.name).font(.system(size: 14, weight: .semibold))
                         if let more = notice.more { Text(more).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Glass.accent) }
                         Spacer(minLength: 0)
                         TimelineView(.everyMinute) { _ in Text(notice.at.ago).font(.system(size: 11.5)).foregroundStyle(.secondary) }
                     }
                     .padding(.trailing, 26)
-                    Text(notice.preview).font(.system(size: 13.5)).lineSpacing(2).lineLimit(4).multilineTextAlignment(.leading)
+                    Text(notice.preview).font(.system(size: 13.5)).lineSpacing(2).lineLimit(lines).multilineTextAlignment(.leading)
                         .foregroundStyle(notice.failed ? AnyShapeStyle(Glass.bad) : AnyShapeStyle(.primary)).tint(.primary)
                 }
             }
@@ -60,9 +77,9 @@ private struct NoticeCard: View {
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
         }
         .buttonStyle(.plain).help("Open the chat")
-        .accessibilityLabel("\(notice.agent.name) replied: \(String(notice.preview.characters))")
+        .accessibilityLabel("\(notice.name) replied: \(String(notice.preview.characters))")
         .overlay(alignment: .topTrailing) {
-            Button { desk.dismiss(notice.agent) } label: {
+            Button { desk.dismiss(notice.id) } label: {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary).frame(width: 28, height: 28).contentShape(.rect)
             }
             .buttonStyle(.plain).padding(9).accessibilityLabel("Dismiss")
@@ -82,7 +99,7 @@ struct NotchPeek: View {
         HStack(alignment: .top, spacing: 11) {
             Orb(agent: notice.agent, size: 30)
             VStack(alignment: .leading, spacing: 2) {
-                Text(notice.more.map { "\(notice.agent.name), \($0)" } ?? notice.agent.name).font(.system(size: 12.5, weight: .semibold))
+                Text(notice.more.map { "\(notice.name), \($0)" } ?? notice.name).font(.system(size: 12.5, weight: .semibold))
                 Text(notice.preview).font(.system(size: 12)).foregroundStyle(notice.failed ? NotchStyle.danger : NotchStyle.secondary).tint(NotchStyle.secondary).lineLimit(2).multilineTextAlignment(.leading)
             }
             Spacer(minLength: 0)
@@ -92,7 +109,7 @@ struct NotchPeek: View {
         .padding(.horizontal, 14).padding(.top, model.notchSize.height + 6).padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
-        .onTapGesture { model.openAgent?(notice.agent) }
+        .onTapGesture { model.openAgent?(notice) }
         .help("Open the chat")
     }
 }
@@ -106,7 +123,7 @@ struct NoticeRow: View {
         HStack(spacing: 7) {
             Orb(agent: notice.agent, size: 12)
             VStack(alignment: .leading, spacing: 0) {
-                Text("\(notice.agent.name) replied").font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text("\(notice.name) replied").font(.system(size: 12, weight: .medium)).lineLimit(1)
                 Text(notice.preview).font(.system(size: 10.5)).foregroundStyle(NotchStyle.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)

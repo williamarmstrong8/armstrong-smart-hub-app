@@ -7,39 +7,50 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Backdrop()
-            ZStack {
-                if desk.page == .messages, let c = messages.open {
-                    ThreadPage(conversation: c)
-                        .transition(still ? .opacity : .scale(scale: 0.94).combined(with: .opacity))
-                } else if let t = task {
-                    BoardTaskPage(task: t)
-                        .transition(still ? .opacity : .scale(scale: 0.94).combined(with: .opacity))
-                } else if let page = desk.page {
-                    PageView(page: page)
-                        .transition(still ? .opacity : .scale(scale: 0.86, anchor: desk.origin).combined(with: .opacity))
-                } else {
-                    DashboardView()
-                        .transition(still ? .opacity : .scale(scale: 1.05, anchor: desk.origin).combined(with: .opacity))
+        GeometryReader { geo in
+            // With room, the page makes way for the sidebar; in a small window the sidebar floats over it.
+            let side = desk.chatOpen && geo.size.width >= 1120 ? AgentSidebar.width + 14 : 0
+            ZStack(alignment: .bottom) {
+                Backdrop()
+                content.padding(.trailing, side)
+                if desk.barOpen, desk.page != nil {
+                    // A click anywhere else puts the bar away.
+                    Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { desk.closeBar() }.accessibilityHidden(true)
                 }
+                Group {
+                    if desk.page == .messages, let c = messages.open { MessageBar(conversation: c).id(c.id) }
+                    else if let t = task { BoardBar(task: t).id(t.id) }
+                    else if desk.page == nil { GlanceStrip() }
+                    else if desk.barOpen { ChatDock().transition(still ? .opacity : .move(edge: .bottom).combined(with: .opacity)) }
+                }
+                .padding(.bottom, 22).padding(.horizontal, Glass.gutter).padding(.trailing, side)
             }
-            // At home the chat sits under the agents, in the page itself.
-            if desk.chatOpen, desk.page != nil {
-                // A click anywhere else puts the chat away.
-                Color.black.opacity(0.001).ignoresSafeArea()
-                    .onTapGesture { withAnimation(Glass.open) { desk.chatOpen = false } }
-                    .accessibilityHidden(true)
+            .overlay(alignment: .topTrailing) { if desk.page != nil { NoticeStack().padding(.trailing, side) } }
+            .overlay(alignment: .top) { if desk.page == nil { NoticeToast().padding(.trailing, side) } }
+            .overlay(alignment: .trailing) {
+                if desk.chatOpen { AgentSidebar().padding(14).ignoresSafeArea().transition(still ? .opacity : .move(edge: .trailing).combined(with: .opacity)) }
             }
-            Group {
-                if desk.page == .messages, let c = messages.open { MessageBar(conversation: c).id(c.id) }
-                else if let t = task { BoardBar(task: t).id(t.id) } else if desk.page == nil { GlanceStrip() } else { ChatDock() }
-            }
-            .padding(.bottom, 22).padding(.horizontal, Glass.gutter)
         }
-        .overlay(alignment: .topTrailing) { if desk.page != nil { NoticeStack() } }
         .coordinateSpace(.named("window"))
         .frame(minWidth: 720, minHeight: 620)
+    }
+
+    private var content: some View {
+        ZStack {
+            if desk.page == .messages, let c = messages.open {
+                ThreadPage(conversation: c)
+                    .transition(still ? .opacity : .scale(scale: 0.94).combined(with: .opacity))
+            } else if let t = task {
+                BoardTaskPage(task: t)
+                    .transition(still ? .opacity : .scale(scale: 0.94).combined(with: .opacity))
+            } else if let page = desk.page {
+                PageView(page: page)
+                    .transition(still ? .opacity : .scale(scale: 0.86, anchor: desk.origin).combined(with: .opacity))
+            } else {
+                DashboardView()
+                    .transition(still ? .opacity : .scale(scale: 1.05, anchor: desk.origin).combined(with: .opacity))
+            }
+        }
     }
 
     private var task: BoardTask? { desk.page == .agents ? board.tasks.first { $0.id == board.open } : nil }
@@ -48,6 +59,7 @@ struct RootView: View {
 /// Home: your agents out in the open with the message bar under them, then what you pinned beside the day.
 struct DashboardView: View {
     static let dock: CGFloat = 96
+    @EnvironmentObject private var desk: DeskModel
 
     var body: some View {
         GeometryReader { geo in
@@ -55,7 +67,10 @@ struct DashboardView: View {
                 VStack(spacing: 0) {
                     Greeting().frame(height: 88)
                     Stage().padding(.top, 18)
-                    if geo.size.width >= 980 {
+                    if desk.chatOpen {
+                        // The sidebar takes the day's place.
+                        PinBoard().padding(.top, 32)
+                    } else if geo.size.width >= 980 {
                         HStack(alignment: .top, spacing: 30) { PinBoard(); DayRail().frame(width: 320) }.padding(.top, 32)
                     } else {
                         VStack(spacing: 30) { PinBoard(); DayRail() }.padding(.top, 32)
@@ -64,7 +79,9 @@ struct DashboardView: View {
                 .frame(maxWidth: 1320)
                 .padding(.horizontal, Glass.gutter)
                 .padding(.bottom, Self.dock)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
+                // A click on the photograph puts the bar away.
+                .background { Color.clear.contentShape(.rect).onTapGesture { desk.closeBar() } }
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.never)
@@ -147,7 +164,7 @@ private struct Stage: View {
                 .buttonStyle(.plain).frame(maxWidth: 110).help("Add an agent you text").accessibilityLabel("Add an agent you text")
                 .popover(isPresented: $adding, arrowEdge: .bottom) { AgentPicker() }
             }
-            ChatDock(home: true)
+            if desk.barOpen { ChatDock(home: true).transition(.scale(scale: 0.9, anchor: .top).combined(with: .opacity)) }
         }
     }
 }
@@ -162,32 +179,38 @@ private struct AgentSpot: View {
     @State private var target = false
 
     var body: some View {
-        let chosen = desk.chosen?.id == spot.id, now = status, notice = desk.notices.first { $0.agent == spot.own }
+        let chosen = desk.chosen?.id == spot.id, now = status, notice = desk.notices.first { $0.id == spot.id }, open = desk.barOpen || desk.chatOpen
         let listening = chosen && dictation.on
-        Button { desk.talk(to: spot) } label: {
+        Button { desk.tap(spot) } label: {
             VStack(spacing: 12) {
                 SpotFace(spot: spot, working: now.working, size: 68)
-                    .overlay { if chosen || target { Circle().stroke(Glass.accent, lineWidth: 2).padding(-6) } }
                     .overlay(alignment: .topTrailing) {
                         if let notice {
                             Text("\(notice.count)").font(.system(size: 11.5, weight: .bold)).monospacedDigit().foregroundStyle(.white)
                                 .padding(.horizontal, 6).frame(minWidth: 21, minHeight: 21).background(Glass.accent, in: .capsule).offset(x: 6, y: -4)
                                 .accessibilityLabel("\(notice.count) new")
+                                .transition(.scale.combined(with: .opacity))
+                        } else if now.working {
+                            Image(systemName: "ellipsis").font(.system(size: 12, weight: .bold)).symbolEffect(.variableColor.iterative, isActive: !still)
+                                .frame(width: 26, height: 22).background(.regularMaterial, in: .capsule).offset(x: 8, y: -4)
+                                .accessibilityLabel("Working").transition(.scale.combined(with: .opacity))
                         }
                     }
-                    .scaleEffect(target ? 1.14 : hovering && !still ? 1.05 : 1)
+                    .scaleEffect(target ? 1.14 : chosen && desk.barOpen ? 1.08 : hovering && !still ? 1.05 : 1)
                     .shadow(color: .black.opacity(0.14), radius: 12, y: 7)
                 VStack(spacing: 3) {
-                    Text(spot.name).font(.system(size: 15, weight: chosen ? .semibold : .medium)).lineLimit(1)
+                    Text(spot.name).font(.system(size: 15, weight: chosen && open ? .semibold : .medium)).lineLimit(1)
                     Text(now.text).font(.system(size: 12)).foregroundStyle(now.loud ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                         .lineLimit(2, reservesSpace: true).multilineTextAlignment(.center).frame(maxWidth: 168)
                 }
             }
             .padding(.horizontal, 6).padding(.vertical, 8).frame(maxWidth: .infinity).contentShape(.rect)
+            // While you're telling one something, the others step back.
+            .opacity(desk.barOpen && !chosen && !hovering && !target ? 0.45 : 1)
         }
         .buttonStyle(.plain)
         .overlay(alignment: .top) {
-            if chosen || hovering {
+            if listening || hovering {
                 Button { listening ? desk.toggleSpeaking() : desk.speak(to: spot) } label: {
                     Image(systemName: listening ? "waveform" : "mic.fill").font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(listening ? .white : .primary).frame(width: 30, height: 30)
@@ -210,7 +233,7 @@ private struct AgentSpot: View {
         .contextMenu {
             Button("Message \(spot.name)") { desk.talk(to: spot) }
             Button("Speak to \(spot.name)") { desk.speak(to: spot) }
-            if let own = spot.own, notice != nil { Button("Mark reply as seen") { desk.dismiss(own) } }
+            if notice != nil { Button("Mark reply as seen") { desk.dismiss(spot.id) } }
             Divider()
             Button("Everything your agents are doing") { desk.open(.agents) }
         }
@@ -219,7 +242,10 @@ private struct AgentSpot: View {
     /// What it's doing right now, in a few words. Loud when there's something for you.
     private var status: (text: String, working: Bool, loud: Bool) {
         guard let own = spot.own else {
-            let tasks = board.tasks.filter { $0.steps.last?.agent == spot.id }
+            if let n = desk.notices.first(where: { $0.id == spot.id }) { return (String(n.preview.characters), false, true) }
+            let tasks = board.tasks.filter { !$0.done && $0.steps.last?.agent == spot.id }
+            let waiting = tasks.count { $0.steps.last?.state == .queued }
+            if waiting > 0, tasks.contains(where: { board.column($0) == .you }) { return ("\(waiting) waiting to send. Finish the last one first", false, true) }
             if let t = tasks.first(where: { board.column($0) == .you }) {
                 return (t.steps.last.map { $0.state == .failed || board.undelivered.contains($0.id) } == true ? "Didn't get: \(t.goal)" : "Replied: \(t.goal)", false, true)
             }
@@ -227,7 +253,7 @@ private struct AgentSpot: View {
             return (spot.role, false, false)
         }
         let thread = desk.threads[own]
-        if let n = desk.notices.first(where: { $0.agent == own }) { return (String(n.preview.characters), thread?.busy == true, true) }
+        if let n = desk.notices.first(where: { $0.id == own.rawValue }) { return (String(n.preview.characters), thread?.busy == true, true) }
         if thread?.busy == true { return (thread?.activity ?? "Thinking…", true, false) }
         if desk.needsSetup(own) { return ("Not connected", false, false) }
         switch own {
@@ -237,6 +263,7 @@ private struct AgentSpot: View {
             return (parts.isEmpty ? own.role : parts.joined(separator: ", "), working > 0, waiting > 0)
         case .builder:
             if let job = desk.jobs.first(where: { $0.status == "running" }) { return ("Building: \(job.request)", true, false) }
+            if let job = desk.jobs.first(where: { $0.status == "queued" }) { return (desk.builderOnline ? "Next: \(job.request)" : "Offline. Waiting: \(job.request)", desk.builderOnline, false) }
             return (own.role, false, false)
         default: return (own.role, false, false)
         }
