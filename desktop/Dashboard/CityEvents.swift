@@ -1,0 +1,81 @@
+import SwiftUI
+
+/// Something to do in New York that Muse found, as /api/mobile/events sends it.
+struct CityEvent: Decodable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let type: String
+    let start: Double
+    let place: String
+    let price: String
+    let url: String?
+    let why: String
+    var pick: String?
+
+    /// In New York's time, wherever this Mac is.
+    var when: String {
+        var style = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()
+        style.timeZone = TimeZone(identifier: "America/New_York")!
+        return Date(timeIntervalSince1970: start / 1000).formatted(style)
+    }
+    var link: URL? { url.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil } }
+}
+
+struct CityEvents: Decodable, Equatable {
+    var events: [CityEvent]
+    var liked: Int
+    var passed: Int
+}
+
+/// Under the week on the Calendar page: like or pass, and Muse hears it the next time it looks.
+struct CityEventsPanel: View {
+    let found: CityEvents
+    @EnvironmentObject private var desk: DeskModel
+    @State private var showsPassed = false
+
+    var body: some View {
+        let passed = found.events.filter { $0.pick == "pass" }, rest = found.events.filter { $0.pick != "pass" }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Out in New York").font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Caption(found.liked + found.passed == 0 ? "Like or pass, and Muse learns what you enjoy" : "\(found.liked) liked, \(found.passed) passed. Muse learns from these")
+                Spacer()
+                if !passed.isEmpty { Button(showsPassed ? "Hide passed" : "Show passed (\(passed.count))") { withAnimation(Glass.open) { showsPassed.toggle() } }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(.secondary) }
+            }
+            if let e = desk.eventsError { Label(e, systemImage: "exclamationmark.triangle").font(.system(size: 12.5)).foregroundStyle(Glass.bad) }
+            if rest.isEmpty { Caption(passed.isEmpty ? "Muse hasn't found any yet. It looks on Mondays, Tuesdays and Wednesdays." : "Nothing left to rate.") }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 14, alignment: .top)], spacing: 14) {
+                ForEach(rest + (showsPassed ? passed : [])) { card($0) }
+            }
+        }
+        .panel()
+    }
+
+    private func card(_ e: CityEvent) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Caption([e.when, e.price].joined(separator: " · "))
+            Text(e.title).font(.system(size: 15, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Caption([e.type.capitalized, e.place].filter { !$0.isEmpty }.joined(separator: " · "))
+            Text(e.why).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                choice(e, "like", "hand.thumbsup", "Like")
+                choice(e, "pass", "hand.thumbsdown", "Pass")
+                Spacer()
+                if let link = e.link { Link(link.host() ?? "Open", destination: link).font(.system(size: 12.5)).lineLimit(1).help(link.absoluteString) }
+            }
+        }
+        .padding(16).frame(maxWidth: .infinity, minHeight: 176, alignment: .topLeading)
+        .background(.primary.opacity(0.05), in: .rect(cornerRadius: 20))
+        .opacity(e.pick == "pass" ? 0.6 : 1)
+    }
+
+    private func choice(_ e: CityEvent, _ pick: String, _ symbol: String, _ label: String) -> some View {
+        let on = e.pick == pick
+        return Button { withAnimation(Glass.open) { desk.rate(e, pick) } } label: {
+            Label(label, systemImage: on ? symbol + ".fill" : symbol).font(.system(size: 12.5, weight: .medium)).foregroundStyle(on ? .white : .primary)
+                .padding(.horizontal, 11).padding(.vertical, 6).background(on ? AnyShapeStyle(Glass.accent) : AnyShapeStyle(.primary.opacity(0.08)), in: .capsule).contentShape(.capsule)
+        }
+        .buttonStyle(.plain).accessibilityLabel("\(label) \(e.title)").accessibilityAddTraits(on ? .isSelected : [])
+    }
+}

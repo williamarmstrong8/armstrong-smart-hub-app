@@ -646,6 +646,7 @@ private struct WeekPage: View {
                 }
             }
         } else { Waiting(error: nil) }
+        if let found = desk.cityEvents { CityEventsPanel(found: found) }
     }
 }
 

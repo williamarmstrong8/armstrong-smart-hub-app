@@ -16,7 +16,7 @@ struct Automation: Codable, Identifiable, Equatable {
         var from: Double?
         var at: Double?
     }
-    enum Runner: String, Codable { case notify, jarvis, agent, claude }
+    enum Runner: String, Codable { case notify, jarvis, agent, claude, muse }
 
     var id: String?
     var name = ""
@@ -26,6 +26,8 @@ struct Automation: Codable, Identifiable, Equatable {
     var targetName: String?
     var schedule = When()
     var timeZone = TimeZone.current.identifier
+    /// Goes by the clock wherever you are: the hub moves `timeZone` along with you.
+    var local: Bool?
     var tell = "push"
     var lateMinutes = 360
     var paused = false
@@ -44,7 +46,7 @@ struct Automation: Codable, Identifiable, Equatable {
             let days = Set(schedule.days ?? []), names = Calendar.current.shortWeekdaySymbols
             let which = days.count == 7 ? "Every day" : days == [1, 2, 3, 4, 5] ? "Weekdays" : days == [0, 6] ? "Weekends" : days.sorted().map { names[$0] }.joined(separator: ", ")
             let zone = TimeZone(identifier: timeZone), away = zone?.secondsFromGMT() != TimeZone.current.secondsFromGMT()
-            return "\(which) at \(Self.clock(schedule.time ?? "08:00").formatted(date: .omitted, time: .shortened))" + (away ? " in \(Self.city(timeZone))" : "")
+            return "\(which) at \(Self.clock(schedule.time ?? "08:00").formatted(date: .omitted, time: .shortened))" + (local == true ? ", wherever you are" : away ? " in \(Self.city(timeZone))" : "")
         }
     }
     static func city(_ zone: String) -> String { zone.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? zone }
@@ -104,6 +106,9 @@ final class AutomationsModel: ObservableObject {
     @Published private(set) var saving = false
     @Published private(set) var saveError: String?
     @Published private(set) var working = 0
+
+    /// Asks Muse something and waits for the answer.
+    var askMuse: ((String) async -> MuseChat.Answer)?
 
     private let hub = HubClient.shared
     private let messages: MessagesModel
@@ -250,15 +255,23 @@ final class AutomationsModel: ObservableObject {
         let hold = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: run.name)
         defer { working -= 1; ProcessInfo.processInfo.endActivity(hold) }
         let result: Result<String, HubError>
+        // Only when nothing went out, so trying again can't do it twice.
+        var again = false
         switch run.runner {
         case .agent: result = await text(run)
         case .claude: result = await claude(run)
+        case .muse:
+            switch await askMuse?(run.prompt) ?? .notSent("Muse isn't set up in this app.") {
+            case .said(let answer): result = .success(answer)
+            case .notSent(let why): result = .failure(HubError(message: why)); again = true
+            case .unclear(let why): result = .failure(HubError(message: why))
+            }
         default: result = .failure(HubError(message: "This Mac doesn't know how to run that. Update Armstrong Hub."))
         }
         var body: [String: Any] = ["action": "report", "runId": run.id]
         switch result {
         case .success(let note): body["ok"] = true; body["note"] = note
-        case .failure(let e): body["ok"] = false; body["error"] = e.message
+        case .failure(let e): body["ok"] = false; body["error"] = e.message; body["retry"] = again
         }
         // The work is done either way: keep trying to say so if the hub can't be reached for a moment.
         for wait in [2, 5, 15, 30, 60, 0] {

@@ -140,6 +140,7 @@ final class DeskModel: ObservableObject {
         muse.watching = { [weak self] in self.map { !$0.museIsLive && $0.watching(.muse) } ?? false }
         muse.news = { [weak self] in self?.museNews[false] = $0; self?.tellMuse() }
         instinct.news = { [weak self] in self?.notify(.instinct, $0) }
+        automations.askMuse = { [weak self] in await self?.museChat.ask($0) ?? .notSent("Muse isn't set up in this app.") }
         muse.start()
         museChat.start()
         pins.agents = { [weak self] in Set((self?.board.agents.map(\.id) ?? []) + [self?.instinct.handle].compactMap { $0 }) }
@@ -155,6 +156,7 @@ final class DeskModel: ObservableObject {
         // A finished change shows in the notch too.
         every(30, hidden: true) { await $0.loadJobs() }
         every(60) { if $0.page == .brain || $0.brain == nil { await $0.loadBrain() } }
+        every(60) { if $0.page == .today { await $0.loadEvents() } }
         every(120) { await $0.loadProjects(); await $0.loadTitles(); await $0.loadWeek() }
         every(300) { await $0.loadFitness() }
         every(900) { await $0.loadFinances() }
@@ -187,11 +189,32 @@ final class DeskModel: ObservableObject {
             async let place: Void = loadWhere()
             _ = await (lights, schedule, house, place)
         case .projects: await loadProjects()
-        case .today: await loadWeek()
+        case .today: await loadWeek(); await loadEvents()
         case .music: await notch.loadMusic(); await notch.loadPlaylists()
         case .watch: await loadTitles(); await notch.loadTV(); tvChecked = true
         case .servers: await loadPis()
         case .brain: await loadBrain()
+        }
+    }
+
+    /// Things to do in New York that Muse found.
+    @Published private(set) var cityEvents: CityEvents?
+    @Published private(set) var eventsError: String?
+    private func loadEvents() async {
+        do {
+            let found = try JSONDecoder().decode(CityEvents.self, from: JSONSerialization.data(withJSONObject: try await hub.get("/api/mobile/events")))
+            if found != cityEvents { cityEvents = found }
+            eventsError = nil
+        } catch { eventsError = error is DecodingError ? "The hub on the Pi needs its events update." : error.localizedDescription }
+    }
+    func rate(_ e: CityEvent, _ pick: String) {
+        guard e.pick != pick, let i = cityEvents?.events.firstIndex(where: { $0.id == e.id }) else { return }
+        cityEvents?.events[i].pick = pick
+        Task {
+            var failed: String?
+            do { _ = try await hub.post("/api/mobile/events", ["id": e.id, "pick": pick]) } catch { failed = error.localizedDescription }
+            await loadEvents()
+            if let failed { eventsError = "That wasn't saved: \(failed)" }
         }
     }
 

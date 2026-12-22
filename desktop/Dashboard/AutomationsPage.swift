@@ -7,6 +7,7 @@ struct RunnerFace: View {
         switch automation.runner {
         case .jarvis: Orb(agent: .jarvis, size: size)
         case .claude: Orb(agent: .claude, size: size)
+        case .muse: Orb(agent: .muse, size: size)
         case .agent: AgentFace(agent: BoardAgent(id: automation.target ?? "", name: automation.targetName ?? "Agent"), size: size)
         case .notify: Image(systemName: "bell.fill").font(.system(size: size * 0.4)).foregroundStyle(.white).frame(width: size, height: size).background(Glass.accent, in: .circle)
         }
@@ -191,7 +192,7 @@ private struct AutomationEditor: View {
                 group("Who does it") {
                     ScrollView(.horizontal) {
                         HStack(spacing: 10) {
-                            who("Reminder", .notify); who("Jarvis", .jarvis); who("Claude", .claude)
+                            who("Reminder", .notify); who("Jarvis", .jarvis); who("Claude", .claude); who("Muse", .muse)
                             ForEach(board.agents) { who($0.name, .agent, $0) }
                         }
                         .padding(2)
@@ -275,6 +276,7 @@ private struct AutomationEditor: View {
         case .notify: "Sent as you write it. Runs on the Pi, so it doesn't need this Mac."
         case .jarvis: "Lights, music, TV and weather. Runs on the Pi, so it doesn't need this Mac."
         case .claude: "Works in one project with your usual permissions. Runs when this Mac is awake and the app is open."
+        case .muse: "Asks Muse in your chat with it, waits for the answer and logs it. {where} becomes where you are and the time there. Runs when this Mac is awake and the app is open."
         case .agent: "Texts \(v.targetName ?? "the agent") from your number. Runs when this Mac is awake and the app is open."
         }
     }
@@ -283,11 +285,12 @@ private struct AutomationEditor: View {
         case .notify: "Take the trash out"
         case .jarvis: "Turn off every light and tell me tomorrow's weather"
         case .claude: "Check for failing tests and tell me what broke"
+        case .muse: "Check my calendar for today and tell me what clashes"
         case .agent: "Send me anything urgent from my inbox"
         }
     }
     private func ready(_ v: Automation) -> Bool {
-        !v.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (v.schedule.type != "weekly" || v.schedule.days?.isEmpty == false) && ([.notify, .jarvis].contains(v.runner) || v.target != nil)
+        !v.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (v.schedule.type != "weekly" || v.schedule.days?.isEmpty == false) && ([.notify, .jarvis, .muse].contains(v.runner) || v.target != nil)
     }
 
     @ViewBuilder private func when(_ v: Automation) -> some View {
@@ -326,7 +329,8 @@ private struct AutomationEditor: View {
             }
             HStack(spacing: 12) {
                 DatePicker("At", selection: Binding(get: { Automation.clock(v.schedule.time ?? "08:00") }, set: { a.wrappedValue.schedule.time = Automation.time($0) }), displayedComponents: .hourAndMinute).fixedSize()
-                Picker("Zone", selection: a.timeZone) {
+                Picker("Zone", selection: Binding(get: { v.local == true ? "" : v.timeZone }, set: { a.wrappedValue.local = $0.isEmpty; if !$0.isEmpty { a.wrappedValue.timeZone = $0 } })) {
+                    Text("Wherever I am").tag("")
                     ForEach(zones(v), id: \.self) { Text("\(Automation.city($0)) time").tag($0) }
                 }
                 .labelsHidden().fixedSize()

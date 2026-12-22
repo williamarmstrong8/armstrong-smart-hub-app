@@ -176,34 +176,79 @@ final class MuseChat: ObservableObject {
     func send(_ text: String) {
         guard !sending else { return }
         sending = true
+        Task { if await deliver(text) == .unavailable { fallback?(text) } }
+    }
+
+    private enum Delivery { case sent, unavailable, refused, unsure }
+
+    /// Types it into the page and watches for it in the conversation. `sending` is already set.
+    private func deliver(_ text: String) async -> Delivery {
         trouble = nil
         pending = ChatLine(role: .you, text: text)
         publish()
-        Task {
-            defer { sending = false; pending = nil; publish() }
-            // The page may still be opening.
-            for _ in 0..<20 where !ready { try? await Task.sleep(for: .milliseconds(500)) }
-            guard ready, page.signedIn, !page.onScreen else { return fallback?(text) ?? () }
-            let before = total, last = lines.last?.id
-            let result = try? await page.web.callAsyncJavaScript(Self.type, arguments: ["text": text], contentWorld: .defaultClient) as? String
-            if result == "nobox" { return fallback?(text) ?? () }
-            guard result == "sent" else {
-                trouble = ChatLine(role: .jarvis, text: "Muse's page didn't take the message, so it wasn't sent. “Show Muse's page” is in the menu above.", failed: true)
-                return await page.saveLayout()
-            }
-            waiting = Date()
-            asked = last
-            steady = 0
-            // It's gone out once it stands in the conversation.
-            let mine = Self.plain(text)
-            for _ in 0..<40 {
-                if total > before, lines.contains(where: { $0.role == .you && Self.plain($0.text) == mine }) { return }
-                try? await Task.sleep(for: .milliseconds(400))
-            }
-            waiting = nil
-            trouble = ChatLine(role: .jarvis, text: "That may not have reached Muse. Check “Show Muse's page” in the menu above before sending it again.", failed: true)
+        defer { sending = false; pending = nil; publish() }
+        // The page may still be opening.
+        for _ in 0..<20 where !ready { try? await Task.sleep(for: .milliseconds(500)) }
+        guard ready, page.signedIn, !page.onScreen else { return .unavailable }
+        let before = total, last = lines.last?.id
+        let result = try? await page.web.callAsyncJavaScript(Self.type, arguments: ["text": text], contentWorld: .defaultClient) as? String
+        if result == "nobox" { return .unavailable }
+        guard result == "sent" else {
+            trouble = ChatLine(role: .jarvis, text: "Muse's page didn't take the message, so it wasn't sent. “Show Muse's page” is in the menu above.", failed: true)
             await page.saveLayout()
+            return .refused
         }
+        waiting = Date()
+        asked = last
+        steady = 0
+        // It's gone out once it stands in the conversation.
+        let mine = Self.plain(text)
+        for _ in 0..<40 {
+            if total > before, lines.contains(where: { $0.role == .you && Self.plain($0.text) == mine }) { return .sent }
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        waiting = nil
+        trouble = ChatLine(role: .jarvis, text: "That may not have reached Muse. Check “Show Muse's page” in the menu above before sending it again.", failed: true)
+        await page.saveLayout()
+        return .unsure
+    }
+
+    // MARK: Automations
+
+    enum Answer { case said(String), notSent(String), unclear(String) }
+    private var asking = false
+
+    /// Sends an automation's message and waits for the whole answer. Muse is asked to end with a line saying DONE;
+    /// without one, a long silence counts as the end. Only live: an emailed answer can take too long to wait for.
+    func ask(_ text: String) async -> Answer {
+        while asking { try? await Task.sleep(for: .seconds(2)) }
+        asking = true
+        defer { asking = false }
+        guard page.signedIn else { return .notSent("Muse isn't signed in on this Mac. Open Muse in Armstrong Hub and sign in.") }
+        // After the Mac wakes, the page takes a moment. A message of yours on its way goes first.
+        for _ in 0..<90 where !ready || sending || page.onScreen { try? await Task.sleep(for: .seconds(1)) }
+        guard ready, !sending, !page.onScreen else { return .notSent("Muse's page wasn't ready.") }
+        sending = true
+        switch await deliver(text) {
+        case .sent: break
+        case .unavailable, .refused: return .notSent("Muse's page didn't take the message.")
+        case .unsure: return .unclear("It may not have reached Muse. Check your chat with Muse.")
+        }
+        let mine = Self.plain(text), start = Date()
+        var said = "", changed = Date()
+        while Date().timeIntervalSince(start) < 40 * 60 {
+            try? await Task.sleep(for: .seconds(2))
+            guard ready, let i = lines.lastIndex(where: { $0.role == .you && Self.plain($0.text) == mine }) else { continue }
+            let answer = lines.suffix(from: i + 1).filter { $0.role == .jarvis }
+            let now = answer.map(\.text).joined(separator: "\n\n")
+            if now != said { said = now; changed = Date() }
+            guard !said.isEmpty else { continue }
+            if let end = said.range(of: #"(^|\n)\W*DONE\W*$"#, options: .regularExpression) { return .said(String(said[..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)) }
+            let quiet = Date().timeIntervalSince(changed)
+            if let choices = answer.last?.choices, !choices.isEmpty, quiet > 30 { return .said("Muse needs an answer from you: \(choices.joined(separator: " or ")).\n\n\(said)") }
+            if quiet > 10 * 60 { break }
+        }
+        return said.isEmpty ? .unclear("Muse got the message but hadn't answered after 40 minutes. When it does, it's in your chat with Muse.") : .said(said)
     }
     private static func plain(_ s: String) -> String { s.filter { !$0.isWhitespace } }
 
