@@ -2,8 +2,8 @@ import Foundation
 import Security
 import SwiftUI
 
-// Clicking Muse opens its own app, the quick way to talk to it. This is Muse by email, for longer jobs: what you type
-// goes out from your Gmail, and what it answers comes back here with a notification.
+// Muse is an agent that only speaks email. Here it's a chat like the others: what you type goes out from your
+// Gmail, and what it answers comes back into the same conversation.
 
 @MainActor
 final class MuseModel: ObservableObject {
@@ -21,9 +21,6 @@ final class MuseModel: ObservableObject {
         /// How many of the last lines you haven't looked at.
         var fresh: Int?
     }
-    /// The Muse app, when it's on this Mac. It has no way in for other apps, beyond opening it.
-    static var app: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.meta.endo") }
-
     struct Setup: Codable, Equatable { var account = ""; var agent = "" }
 
     @Published private(set) var setup = Setup()
@@ -197,7 +194,17 @@ final class MuseModel: ObservableObject {
         news?(lines.last.map { AgentNotice(agent: .muse, text: $0.text, count: lines.count, at: $0.at ?? Date(), failed: $0.failed) })
     }
 
+    /// Muse sometimes answers in its own app and never by email. Waiting on that forever says it's busy when it isn't.
+    private func giveUp() {
+        guard let since = chat?.waiting, Date().timeIntervalSince(since) > (testing ? 8 : 900) else { return }
+        chat?.waiting = nil
+        chat?.lines.append(Line(mine: false, text: "No answer by email yet. Muse may have answered in its own app. If it still emails, you'll see it here."))
+        saveChat()
+        publish()
+    }
+
     private func look() async {
+        defer { giveUp() }
         guard let reader, let c = chat, !c.ids.isEmpty else { return }
         do {
             let got = try await reader.messages(from: [setup.agent, "mailer-daemon@"], after: c.uid, validity: c.validity, since: c.started)
@@ -300,8 +307,8 @@ struct MuseSetup: View {
             HStack(spacing: 14) {
                 Orb(agent: .muse, working: muse.connecting, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(muse.connected ? "Email settings" : "Email Muse").font(.system(size: 22, weight: .light))
-                    Text("Good for longer jobs. Your message goes out from your Gmail, and you get a notification when Muse answers.").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text(muse.connected ? "Email settings" : "Connect Muse").font(.system(size: 22, weight: .light))
+                    Text("Muse works by email. Your messages go out from your Gmail, and its answers show up here.").font(.system(size: 13)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Button { withAnimation(Glass.open) { if muse.connected { muse.editing = false } else { desk.barOpen = false } } } label: { Image(systemName: muse.connected ? "xmark" : "chevron.down").padding(4).contentShape(.rect) }
