@@ -2,8 +2,8 @@ import Foundation
 import Security
 import SwiftUI
 
-// Muse is an agent that only speaks email. Here it's a chat like the others: what you type goes out from your
-// Gmail, and what it answers comes back into the same conversation.
+// Clicking Muse opens its own app, the quick way to talk to it. This is Muse by email, for longer jobs: what you type
+// goes out from your Gmail, and what it answers comes back here with a notification.
 
 @MainActor
 final class MuseModel: ObservableObject {
@@ -21,6 +21,9 @@ final class MuseModel: ObservableObject {
         /// How many of the last lines you haven't looked at.
         var fresh: Int?
     }
+    /// The Muse app, when it's on this Mac. It has no way in for other apps, beyond opening it.
+    static var app: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.meta.endo") }
+
     struct Setup: Codable, Equatable { var account = ""; var agent = "" }
 
     @Published private(set) var setup = Setup()
@@ -297,8 +300,8 @@ struct MuseSetup: View {
             HStack(spacing: 14) {
                 Orb(agent: .muse, working: muse.connecting, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(muse.connected ? "Email settings" : "Connect Muse").font(.system(size: 22, weight: .light))
-                    Text("Muse works by email. Your messages go out from your Gmail, and its answers show up here.").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text(muse.connected ? "Email settings" : "Email Muse").font(.system(size: 22, weight: .light))
+                    Text("Good for longer jobs. Your message goes out from your Gmail, and you get a notification when Muse answers.").font(.system(size: 13)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Button { withAnimation(Glass.open) { if muse.connected { muse.editing = false } else { desk.barOpen = false } } } label: { Image(systemName: muse.connected ? "xmark" : "chevron.down").padding(4).contentShape(.rect) }

@@ -231,7 +231,11 @@ private struct AgentSpot: View {
         } isTargeted: { target = $0 }
         .help(notice.map { String($0.preview.characters) } ?? "Tell \(spot.name) something")
         .contextMenu {
-            Button("Message \(spot.name)") { desk.talk(to: spot) }
+            Button(spot.own == .muse && MuseModel.app != nil ? "Open the Muse app" : "Message \(spot.name)") { desk.talk(to: spot) }
+            if spot.own == .muse, MuseModel.app != nil {
+                Button("Email Muse") { desk.emailMuse() }
+                if !(desk.threads[.muse]?.lines.isEmpty ?? true) { Button("Show emails") { desk.agent = .muse; desk.openChat() } }
+            }
             Button("Speak to \(spot.name)") { desk.speak(to: spot) }
             if notice != nil { Button("Mark reply as seen") { desk.dismiss(spot.id) } }
             Divider()
@@ -255,7 +259,7 @@ private struct AgentSpot: View {
         let thread = desk.threads[own]
         if let n = desk.notices.first(where: { $0.id == own.rawValue }) { return (String(n.preview.characters), thread?.busy == true, true) }
         if thread?.busy == true { return (thread?.activity ?? "Thinking…", true, false) }
-        if desk.needsSetup(own) { return ("Not connected", false, false) }
+        if desk.needsSetup(own), own != .muse || MuseModel.app == nil { return ("Not connected", false, false) }
         switch own {
         case .claude:
             let all = desk.sessions ?? [], working = all.count { $0.state == .working }, waiting = desk.waitingSessions.count

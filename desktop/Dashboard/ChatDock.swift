@@ -132,7 +132,7 @@ struct ComposeBar: View {
         switch desk.agent {
         case .jarvis: "Lights, music, timers, anything…"
         case .claude: "Ask about or change this project…"
-        case .muse: "Ask Muse anything…"
+        case .muse: "Email Muse…"
         case .instinct: "Ask Instinct anything…"
         case .builder: "Describe a change to your app…"
         case .team: desk.answering != nil && place == .sidebar ? "Reply to \(desk.taskAgent?.name ?? "it")…" : desk.taskAgent.map { "Give \($0.name) a task…" } ?? "Add an agent to the board first…"

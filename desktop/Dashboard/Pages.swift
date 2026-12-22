@@ -229,7 +229,8 @@ private struct AgentsPage: View {
                         .padding(18).contentShape(.rect(cornerRadius: Glass.radius))
                         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Glass.radius))
                     }
-                    .buttonStyle(.plain).help("Message \(a.name)")
+                    .buttonStyle(.plain).help(a == .muse && MuseModel.app != nil ? "Open the Muse app" : "Message \(a.name)")
+                    .contextMenu { if a == .muse { Button("Email Muse") { desk.emailMuse() } } }
                 }
             }
             BoardSection()
@@ -282,7 +283,7 @@ private struct AgentsPage: View {
     }
 
     private func status(_ a: DeskModel.Agent) -> String {
-        if a == .muse, !muse.connected { return "Not connected" }
+        if a == .muse, !muse.connected, MuseModel.app == nil { return "Not connected" }
         if a == .instinct, !instinct.connected { return "Not connected" }
         if a == .muse && muse.unread || a == .instinct && instinct.unread { return "New reply" }
         if busy(a) { return "Working" }

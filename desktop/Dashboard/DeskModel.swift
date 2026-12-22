@@ -64,7 +64,7 @@ final class DeskModel: ObservableObject {
         case .session: openInClaude(thing.id)
         case .event: open(.today)
         case .title: open(.watch)
-        case .reply: if let spot = spot(thing.id) { talk(to: spot); if hasConversation { openChat() } }
+        case .reply: if let spot = spot(thing.id) { if spot.own == .muse { agent = .muse } else { talk(to: spot) }; if hasConversation { openChat() } }
         }
     }
 
@@ -268,7 +268,7 @@ final class DeskModel: ObservableObject {
             switch self {
             case .jarvis: "Runs the house"
             case .claude: "Works in your projects"
-            case .muse: "Answers by email"
+            case .muse: "Runs your errands"
             case .instinct: "Answers by text"
             case .builder: "Changes your apps"
             case .team: "Tasks for the agents you text"
@@ -326,11 +326,24 @@ final class DeskModel: ObservableObject {
 
     /// Picks an agent: the sidebar when it has something to show you, else the bar to tell it something.
     func talk(to agent: Agent, about project: Project? = nil) {
+        // Muse is quickest in its own app. An emailed answer you haven't read comes first.
+        if agent == .muse, !muse.unread, openMuse() { return }
         self.agent = agent
         if let project { claudeProject = project.id }
         let news = notices.contains { $0.id == chosen?.id } || agent == .team && openTasks.contains { board.column($0) == .you }
         if !needsSetup(agent), project == nil, news || thread.busy && !agent.takesMore || chatOpen && hasConversation { openChat() } else { compose() }
     }
+
+    /// Brings up the Muse app. False when it isn't on this Mac: then Muse goes by email.
+    @discardableResult func openMuse() -> Bool {
+        guard let app = MuseModel.app else { return false }
+        dictation.cancel()
+        withAnimation(Glass.open) { barOpen = false; if agent == .muse { chatOpen = false } }
+        NSWorkspace.shared.openApplication(at: app, configuration: .init()) { _, error in if error != nil { DispatchQueue.main.async { NSSound.beep() } } }
+        return true
+    }
+    /// For longer jobs: you get a notification when it answers.
+    func emailMuse() { agent = .muse; compose() }
 
     func compose() {
         // An open conversation has the bar's place to itself; the agents get it back.
@@ -392,7 +405,8 @@ final class DeskModel: ObservableObject {
     }
 
     func speak(to spot: Spot) {
-        talk(to: spot)
+        // Speech is written into the bar here, so for Muse it goes by email.
+        if spot.own == .muse { emailMuse() } else { talk(to: spot) }
         if !needsSetup(agent), !dictation.on { toggleSpeaking() }
     }
     /// The microphone writes into the message bar. Nothing goes out until you send it.
@@ -406,7 +420,7 @@ final class DeskModel: ObservableObject {
     /// Writes the message to the agent for you to check and send.
     func hand(_ pin: Pin, to spot: Spot) {
         ask(pin.thing?.kind == .link ? (pin.text == pin.thing!.id ? pin.text : "\(pin.text)\n\(pin.thing!.id)") : pin.conversation == nil ? pin.text : "\(pin.name ?? "Someone") texted me: “\(pin.text)”\n\nHelp me write a reply.", spot)
-        handing = pin.id
+        if spot.own == .muse, MuseModel.app != nil { pins.give(pin.id, to: spot.id) } else { handing = pin.id }
     }
     func hand(dropped text: String, to spot: Spot) -> Bool {
         if let id = Self.pinned(text) {
@@ -417,6 +431,13 @@ final class DeskModel: ObservableObject {
     }
     private func ask(_ text: String, _ spot: Spot) {
         dictation.cancel()
+        // The Muse app can't be handed text, so it's copied for you to paste there.
+        if spot.own == .muse, MuseModel.app != nil {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            openMuse()
+            return
+        }
         // Always the bar: in the sidebar it would be a reply to something else.
         if let own = spot.own { agent = own } else { agent = .team; boardAgent = spot.id }
         compose()

@@ -322,7 +322,7 @@ private struct PinNote: View {
                 .font(.system(size: 15, weight: .medium))
             }
             if pin.done == nil, let spot = pin.given.flatMap(desk.spot) {
-                Button { desk.talk(to: spot); if desk.hasConversation { desk.openChat() } } label: {
+                Button { desk.talk(to: spot); if desk.hasConversation, spot.own != .muse { desk.openChat() } } label: {
                     HStack(spacing: 6) { SpotFace(spot: spot, size: 18); Text("With \(spot.name)").font(.system(size: 12, weight: .medium)) }.contentShape(.rect)
                 }
                 .buttonStyle(.plain).help("Open the chat with \(spot.name)")

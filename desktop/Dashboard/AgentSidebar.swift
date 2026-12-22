@@ -38,6 +38,7 @@ struct AgentSidebar: View {
             Spacer(minLength: 0)
             Menu {
                 if desk.agent == .claude, let session = desk.thread.session, !desk.thread.busy { Button("Continue in Claude") { desk.openInClaude(session) } }
+                if desk.agent == .muse, MuseModel.app != nil { Button("Open the Muse app") { desk.openMuse() } }
                 if desk.agent == .muse { Button("Email settings") { desk.muse.editing = true; desk.compose() } }
                 if desk.agent == .instinct { Button("Change conversation") { desk.instinct.choosing = true; desk.compose() } }
                 if desk.agent == .team { Button("Open the board") { desk.open(.agents) } } else { Button("New chat") { desk.newChat(); desk.compose() } }
