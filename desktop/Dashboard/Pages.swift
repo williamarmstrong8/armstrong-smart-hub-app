@@ -25,6 +25,7 @@ struct PageView: View {
                 case .house: HousePage()
                 case .projects: if let p = desk.project { ProjectPage(project: p) } else { ProjectsPage() }
                 case .today: WeekPage()
+                case .events: CityEventsPanel(found: desk.cityEvents)
                 case .music: MusicPage()
                 case .watch: WatchPage()
                 case .servers: ServersPage()
@@ -41,7 +42,7 @@ struct PageView: View {
     }
 }
 
-private struct Waiting: View {
+struct Waiting: View {
     let error: String?
     var body: some View { Quiet(error: error).frame(height: 120).panel() }
 }
@@ -646,7 +647,6 @@ private struct WeekPage: View {
                 }
             }
         } else { Waiting(error: nil) }
-        if let found = desk.cityEvents { CityEventsPanel(found: found) }
     }
 }
 

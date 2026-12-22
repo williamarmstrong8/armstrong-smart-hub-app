@@ -447,6 +447,8 @@ private struct GlanceStrip: View {
             glance(.house, on > 0 ? "house.fill" : "house", on > 0 ? "Smart Home, \(on) on" : nil)
             let unread = (messages.conversations ?? []).count { messages.unread($0) > 0 }
             glance(.messages, "message", messages.problem == .denied ? "Connect" : messages.problem != nil ? "Not available" : unread > 0 ? "\(unread) new" : nil, loud: unread > 0)
+            let unrated = (desk.cityEvents?.events ?? []).count { $0.pick == nil }
+            glance(.events, "ticket", desk.cityEvents == nil ? missing(desk.eventsError) : unrated > 0 ? "\(unrated) to rate" : nil, loud: unrated > 0)
             let coming = (desk.titles ?? []).count { !$0.ready && $0.progress > 0 }
             glance(.watch, "film", desk.titles.map { t in coming > 0 ? "\(coming) downloading" : "\(t.count { $0.ready }) ready" } ?? missing(desk.watchError))
             HStack(spacing: 0) {

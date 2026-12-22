@@ -9,7 +9,7 @@ import WebKit
 @MainActor
 final class MuseChat: ObservableObject {
     /// One message on the page.
-    private struct Row: Decodable, Equatable { var mine: Bool; var text: String; var choices: [String] }
+    private struct Row: Decodable, Equatable { var mine: Bool; var text: String; var choices: [String]; var stuck: Bool? }
     private struct Look: Decodable { var ready: Bool; var signedOut: Bool; var busy: Bool; var total: Int; var rows: [Row] }
 
     let page: MuseLive
@@ -23,6 +23,8 @@ final class MuseChat: ObservableObject {
 
     private var lines: [ChatLine] = []
     private var total = 0
+    /// Your newest message is on the page but hasn't reached Muse: the page says "Still sending" under it.
+    private var stuck = false
     /// Sent, but not in the conversation yet.
     private var pending: ChatLine?
     private var trouble: ChatLine? { didSet { missed = trouble != nil && !watching(); troubleAt = Date(); tell() } }
@@ -78,6 +80,7 @@ final class MuseChat: ObservableObject {
         let old = lines
         lines = Self.match(old, look.rows.suffix(40))
         total = look.total
+        stuck = look.rows.last { $0.mine }?.stuck == true
         // The first look after opening the app: everything up to what you'd seen is old.
         if !looked, let last = lines.last(where: { $0.role == .jarvis }) {
             looked = true
@@ -201,16 +204,51 @@ final class MuseChat: ObservableObject {
         waiting = Date()
         asked = last
         steady = 0
-        // It's gone out once it stands in the conversation.
         let mine = Self.plain(text)
-        for _ in 0..<40 {
-            if total > before, lines.contains(where: { $0.role == .you && Self.plain($0.text) == mine }) { return .sent }
-            try? await Task.sleep(for: .milliseconds(400))
+        var shown = false
+        for _ in 0..<40 where !shown {
+            shown = total > before && lines.contains { $0.role == .you && Self.plain($0.text) == mine }
+            if !shown { try? await Task.sleep(for: .milliseconds(400)) }
+        }
+        // The page shows a message before it has gone out, and says so under it only after a while.
+        if shown {
+            if await wentOut(mine) { return .sent }
+            // Its connection has died. A fresh page shows only what Muse has, so what's missing there is safe to send again.
+            await reopen()
+            if await wentOut(mine) { return .sent }
+            if ready, !page.onScreen, !lines.contains(where: { $0.role == .you && Self.plain($0.text) == mine }),
+               (try? await page.web.callAsyncJavaScript(Self.type, arguments: ["text": text], contentWorld: .defaultClient) as? String) == "sent" {
+                try? await Task.sleep(for: .seconds(4))
+                if await wentOut(mine) { return .sent }
+            }
         }
         waiting = nil
         trouble = ChatLine(role: .jarvis, text: "That may not have reached Muse. Check “Show Muse's page” in the menu above before sending it again.", failed: true)
         await page.saveLayout()
         return .unsure
+    }
+
+    /// True once the message has stood in the conversation for a while without "Still sending", or Muse has answered it.
+    private func wentOut(_ mine: String) async -> Bool {
+        var clean = 0
+        for _ in 0..<30 {
+            if ready, let i = lines.lastIndex(where: { $0.role == .you && Self.plain($0.text) == mine }) {
+                if !stuck, lines[(i + 1)...].contains(where: { $0.role == .jarvis }) { return true }
+                clean = stuck ? 0 : clean + 1
+                if clean >= 15 { return true }
+            } else { clean = 0 }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        return false
+    }
+
+    private func reopen() async {
+        ready = false
+        page.load()
+        // The old page can still answer for a moment.
+        try? await Task.sleep(for: .seconds(4))
+        for _ in 0..<30 where !ready { try? await Task.sleep(for: .seconds(1)) }
+        try? await Task.sleep(for: .seconds(3))
     }
 
     // MARK: Automations
@@ -301,7 +339,10 @@ final class MuseChat: ObservableObject {
         const m = r.querySelector('[class~="group/msg"]');
         if (m || r.querySelector('.opacity-100')) {
           drawn = true;
-          out.push({ e: r, mine: !!m && m.classList.contains('ms-auto'), text: tidy(words(r)), buttons: m && m.classList.contains('ms-auto') ? [] : buttons(r) });
+          const mine = !!m && m.classList.contains('ms-auto');
+          let text = tidy(words(r)), stuck = false;
+          if (mine) { const t = text.replace(/\\n+(still sending|sending|not sent|not delivered|failed to send|couldn.t send)[^\\n]*$/i, ''); stuck = t !== text; text = t; }
+          out.push({ e: r, mine, stuck, text, buttons: mine ? [] : buttons(r) });
         } else if (drawn) {
           const s = r.querySelector('.sr-only');
           if (s && s.textContent.trim()) out.push({ e: r, mine: false, text: s.textContent.trim(), buttons: [] });
@@ -315,7 +356,7 @@ final class MuseChat: ObservableObject {
     const s = document.getElementById('hatch-chat-scroll');
     if (scroll && s) s.scrollTop = s.scrollHeight;
     return JSON.stringify({ ready: !!(log && box), signedOut: false, busy: !!(log && log.querySelector('[aria-busy=true]')), total: log ? log.children.length : 0,
-      rows: messages().map(m => ({ mine: m.mine, text: m.text, choices: m.buttons.slice(0, 6).map(b => b.textContent.trim()) })) });
+      rows: messages().map(m => ({ mine: m.mine, stuck: !!m.stuck, text: m.text, choices: m.buttons.slice(0, 6).map(b => b.textContent.trim()) })) });
     """
     private static let type = common + """
     if (!box || box.disabled) return 'nobox';

@@ -18,6 +18,7 @@ struct CityEvent: Decodable, Identifiable, Equatable {
         style.timeZone = TimeZone(identifier: "America/New_York")!
         return Date(timeIntervalSince1970: start / 1000).formatted(style)
     }
+    var site: String { let host = link?.host() ?? "Open"; return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
     var link: URL? { url.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil } }
 }
 
@@ -27,15 +28,19 @@ struct CityEvents: Decodable, Equatable {
     var passed: Int
 }
 
-/// Under the week on the Calendar page: like or pass, and Muse hears it the next time it looks.
+/// The Events page: like or pass, and Muse hears it the next time it looks.
 struct CityEventsPanel: View {
-    let found: CityEvents
+    let found: CityEvents?
     @EnvironmentObject private var desk: DeskModel
     @State private var showsPassed = false
 
     var body: some View {
+        if let found { list(found) } else { Waiting(error: desk.eventsError) }
+    }
+
+    private func list(_ found: CityEvents) -> some View {
         let passed = found.events.filter { $0.pick == "pass" }, rest = found.events.filter { $0.pick != "pass" }
-        VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("Out in New York").font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Caption(found.liked + found.passed == 0 ? "Like or pass, and Muse learns what you enjoy" : "\(found.liked) liked, \(found.passed) passed. Muse learns from these")
@@ -62,7 +67,7 @@ struct CityEventsPanel: View {
                 choice(e, "like", "hand.thumbsup", "Like")
                 choice(e, "pass", "hand.thumbsdown", "Pass")
                 Spacer()
-                if let link = e.link { Link(link.host() ?? "Open", destination: link).font(.system(size: 12.5)).lineLimit(1).help(link.absoluteString) }
+                if let link = e.link { Link(destination: link) { Text(e.site).lineLimit(1).truncationMode(.middle) }.font(.system(size: 12.5)).help(link.absoluteString) }
             }
         }
         .padding(16).frame(maxWidth: .infinity, minHeight: 176, alignment: .topLeading)

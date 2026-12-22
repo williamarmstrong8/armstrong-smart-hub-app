@@ -3,7 +3,7 @@ import EventKit
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case finance, agents, messages, house, fitness, projects, today, music, watch, servers, brain
+    case finance, agents, messages, house, fitness, projects, today, events, music, watch, servers, brain
     var id: String { rawValue }
 
     var title: String {
@@ -15,6 +15,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .house: "Smart Home"
         case .projects: "Projects"
         case .today: "Calendar"
+        case .events: "Events"
         case .music: "Music"
         case .watch: "Movies & TV"
         case .servers: "Servers"
@@ -156,7 +157,7 @@ final class DeskModel: ObservableObject {
         // A finished change shows in the notch too.
         every(30, hidden: true) { await $0.loadJobs() }
         every(60) { if $0.page == .brain || $0.brain == nil { await $0.loadBrain() } }
-        every(60) { if $0.page == .today { await $0.loadEvents() } }
+        every(60) { await $0.loadEvents() }
         every(120) { await $0.loadProjects(); await $0.loadTitles(); await $0.loadWeek() }
         every(300) { await $0.loadFitness() }
         every(900) { await $0.loadFinances() }
@@ -189,7 +190,8 @@ final class DeskModel: ObservableObject {
             async let place: Void = loadWhere()
             _ = await (lights, schedule, house, place)
         case .projects: await loadProjects()
-        case .today: await loadWeek(); await loadEvents()
+        case .today: await loadWeek()
+        case .events: await loadEvents()
         case .music: await notch.loadMusic(); await notch.loadPlaylists()
         case .watch: await loadTitles(); await notch.loadTV(); tvChecked = true
         case .servers: await loadPis()
