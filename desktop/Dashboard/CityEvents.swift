@@ -9,7 +9,10 @@ struct CityEvent: Decodable, Identifiable, Equatable {
     let place: String
     let price: String
     let url: String?
-    let why: String
+    /// What happens there. Events from before Dec 22 have only why he might like them.
+    let summary: String?
+    let why: String?
+    let image: String?
     var pick: String?
 
     /// In New York's time, wherever this Mac is.
@@ -19,7 +22,9 @@ struct CityEvent: Decodable, Identifiable, Equatable {
         return Date(timeIntervalSince1970: start / 1000).formatted(style)
     }
     var site: String { let host = link?.host() ?? "Open"; return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
-    var link: URL? { url.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil } }
+    var link: URL? { Self.web(url) }
+    var photo: URL? { Self.web(image) }
+    private static func web(_ s: String?) -> URL? { s.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil } }
 }
 
 struct CityEvents: Decodable, Equatable {
@@ -57,11 +62,32 @@ struct CityEventsPanel: View {
     }
 
     private func card(_ e: CityEvent) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            photo(e)
+            words(e).padding(16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(.primary.opacity(0.05)).clipShape(.rect(cornerRadius: 20))
+        .opacity(e.pick == "pass" ? 0.6 : 1)
+    }
+
+    /// The event's own picture, or a ticket where there isn't one.
+    private func photo(_ e: CityEvent) -> some View {
+        Color.primary.opacity(0.06).frame(height: 150).overlay {
+            AsyncImage(url: e.photo, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+                if let image = phase.image { image.resizable().scaledToFill() }
+                else { Image(systemName: "ticket").font(.system(size: 26, weight: .light)).foregroundStyle(.tertiary) }
+            }
+        }
+        .clipped().accessibilityHidden(true)
+    }
+
+    private func words(_ e: CityEvent) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Caption([e.when, e.price].joined(separator: " · "))
             Text(e.title).font(.system(size: 15, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Caption([e.type.capitalized, e.place].filter { !$0.isEmpty }.joined(separator: " · "))
-            Text(e.why).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            Text(e.summary ?? e.why ?? "").font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(7).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             HStack(spacing: 8) {
                 choice(e, "like", "hand.thumbsup", "Like")
@@ -70,9 +96,7 @@ struct CityEventsPanel: View {
                 if let link = e.link { Link(destination: link) { Text(e.site).lineLimit(1).truncationMode(.middle) }.font(.system(size: 12.5)).help(link.absoluteString) }
             }
         }
-        .padding(16).frame(maxWidth: .infinity, minHeight: 176, alignment: .topLeading)
-        .background(.primary.opacity(0.05), in: .rect(cornerRadius: 20))
-        .opacity(e.pick == "pass" ? 0.6 : 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func choice(_ e: CityEvent, _ pick: String, _ symbol: String, _ label: String) -> some View {
