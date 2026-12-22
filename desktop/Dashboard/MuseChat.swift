@@ -288,7 +288,10 @@ final class MuseChat: ObservableObject {
         }
         return said.isEmpty ? .unclear("Muse got the message but hadn't answered after 40 minutes. When it does, it's in your chat with Muse.") : .said(said)
     }
-    private static func plain(_ s: String) -> String { s.filter { !$0.isWhitespace } }
+    /// What a message says, for finding it on the page, where an address you typed has become a link.
+    private static func plain(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\[([^\[\]]*)\]\(https?:[^)\s]*\)"#, with: "$1", options: .regularExpression).filter { !$0.isWhitespace }
+    }
 
     /// Presses one of the buttons Muse put under a message: an answer to pick, or its request for your OK.
     func choose(_ choice: String, under line: ChatLine) {
