@@ -10,6 +10,19 @@ struct AgentSidebar: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if desk.agent == .muse { MuseSignIn(live: desk.museLive) { answers } } else { answers }
+        }
+        .frame(width: Self.width)
+        // It can float over cards, so it needs more body than plain glass.
+        .background(.regularMaterial, in: .rect(cornerRadius: Glass.radius))
+        .glassEffect(.regular, in: .rect(cornerRadius: Glass.radius))
+        .shadow(color: .black.opacity(0.14), radius: 26, y: 10)
+        .onChange(of: desk.chosen?.id) { desk.looked() }
+        .accessibilityElement(children: .contain).accessibilityLabel("\(desk.chosen?.name ?? "Agent")'s answers")
+    }
+
+    private var answers: some View {
+        VStack(spacing: 0) {
             ScrollView {
                 Group { if desk.agent == .team { TaskList() } else { Lines() } }
                     .font(.system(size: 14)).textSelection(.enabled)
@@ -20,13 +33,6 @@ struct AgentSidebar: View {
             .scrollIndicators(.never)
             VStack(spacing: 10) { DictationTrouble(); ComposeBar(place: .sidebar) }.padding(12)
         }
-        .frame(width: Self.width)
-        // It can float over cards, so it needs more body than plain glass.
-        .background(.regularMaterial, in: .rect(cornerRadius: Glass.radius))
-        .glassEffect(.regular, in: .rect(cornerRadius: Glass.radius))
-        .shadow(color: .black.opacity(0.14), radius: 26, y: 10)
-        .onChange(of: desk.chosen?.id) { desk.looked() }
-        .accessibilityElement(children: .contain).accessibilityLabel("\(desk.chosen?.name ?? "Agent")'s answers")
     }
 
     private var header: some View {

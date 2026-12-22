@@ -103,6 +103,7 @@ final class DeskModel: ObservableObject {
     let dictation = Dictation()
     let automations: AutomationsModel
     let muse = MuseModel()
+    let museLive = MuseLive()
     let instinct: TextAgentModel
     private let hub = HubClient.shared
     private let reader = SessionReader()
@@ -329,7 +330,7 @@ final class DeskModel: ObservableObject {
         self.agent = agent
         if let project { claudeProject = project.id }
         // Muse is one running conversation, so it opens as one.
-        if agent == .muse, !needsSetup(agent), hasConversation { return openChat() }
+        if agent == .muse, !needsSetup(agent) && hasConversation || !museLive.signedIn { return openChat() }
         let news = notices.contains { $0.id == chosen?.id } || agent == .team && openTasks.contains { board.column($0) == .you }
         if !needsSetup(agent), project == nil, news || thread.busy && !agent.takesMore || chatOpen && hasConversation { openChat() } else { compose() }
     }
