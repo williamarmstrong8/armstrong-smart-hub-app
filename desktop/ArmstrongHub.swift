@@ -79,6 +79,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 if args.contains("--send"), !args.contains("--dictate") { self.desk.send() }
             }
         }
+        // `--things` pins one of everything else (only with a test database).
+        if args.contains("--things"), args.contains("--messages-db") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 9) {
+                guard let d = self.desk else { return }; let p = d.pins
+                p.add("https://www.example.com/cabins/aspen-lodge")
+                p.add(url: URL(fileURLWithPath: "/System/Library/Desktop Pictures"))
+                p.add(.init(kind: .reply, id: "jarvis"), "The dishwasher finished and the hall light is still on.")
+                if let e = d.week?.first(where: { $0.end > Date() }) { p.add(.init(event: e), e.title) }
+                if let x = d.projects?.first { p.add(.init(project: x), x.name) }
+                if let x = d.sessions?.first { p.add(.init(session: x), x.title) }
+                if let x = d.titles?.first { p.add(.init(title: x), x.name) }
+            }
+        }
         // Runs jobs from a hub on this Mac only, with made-up messages.
         if args.contains("--work"), args.contains("--messages-db"), HubClient.shared.baseURL.host() == "127.0.0.1" { desk.automations.startWorker() }
         if let i = args.firstIndex(of: "--talk"), i + 1 < args.count, let agent = DeskModel.Agent(rawValue: args[i + 1]) { desk.talk(to: agent) }

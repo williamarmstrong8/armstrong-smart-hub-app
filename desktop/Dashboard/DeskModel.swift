@@ -55,6 +55,19 @@ final class DeskModel: ObservableObject {
         messages.show(c)
     }
 
+    /// Goes to whatever a pin is about.
+    func open(_ thing: Pin.Thing) {
+        switch thing.kind {
+        case .link: if let url = URL(string: thing.id), ["http", "https"].contains(url.scheme?.lowercased()) { NSWorkspace.shared.open(url) }
+        case .file: if !NSWorkspace.shared.open(URL(fileURLWithPath: thing.id)) { NSSound.beep() }
+        case .project: open(.projects); project = projects?.first { $0.id == thing.id }
+        case .session: openInClaude(thing.id)
+        case .event: open(.today)
+        case .title: open(.watch)
+        case .reply: if let spot = spot(thing.id) { talk(to: spot); if hasConversation { openChat() } }
+        }
+    }
+
     func back() {
         if dictation.on { return dictation.cancel() }
         withAnimation(Glass.open) {
@@ -111,9 +124,10 @@ final class DeskModel: ObservableObject {
         muse.news = { [weak self] in self?.notify(.muse, $0) }
         instinct.news = { [weak self] in self?.notify(.instinct, $0) }
         muse.start()
-        every(3) { await $0.messages.refresh(); $0.pins.refresh(); await $0.board.refresh(); await $0.instinct.refresh(); $0.boardNews() }
+        pins.agents = { [weak self] in Set((self?.board.agents.map(\.id) ?? []) + [self?.instinct.handle].compactMap { $0 }) }
+        every(3) { await $0.messages.refresh(); await $0.pins.refresh(); await $0.board.refresh(); await $0.instinct.refresh(); $0.boardNews() }
         // Replies have to be noticed while the window is closed too.
-        every(5, hidden: true) { await $0.messages.refresh(); await $0.board.refresh(); await $0.instinct.refresh(); $0.boardNews() }
+        every(5, hidden: true) { await $0.messages.refresh(); await $0.pins.refresh(); await $0.board.refresh(); await $0.instinct.refresh(); $0.boardNews() }
         every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
         every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
         every(10) { await $0.automations.refresh() }
@@ -358,8 +372,15 @@ final class DeskModel: ObservableObject {
     }
     func spot(_ id: String) -> Spot? { spots.first { $0.id == id } }
     var chosen: Spot? { agent == .team ? taskAgent.flatMap { spot($0.id) } : spot(agent.rawValue) }
-    /// Claude sessions that stopped for you in the last three days.
-    var waitingSessions: [AgentSession] { (sessions ?? []).filter { $0.state == .needsYou && $0.at > Date().addingTimeInterval(-3 * 86400) } }
+    /// Claude sessions that stopped for you in the last three days, without the ones you've put away.
+    var waitingSessions: [AgentSession] { (sessions ?? []).filter { s in s.state == .needsYou && s.at > Date().addingTimeInterval(-3 * 86400) && putAway[s.id].map { s.at.timeIntervalSince1970 > $0 } ?? true } }
+    /// When each session you put away was last active: it comes back if it stops for you again.
+    @Published private var putAway = UserDefaults.standard.dictionary(forKey: "desk.sessionsPutAway") as? [String: Double] ?? [:]
+    func putAway(_ s: AgentSession) {
+        withAnimation(Glass.open) { putAway[s.id] = s.at.timeIntervalSince1970 }
+        putAway = putAway.filter { $0.value > Date().addingTimeInterval(-7 * 86400).timeIntervalSince1970 }
+        if messages.testFile == nil { UserDefaults.standard.set(putAway, forKey: "desk.sessionsPutAway") }
+    }
 
     func talk(to spot: Spot) {
         if let own = spot.own { talk(to: own) } else { newTask(for: spot.id) }
@@ -384,7 +405,7 @@ final class DeskModel: ObservableObject {
 
     /// Writes the message to the agent for you to check and send.
     func hand(_ pin: Pin, to spot: Spot) {
-        ask(pin.conversation == nil ? pin.text : "\(pin.name ?? "Someone") texted me: “\(pin.text)”\n\nHelp me write a reply.", spot)
+        ask(pin.thing?.kind == .link ? (pin.text == pin.thing!.id ? pin.text : "\(pin.text)\n\(pin.thing!.id)") : pin.conversation == nil ? pin.text : "\(pin.name ?? "Someone") texted me: “\(pin.text)”\n\nHelp me write a reply.", spot)
         handing = pin.id
     }
     func hand(dropped text: String, to spot: Spot) -> Bool {

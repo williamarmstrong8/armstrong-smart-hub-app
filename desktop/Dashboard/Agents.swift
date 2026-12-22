@@ -13,7 +13,7 @@ struct AgentSession: Identifiable, Equatable, Sendable {
 }
 
 final class SessionReader: @unchecked Sendable {
-    private struct Saved { let id, title, cwd: String; let detail: String?; let blocked: Bool; let at: Date; let turns: Int? }
+    private struct Saved { let id, title, cwd: String; let detail: String?; let blocked: Bool; let at, seen: Date; let turns: Int? }
     private var cache: [String: (Date, Saved?)] = [:]
     private let lock = NSLock()
 
@@ -23,7 +23,8 @@ final class SessionReader: @unchecked Sendable {
         var out: [AgentSession] = []
         for s in saved() {
             let live = running[s.id]
-            let state: AgentSession.State = waiting.contains(s.id) ? .needsYou : live?.busy == true ? .working : s.blocked ? .needsYou : .done
+            // A question only waits while its session is running, and one you've opened since it stopped isn't news.
+            let state: AgentSession.State = live != nil && waiting.contains(s.id) ? .needsYou : live?.busy == true ? .working : s.blocked && s.seen <= s.at ? .needsYou : .done
             out.append(AgentSession(id: s.id, title: live?.name ?? s.title, project: URL(fileURLWithPath: s.cwd).lastPathComponent,
                                     detail: s.detail, state: state, at: s.at, turns: s.turns))
         }
@@ -71,7 +72,7 @@ final class SessionReader: @unchecked Sendable {
         let ask = (summary?["needs_action"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Saved(id: id, title: json["title"] as? String ?? "Untitled", cwd: json["cwd"] as? String ?? "",
                      detail: ask ?? wrap ?? summary?["status_detail"] as? String, blocked: summary?["status_category"] as? String == "blocked",
-                     at: date(json["lastActivityAt"]) ?? .distantPast, turns: (json["completedTurns"] as? NSNumber)?.intValue)
+                     at: date(json["lastActivityAt"]) ?? .distantPast, seen: date(json["lastFocusedAt"]) ?? .distantPast, turns: (json["completedTurns"] as? NSNumber)?.intValue)
     }
 
     private func object(_ url: URL) -> [String: Any]? {

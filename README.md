@@ -91,12 +91,14 @@ regression checks, and the on-device acceptance checklist.
 open: click one and a bar appears to tell it something, and goes away once you've sent. A badge on the agent shows it's
 working. Its reply arrives as a notification in the window (and in the notch while you're in another app), and clicking
 the notification or the agent opens the answer in a sidebar, where you can reply. Below are your pins, and beside them the
-day: calendar, Claude sessions, fitness, projects and automations. Finance, house, messages, movies, music and servers
+day: calendar, Claude sessions waiting on you, fitness, projects and the next automation. Finance, house, messages, movies, music and servers
 are a strip of short facts along the bottom. Everything opens into its own page. ⌘K opens the message bar, ⌘D speaks
 into it, ⌘1–⌘9 open the first nine pages, ⌘0 or Esc goes back. The notch lives in the same app.
 
-Pins are things to do and texts to get back to. Pin a text from home or from its conversation; it is marked answered
-once you reply, from any device. Drag a pin onto an agent (or use its arrow) and the message is written for you to
+Pins are things to do, texts to get back to, and anything else in the app: events, projects, Claude sessions, movies,
+agents' answers, links and files. Use Pin… at home, right-click the thing itself, or drop a link or file on the pins. A
+pinned text is checked off once you reply, from any device, and an event once it's over. A text from someone you know
+goes up by itself when you haven't opened it for two days, and comes down when you do. Drag a pin onto an agent (or use its arrow) and the message is written for you to
 check and send. Pins stay on this Mac, in `~/Library/Application Support/Armstrong Hub/pins.json`.
 
 Speaking uses Apple's on-device transcriber, so no audio leaves the Mac. It types into the bar and never sends by

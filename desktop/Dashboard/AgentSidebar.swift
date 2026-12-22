@@ -74,6 +74,10 @@ private struct Lines: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    if last, !line.text.isEmpty, !line.failed, !desk.thread.busy, let spot = desk.chosen {
+                        Button("Pin to home", systemImage: "pin") { desk.pins.add(.init(kind: .reply, id: spot.id), line.text) }
+                            .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                    }
                 }
             }
         }

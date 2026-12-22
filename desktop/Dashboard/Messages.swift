@@ -7,6 +7,7 @@ import SwiftUI
 // Disk Access); sending goes through the Messages app. Nothing leaves the Mac except the text you send.
 
 struct Conversation: Identifiable, Equatable, Sendable {
+    struct Unread: Equatable, Sendable { let id: Int64; let at: Date }
     /// The other person's number or email, or the group's id.
     let id: String
     var chats: [Int64] = []
@@ -18,7 +19,7 @@ struct Conversation: Identifiable, Equatable, Sendable {
     var mine = false
     var at = Date.distantPast
     var last: Int64 = 0
-    var unread: [Int64] = []
+    var unread: [Unread] = []
 }
 
 struct Bubble: Identifiable, Equatable, Sendable {
@@ -77,9 +78,9 @@ actor MessageStore {
     func conversations(limit: Int = 150) throws -> [Conversation] {
         let people = Dictionary(grouping: try rows("SELECT j.chat_id, h.id FROM chat_handle_join j JOIN handle h ON h.ROWID = j.handle_id") { ($0.int(0), $0.text(1) ?? "") }, by: \.0)
         let unread = Dictionary(grouping: try rows("""
-            SELECT j.chat_id, m.ROWID FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
+            SELECT j.chat_id, m.ROWID, m.date FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
             WHERE m.is_read = 0 AND m.is_from_me = 0 AND m.item_type = 0 AND m.associated_message_type = 0 AND m.date > \(Self.stamp(Date().addingTimeInterval(-30 * 86400)))
-            """) { ($0.int(0), $0.int(1)) }, by: \.0)
+            """) { ($0.int(0), Conversation.Unread(id: $0.int(1), at: Self.date($0.int(2)))) }, by: \.0)
         // With max(), SQLite takes the other columns from that same newest row.
         let found = try rows("""
             SELECT c.ROWID, c.guid, c.chat_identifier, c.display_name, c.style, m.ROWID, m.text, m.attributedBody, m.is_from_me, m.date, m.associated_message_type,
@@ -105,6 +106,16 @@ actor MessageStore {
             else { index[c.id] = merged.count; merged.append(c) }
         }
         return merged
+    }
+
+    /// Whether you've written there since a message. Reactions don't count.
+    func answered(in chats: [Int64], after: Int64) throws -> Bool {
+        guard !chats.isEmpty else { return false }
+        return try !rows("""
+            SELECT 1 FROM chat_message_join j JOIN message m ON m.ROWID = j.message_id
+            WHERE j.chat_id IN (\(chats.map(String.init).joined(separator: ","))) AND j.message_id > \(after) AND m.is_from_me = 1 AND m.item_type = 0
+              AND (coalesce(m.associated_message_type, 0) < 2000 OR m.associated_message_type >= 4000) LIMIT 1
+            """) { $0.int(0) }.isEmpty
     }
 
     /// The number of the newest message anywhere: whatever comes later is higher.
@@ -349,6 +360,8 @@ final class MessagesModel: ObservableObject {
     private var limit = 120
     private var photos: [String: NSImage] = [:]
     private var askedNames = false
+    /// Contacts have been read, so names and who you know can be trusted.
+    private(set) var named = false
     /// Nothing counts as looked at while the window is out of sight.
     var hidden = false
 
@@ -400,6 +413,7 @@ final class MessagesModel: ObservableObject {
         #endif
         if !test { found = await People.load() }
         people = Dictionary(found.flatMap { p in p.handles.map { (People.key($0), p) } }, uniquingKeysWith: { a, _ in a })
+        named = true
     }
 
     func earlier() {
@@ -425,7 +439,20 @@ final class MessagesModel: ObservableObject {
         seen[c.id] = c.last
         if !test { UserDefaults.standard.set(seen, forKey: "desk.messagesSeen") }
     }
-    func unread(_ c: Conversation) -> Int { c.unread.count { $0 > seen[c.id] ?? 0 } }
+    func unread(_ c: Conversation) -> Int { c.unread.count { $0.id > seen[c.id] ?? 0 } }
+    /// The oldest message there you haven't opened, here or on another device.
+    func unopened(_ c: Conversation) -> Conversation.Unread? { c.unread.filter { $0.id > seen[c.id] ?? 0 }.min { $0.at < $1.at } }
+
+    func answered(_ c: Conversation, after: Int64) async -> Bool? { try? await store.answered(in: c.chats, after: after) }
+    private var writes: [String: (last: Int64, wrote: Bool)] = [:]
+    /// Someone in your contacts, or someone you've written to. Codes, stores and strangers aren't.
+    func knows(_ c: Conversation) async -> Bool {
+        if (c.group ? c.people : [c.id]).contains(where: { person($0) != nil }) { return true }
+        if let known = writes[c.id], known.wrote || known.last == c.last { return known.wrote }
+        guard let wrote = await answered(c, after: 0) else { return false }
+        writes[c.id] = (c.last, wrote)
+        return wrote
+    }
 
     // MARK: Names
 

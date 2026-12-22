@@ -272,7 +272,7 @@ private struct AgentSpot: View {
 
 // MARK: The day
 
-/// One pane down the side: what's next, the Claude sessions that matter, your body, your projects, the schedule.
+/// One pane down the side: what's next, Claude when it wants you, your body, what you're building, the next automation.
 private struct DayRail: View {
     @EnvironmentObject private var desk: DeskModel
     @EnvironmentObject private var notch: NotchModel
@@ -291,81 +291,134 @@ private struct DayRail: View {
                             Text(e.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
                             Caption(e.allDay ? "All day" : e.start.formatted(date: .omitted, time: .shortened))
                         }
+                        Spacer(minLength: 0)
                     }
+                    .contentShape(.rect).contextMenu { PinItem(.init(event: e), e.title) }
                 }
             }
-            let sessions = Array(((desk.sessions ?? []).filter { $0.state == .working } + desk.waitingSessions).prefix(3))
-            if !sessions.isEmpty {
-                line
-                section(.agents, title: "Claude sessions") {
-                    ForEach(sessions) { s in
-                        Button { desk.openInClaude(s.id) } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                                Circle().fill(s.state == .working ? Glass.good : Glass.warn).frame(width: 7, height: 7)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(s.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                                    Caption(s.state == .working ? "Working" : "Needs you")
+            // The ones at work are already counted under Claude's name.
+            let sessions = desk.waitingSessions.prefix(3)
+            if !sessions.isEmpty { line; section(.agents, title: "Claude needs you") { ForEach(sessions) { SessionRow(session: $0) } } }
+            line
+            section(.fitness, note: desk.fitness?.staleDay) {
+                if let f = desk.fitness { Vitals(fitness: f) } else { Caption(desk.fitnessError == nil ? "Loading fitness…" : "Fitness isn't available") }
+            }
+            line
+            section(.projects) {
+                if let projects = desk.projects {
+                    if projects.isEmpty { Caption("No projects on this Mac yet") }
+                    ForEach(projects.prefix(3)) { p in
+                        Button { desk.open(.projects); desk.project = p } label: {
+                            HStack(spacing: 12) {
+                                ProjectIcon(project: p, size: 38)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(p.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Caption(p.commits.first?.message ?? "No commits yet")
+                                        Spacer(minLength: 8)
+                                        Caption(p.last.ago).fixedSize()
+                                    }
                                 }
-                                Spacer(minLength: 0)
                             }
                             .contentShape(.rect)
                         }
-                        .buttonStyle(.plain).help("Open in Claude")
+                        .buttonStyle(.plain).help("Open \(p.name)").contextMenu { PinItem(.init(project: p), p.name) }
+                    }
+                } else { Caption("Loading projects…") }
+            }
+            // Only when there's something to know.
+            let stopped = automations.all != nil && !automations.clockRunning, bad = automations.troubled
+            if stopped || bad > 0 {
+                line
+                section(.automations) { Label(stopped ? "The Pi's clock isn't answering" : "\(bad) didn't run last time", systemImage: "exclamationmark.triangle.fill").font(.system(size: 14, weight: .medium)).foregroundStyle(Glass.warn).lineLimit(1) }
+            } else if let next = automations.next, let at = next.next {
+                line
+                section(.automations) {
+                    HStack {
+                        Text(next.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Caption(Calendar.current.isDateInToday(at) ? at.formatted(date: .omitted, time: .shortened) : at.formatted(.dateTime.weekday(.abbreviated).hour().minute())).fixedSize()
                     }
                 }
-            }
-            line
-            row(.fitness) {
-                if let f = desk.fitness {
-                    Ring(value: Double(f.readiness ?? 0) / 100, width: 4.5) { Text(f.readiness.map(String.init) ?? "–").font(.system(size: 13, weight: .medium)).monospacedDigit() }.frame(width: 42, height: 42)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(Int(f.steps.last?.value ?? 0).formatted()) steps").font(.system(size: 14, weight: .medium)).monospacedDigit()
-                        Caption([f.nights.first.map { String(format: "%.1f h sleep", $0.hours) }, f.staleDay].compactMap { $0 }.joined(separator: ", "))
-                    }
-                } else { Caption(desk.fitnessError == nil ? "Loading fitness…" : "Fitness isn't available") }
-            }
-            line
-            HStack(spacing: 9) {
-                ForEach((desk.projects ?? []).prefix(4)) { p in
-                    Button { desk.open(.projects); desk.project = p } label: { ProjectIcon(project: p, size: 34) }.buttonStyle(.plain).help(p.name).accessibilityLabel(p.name)
-                }
-                Opens(.projects) {
-                    HStack { Spacer(minLength: 0); Caption(desk.projects.map { "\($0.count { $0.thisMonth > 0 }) active" } ?? "Loading projects…"); chevron }.frame(height: 34)
-                }
-                .accessibilityLabel("Open Projects")
-            }
-            .padding(.horizontal, 20).padding(.vertical, 11)
-            line
-            row(.automations) {
-                let stopped = automations.all != nil && !automations.clockRunning, bad = automations.troubled
-                Image(systemName: stopped || bad > 0 ? "exclamationmark.triangle.fill" : "clock").font(.system(size: 14)).foregroundStyle(stopped || bad > 0 ? AnyShapeStyle(Glass.warn) : AnyShapeStyle(.secondary))
-                if stopped || bad > 0 { Text(stopped ? "The Pi's clock isn't answering" : "\(bad) didn't run last time").font(.system(size: 14, weight: .medium)).lineLimit(1) }
-                else if let next = automations.next, let at = next.next {
-                    Text(next.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                    Caption(Calendar.current.isDateInToday(at) ? at.formatted(date: .omitted, time: .shortened) : at.formatted(.dateTime.weekday(.abbreviated).hour().minute())).layoutPriority(1)
-                } else { Caption(automations.all == nil ? (automations.error == nil ? "Loading automations…" : "Automations aren't available") : "No automations coming up") }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
         .glassEffect(.regular, in: .rect(cornerRadius: Glass.radius))
+    }
+
+    /// Steps over the week, with last night's sleep and how ready you are.
+    private struct Vitals: View {
+        let fitness: Fitness
+        var body: some View {
+            let week = Array(fitness.steps.suffix(7)), sleep = fitness.nights.first.map { Int(($0.hours * 60).rounded()) }
+            HStack(alignment: .bottom, spacing: 16) {
+                fact(Int(week.last?.value ?? 0).formatted(), "steps", size: 34)
+                Spacer(minLength: 0)
+                VStack(spacing: 5) {
+                    Bars(values: week.map(\.value), highlight: week.count - 1).frame(height: 40)
+                    HStack(spacing: 0) {
+                        ForEach(week) { Text($0.at.formatted(.dateTime.weekday(.narrow))).font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity) }
+                    }
+                }
+                .frame(width: 118).accessibilityElement(children: .ignore).accessibilityLabel("Steps each day this week")
+            }
+            HStack(spacing: 0) {
+                fact(sleep.map { "\($0 / 60)h \($0 % 60)m" } ?? "–", "asleep").frame(maxWidth: .infinity, alignment: .leading)
+                fact(fitness.readiness.map(String.init) ?? "–", "readiness").frame(maxWidth: .infinity, alignment: .leading)
+                fact(fitness.restingHeart.map(String.init) ?? "–", "resting heart").frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        private func fact(_ value: String, _ label: String, size: CGFloat = 19) -> some View {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(value).font(.system(size: size, weight: size > 20 ? .light : .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                Caption(label)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private struct SessionRow: View {
+        let session: AgentSession
+        @EnvironmentObject private var desk: DeskModel
+        @State private var hovering = false
+        var body: some View {
+            HStack(spacing: 8) {
+                Button { desk.openInClaude(session.id) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                        Circle().fill(Glass.warn).frame(width: 7, height: 7)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(session.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                            Text(session.detail ?? "Waiting for your answer").font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain).help("Open in Claude")
+                if hovering {
+                    Button { desk.putAway(session) } label: { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary).frame(width: 24, height: 24).contentShape(.circle) }
+                        .buttonStyle(.plain).help("Done with this").accessibilityLabel("Done with this")
+                }
+            }
+            .onHover { hovering = $0 }
+            .contextMenu {
+                PinItem(.init(session: session), session.title)
+                Button("Done with this", systemImage: "checkmark") { desk.putAway(session) }
+            }
+        }
     }
 
     private var line: some View { Rectangle().fill(.primary.opacity(0.08)).frame(height: 1).padding(.horizontal, 20) }
 
     private var chevron: some View { Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary) }
 
-    /// Something small enough to need no title.
-    private func row(_ page: Page, @ViewBuilder _ content: () -> some View) -> some View {
-        Opens(page) { HStack(spacing: 12) { content(); Spacer(minLength: 0); chevron } }
-            .padding(.horizontal, 20).padding(.vertical, 11).help(page.title)
-    }
-
-    private func section(_ page: Page, title: String? = nil, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func section(_ page: Page, title: String? = nil, note: String? = nil, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             Opens(page) {
                 HStack {
                     Text(title ?? page.title).font(.system(size: 12.5, weight: .semibold))
                     Spacer()
+                    if let note { Text(note).font(.system(size: 12)) }
                     chevron
                 }
                 .foregroundStyle(.secondary)
@@ -373,7 +426,7 @@ private struct DayRail: View {
             .accessibilityLabel("Open \(page.title)")
             content()
         }
-        .padding(.horizontal, 20).padding(.vertical, 12)
+        .padding(.horizontal, 20).padding(.vertical, 14)
     }
 }
 

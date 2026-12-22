@@ -251,7 +251,7 @@ private struct AgentsPage: View {
                                 .padding(18).contentShape(.rect(cornerRadius: 24))
                                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
                             }
-                            .buttonStyle(.plain).help("Open in Claude")
+                            .buttonStyle(.plain).help("Open in Claude").contextMenu { PinItem(.init(session: s), s.title) }
                         }
                     }
                 }
@@ -539,7 +539,7 @@ private struct ProjectsPage: View {
                         .padding(20).contentShape(.rect(cornerRadius: Glass.radius))
                         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Glass.radius))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).contextMenu { PinItem(.init(project: p), p.name) }
                 }
             }
         } else { Waiting(error: nil) }
@@ -629,6 +629,7 @@ private struct WeekPage: View {
                                     Caption(e.allDay ? "All day" : e.start.formatted(date: .omitted, time: .shortened))
                                 }
                             }
+                            .contentShape(.rect).contextMenu { PinItem(.init(event: e), e.title) }
                         }
                         if events.count > 5 { Caption("\(events.count - 5) more") }
                     }
@@ -739,6 +740,7 @@ private struct PosterTile: View {
             if !title.ready { Caption(title.stage.capitalized) }
         }
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
+        .contextMenu { PinItem(.init(title: title), title.name) }
     }
 }
 
