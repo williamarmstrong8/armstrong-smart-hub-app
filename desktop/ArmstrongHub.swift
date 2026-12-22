@@ -127,6 +127,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         if args.contains("--new-automation") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.desk.automations.edit(args.contains("--first") ? self.desk.automations.all?.first : nil) } }
+        // `--flip-house` switches Home Assistant's first automation and runs the second (only on a hub on this Mac).
+        if args.contains("--flip-house"), HubClient.shared.baseURL.host() == "127.0.0.1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                let a = self.desk.automations
+                if let first = a.house?.first { a.turn(first, on: !first.on) }
+                if let other = a.house?.dropFirst().first { a.run(other) }
+            }
+        }
         // `--first-task` opens the task that changed hands most and drafts a hand-off (only with a test database).
         if args.contains("--first-task") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {

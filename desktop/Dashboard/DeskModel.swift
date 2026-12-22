@@ -144,6 +144,7 @@ final class DeskModel: ObservableObject {
         every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
         every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
         every(10) { await $0.automations.refresh() }
+        every(30) { if $0.page == .automations { await $0.automations.refreshHouse() } }
         every(30) { await $0.loadPis(); await $0.loadJobs() }
         // A finished change shows in the notch too.
         every(30, hidden: true) { await $0.loadJobs() }
@@ -171,7 +172,7 @@ final class DeskModel: ObservableObject {
         case .finance: await loadFinances()
         case .agents: await loadSessions(); await loadJobs()
         case .messages: await messages.refresh(force: true)
-        case .automations: await automations.refresh()
+        case .automations: await automations.refresh(); await automations.refreshHouse()
         case .fitness: await loadFitness()
         case .house: await notch.loadLights()
         case .projects: await loadProjects()

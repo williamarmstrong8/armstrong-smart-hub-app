@@ -73,6 +73,23 @@ struct AutomationRun: Codable, Identifiable, Equatable {
     var at: Date { Date(timeIntervalSince1970: (finishedAt ?? due) / 1000) }
 }
 
+/// One that Home Assistant runs itself: buttons, sensors and simple light times. They keep working without the hub.
+struct HouseAutomation: Identifiable, Equatable {
+    let id: String
+    let name: String
+    var on: Bool
+    let lastRan: Date?
+
+    init?(_ json: [String: Any]) {
+        guard let id = json["id"] as? String, let name = json["name"] as? String else { return nil }
+        self.id = id
+        self.name = name
+        on = json["state"] as? String == "on"
+        // Home Assistant sends microseconds, which the parser doesn't take.
+        lastRan = (json["lastTriggered"] as? String).flatMap { ISO8601DateFormatter().date(from: $0.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)) }
+    }
+}
+
 @MainActor
 final class AutomationsModel: ObservableObject {
     private struct Overview: Codable { let automations: [Automation]; let runs: [AutomationRun]; let tickAt: Double; let now: Double }
@@ -112,6 +129,55 @@ final class AutomationsModel: ObservableObject {
     }
 
     private func decode<T: Decodable>(_ json: [String: Any]) throws -> T { try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: json)) }
+
+    // MARK: Home Assistant's
+
+    @Published private(set) var house: [HouseAutomation]?
+    @Published private(set) var houseError: String?
+    @Published private(set) var houseStarted: String?
+    /// Switches still on their way, so a refresh that started earlier doesn't flip them back.
+    private var switching: [String: Bool] = [:]
+
+    func refreshHouse() async {
+        do {
+            let json = try await hub.get("/api/home")
+            guard let list = (json["automations"] as? [String: Any])?["automations"] as? [[String: Any]] else {
+                throw HubError(message: (json["errors"] as? [String: Any])?["automations"] as? String ?? "Home Assistant isn't answering.")
+            }
+            var found = list.compactMap(HouseAutomation.init)
+            for i in found.indices { if let on = switching[found[i].id] { found[i].on = on } }
+            if found != house { house = found }
+            houseError = nil
+        } catch { houseError = error.localizedDescription }
+    }
+
+    func turn(_ a: HouseAutomation, on: Bool) {
+        guard switching[a.id] == nil else { return }
+        switching[a.id] = on
+        if let i = house?.firstIndex(where: { $0.id == a.id }) { house?[i].on = on }
+        Task {
+            await act("setAutomationEnabled", [a.id, on])
+            switching[a.id] = nil
+            await refreshHouse()
+        }
+    }
+
+    func run(_ a: HouseAutomation) {
+        houseStarted = a.id
+        Task {
+            await act("runAutomation", [a.id])
+            await refreshHouse()
+            houseStarted = nil
+        }
+    }
+
+    /// House actions answer 200 with `ok: false` when Home Assistant refuses.
+    private func act(_ name: String, _ args: [Any]) async {
+        do {
+            let json = try await hub.post("/api/mobile/action", ["name": name, "args": args])
+            saveError = json["ok"] as? Bool == true ? nil : json["error"] as? String ?? "Home Assistant didn't take that."
+        } catch { saveError = error.localizedDescription }
+    }
 
     // MARK: Editing
 

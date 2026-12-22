@@ -29,7 +29,8 @@ struct AutomationsPage: View {
                 }
                 .font(.system(size: 12.5, weight: .medium)).padding(.horizontal, 6)
                 if let e = automations.saveError { Label(e, systemImage: "exclamationmark.triangle").font(.system(size: 12.5)).foregroundStyle(Glass.bad).padding(.leading, 6) }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: Glass.gap, alignment: .top)], spacing: Glass.gap) {
+                heading("On a schedule", "The hub runs these")
+                LazyVGrid(columns: Self.columns, spacing: Glass.gap) {
                     ForEach(all.sorted { ($0.next ?? .distantFuture) < ($1.next ?? .distantFuture) }) { a in
                         Button { automations.edit(a) } label: { AutomationTile(automation: a) }.buttonStyle(.plain)
                             .contextMenu {
@@ -47,6 +48,20 @@ struct AutomationsPage: View {
                     }
                     .buttonStyle(.plain)
                 }
+                heading("Around the house", "Home Assistant runs these: buttons, sensors and lights")
+                if let house = automations.house {
+                    if let e = automations.houseError { Label(e, systemImage: "wifi.exclamationmark").font(.system(size: 12.5)).foregroundStyle(Glass.warn).padding(.leading, 6) }
+                    if house.isEmpty { Caption("Home Assistant has none yet.").padding(.leading, 6) }
+                    LazyVGrid(columns: Self.columns, spacing: Glass.gap) {
+                        ForEach(house) { a in
+                            HouseTile(automation: a)
+                                .contextMenu {
+                                    Button("Run now") { automations.run(a) }
+                                    Button(a.on ? "Turn off" : "Turn on") { automations.turn(a, on: !a.on) }
+                                }
+                        }
+                    }
+                } else { Quiet(error: automations.houseError).frame(height: 90).panel() }
                 if !automations.runs.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Latest runs").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
@@ -56,6 +71,39 @@ struct AutomationsPage: View {
                 }
             }
         } else { Quiet(error: automations.error).frame(height: 120).panel() }
+    }
+
+    private static let columns = [GridItem(.adaptive(minimum: 270), spacing: Glass.gap, alignment: .top)]
+    private func heading(_ title: String, _ detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(title).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Caption(detail)
+        }
+        // On glass, or the photograph shows through the words.
+        .padding(.horizontal, 16).padding(.vertical, 9).glassEffect(.regular, in: .capsule).padding(.top, 6)
+    }
+}
+
+/// One of Home Assistant's. It's switched and run from here, and changed by asking Jarvis or in Home Assistant.
+private struct HouseTile: View {
+    let automation: HouseAutomation
+    @EnvironmentObject private var automations: AutomationsModel
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "house.fill").font(.system(size: 15)).foregroundStyle(.white).frame(width: 38, height: 38)
+                .background(automation.on ? AnyShapeStyle(Glass.accent) : AnyShapeStyle(.gray.opacity(0.6)), in: .circle)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(automation.name).font(.system(size: 14.5, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Caption(automations.houseStarted == automation.id ? "Running…" : !automation.on ? "Off" : automation.lastRan.map { "Ran \($0.ago)" } ?? "Hasn't run yet")
+            }
+            Spacer(minLength: 0)
+            Toggle("On", isOn: Binding(get: { automation.on }, set: { automations.turn(automation, on: $0) })).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                .accessibilityLabel("\(automation.name) is on")
+        }
+        .padding(18).frame(maxWidth: .infinity, minHeight: 84, alignment: .leading).contentShape(.rect(cornerRadius: Glass.radius))
+        .opacity(automation.on ? 1 : 0.6)
+        .glassEffect(.regular, in: .rect(cornerRadius: Glass.radius))
+        .help(automation.name)
     }
 }
 
