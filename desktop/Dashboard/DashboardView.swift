@@ -99,6 +99,7 @@ struct DashboardView: View {
 }
 
 private struct Greeting: View {
+    @EnvironmentObject private var desk: DeskModel
     @EnvironmentObject private var notch: NotchModel
     private static let first = NSFullUserName().split(separator: " ").first.map(String.init)
 
@@ -106,7 +107,7 @@ private struct Greeting: View {
         TimelineView(.everyMinute) { context in
             HStack(alignment: .lastTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(context.date.formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    Text([context.date.formatted(.dateTime.weekday(.wide).month(.wide).day()), desk.whereabouts.flatMap { $0.stale ? nil : $0.line }].compactMap { $0 }.joined(separator: "  ·  ")).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Text(greeting(context.date)).font(.system(size: 36, weight: .light))
                 }
                 Spacer()

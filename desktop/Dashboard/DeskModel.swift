@@ -102,6 +102,8 @@ final class DeskModel: ObservableObject {
     let pins: PinsModel
     let dictation = Dictation()
     let automations: AutomationsModel
+    /// Where you are, as the hub on the Pi works it out.
+    @Published private(set) var whereabouts: Whereabouts?
     let muse = MuseModel()
     let museLive = MuseLive()
     private(set) lazy var museChat = MuseChat(page: museLive)
@@ -145,6 +147,7 @@ final class DeskModel: ObservableObject {
         every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
         every(10) { await $0.automations.refresh() }
         every(30) { if $0.page == .automations { await $0.automations.refreshHouse() } }
+        every(20) { await $0.loadWhere() }
         every(30) { await $0.loadPis(); await $0.loadJobs() }
         // A finished change shows in the notch too.
         every(30, hidden: true) { await $0.loadJobs() }
@@ -172,7 +175,7 @@ final class DeskModel: ObservableObject {
         case .finance: await loadFinances()
         case .agents: await loadSessions(); await loadJobs()
         case .messages: await messages.refresh(force: true)
-        case .automations: await automations.refresh(); await automations.refreshHouse()
+        case .automations: await automations.refresh(); await automations.refreshHouse(); await loadWhere()
         case .fitness: await loadFitness()
         case .house: await notch.loadLights()
         case .projects: await loadProjects()
@@ -234,6 +237,12 @@ final class DeskModel: ObservableObject {
             titles = list.compactMap(Title.init).filter { $0.stage != "declined" }
             watchError = nil
         } catch { watchError = error.localizedDescription }
+    }
+
+    private func loadWhere() async {
+        // Out of reach, or a hub without this yet: say nothing rather than something old.
+        let found = (try? await hub.get("/api/mobile/where")).flatMap(Whereabouts.init)
+        if found != whereabouts { whereabouts = found }
     }
 
     private func loadPis() async {

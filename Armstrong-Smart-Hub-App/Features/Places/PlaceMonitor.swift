@@ -14,7 +14,8 @@ import UserNotifications
 /// - Every arrival and departure is kept (the last 60 days), so the evening
 ///   briefing can say how long you were at work or the gym.
 ///
-/// Needs "Always" location access; places live only on this phone.
+/// Needs "Always" location access. Places live only on this phone; the hub is told just
+/// which one you're at, by name (WhereReporter).
 @MainActor
 @Observable
 final class PlaceMonitor {
@@ -163,6 +164,7 @@ final class PlaceMonitor {
         let cutoff = Date.now.addingTimeInterval(-60 * 86400)
         visits.removeAll { ($0.left ?? .now) < cutoff }
         persist()
+        WhereReporter.shared.report()
     }
 
     // MARK: Setting places
@@ -187,6 +189,7 @@ final class PlaceMonitor {
         }
         persist()
         if listening == nil { start() } else { await syncConditions() }
+        WhereReporter.shared.report()
         // Home moves the evening check-in to getting home.
         if kind == .home { await CheckinReminders.shared.schedule(CheckinStore.shared) }
     }
@@ -200,6 +203,7 @@ final class PlaceMonitor {
         if let i = visits.lastIndex(where: { $0.kind == kind && $0.left == nil }) { visits[i].left = .now }
         persist()
         if listening == nil { start() } else { await syncConditions() }
+        WhereReporter.shared.report()
         // Home moves the evening check-in to getting home.
         if kind == .home { await CheckinReminders.shared.schedule(CheckinStore.shared) }
     }
@@ -210,6 +214,7 @@ final class PlaceMonitor {
         if let i = visits.lastIndex(where: { $0.kind == kind && $0.left == nil }) { visits[i].left = .now }
         persist()
         await monitor?.remove(kind.rawValue)
+        WhereReporter.shared.report()
         if kind == .home { await CheckinReminders.shared.schedule(CheckinStore.shared) }
         if places.isEmpty {
             listening?.cancel()
@@ -313,7 +318,7 @@ final class PlaceMonitor {
     }
 
     /// The hub, from the signed-in app or, in a background relaunch with no window, the saved session.
-    private static func api() -> APIClient? {
+    static func api() -> APIClient? {
         if let api = BackgroundRefresh.shared.api { return api }
         let session = AppSession()
         return session.isSignedIn ? session.api : nil

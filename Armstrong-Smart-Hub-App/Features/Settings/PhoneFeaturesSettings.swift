@@ -6,6 +6,7 @@ struct PhoneFeaturesSettings: View {
     @State private var health = HealthSync.shared
     @State private var briefing = HealthBriefing.shared
     @State private var places = PlaceMonitor.shared
+    @State private var whereabouts = WhereReporter.shared
     @State private var gymPass = GymPass.shared
     @State private var workout = TodayWorkout.shared
     /// The place whose address is being typed in.
@@ -93,13 +94,21 @@ struct PhoneFeaturesSettings: View {
                     Toggle("Open my gym pass when I get there", isOn: $gymPass.autoOpen)
                 }
             }
+            Toggle("Tell the hub where I am", isOn: $whereabouts.enabled)
+            if whereabouts.enabled {
+                if let problem = whereabouts.problem {
+                    Text("The hub hasn't been told yet: \(problem)").font(.footnote).foregroundStyle(.red)
+                } else if let at = whereabouts.lastSent {
+                    LabeledContent("Last told", value: at.formatted(.relative(presentation: .named)))
+                }
+            }
             if let problem = places.problem {
                 Text(problem).font(.footnote).foregroundStyle(.red)
             }
         } header: {
             Text("Places")
         } footer: {
-            Text("Type an address, or set a place while you're there. Getting home turns William's room lamp on and sends the evening check-in (after 3 pm; 9 pm if you were home all along). Arriving at the gym asks to start a workout, and opening the app there shows your gym pass; time at work and the gym goes in the night briefing. Needs location set to Always. Kept on this phone.")
+            Text("Type an address, or set a place while you're there. Getting home turns William's room lamp on and sends the evening check-in (after 3 pm; 9 pm if you were home all along). Arriving at the gym asks to start a workout, and opening the app there shows your gym pass; time at work and the gym goes in the night briefing. Needs location set to Always. Addresses stay on this phone: the hub is told only names, such as home, work or the city.")
         }
         .sheet(item: $searching) { kind in AddressSearchSheet(kind: kind) }
     }

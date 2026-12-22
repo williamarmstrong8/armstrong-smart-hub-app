@@ -20,6 +20,8 @@ struct HubApp: App {
         CheckinReminders.shared.start()
         // Home, work and gym geofences: an arrival can relaunch the app in the background.
         PlaceMonitor.shared.start()
+        // Tells the hub which place and city you're in, by name.
+        WhereReporter.shared.start()
         // Strava posting was removed: clear its saved keys, tokens and drafts from the phone.
         Keychain.delete("strava.credentials")
         Keychain.delete("strava.session")
@@ -79,6 +81,9 @@ struct HubApp: App {
                 .onChange(of: scenePhase, initial: true) { _, p in
                     if p == .active, session.isSignedIn { Task { await DietInbox.pull(api: session.api) } }
                 }
+                // Where you are, for the hub: a fresh look on opening, and when a workout starts or ends.
+                .onChange(of: scenePhase, initial: true) { _, p in if p == .active, session.isSignedIn { WhereReporter.shared.refresh() } }
+                .onChange(of: WorkoutStore.shared.isActive) { WhereReporter.shared.report() }
                 // Opening the app at the gym puts the pass up, once a visit.
                 .onChange(of: scenePhase, initial: true) { _, p in
                     if p == .active, session.isSignedIn, UIDevice.current.userInterfaceIdiom == .phone {

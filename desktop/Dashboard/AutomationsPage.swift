@@ -14,6 +14,7 @@ struct RunnerFace: View {
 }
 
 struct AutomationsPage: View {
+    @EnvironmentObject private var desk: DeskModel
     @EnvironmentObject private var automations: AutomationsModel
 
     var body: some View {
@@ -29,6 +30,7 @@ struct AutomationsPage: View {
                 }
                 .font(.system(size: 12.5, weight: .medium)).padding(.horizontal, 6)
                 if let e = automations.saveError { Label(e, systemImage: "exclamationmark.triangle").font(.system(size: 12.5)).foregroundStyle(Glass.bad).padding(.leading, 6) }
+                if let w = desk.whereabouts { WherePanel(whereabouts: w) }
                 heading("On a schedule", "The hub runs these")
                 LazyVGrid(columns: Self.columns, spacing: Glass.gap) {
                     ForEach(all.sorted { ($0.next ?? .distantFuture) < ($1.next ?? .distantFuture) }) { a in

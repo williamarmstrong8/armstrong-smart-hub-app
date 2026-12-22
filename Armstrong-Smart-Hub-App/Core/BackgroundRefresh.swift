@@ -48,6 +48,8 @@ final class BackgroundRefresh {
         guard let api, !running else { return }
         running = true
         defer { running = false }
+        // Anything the hub missed about where you are.
+        WhereReporter.shared.report()
         // Money: the 7 am / 7 pm sync, so the page is already fresh when opened.
         if !Demo.isOn { await LocalFinance.syncIfDue() }
         AlcoholStore.shared.sync()
