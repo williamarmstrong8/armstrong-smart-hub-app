@@ -55,6 +55,7 @@ final class BackgroundRefresh {
         AlcoholStore.shared.sync()
         await DietInbox.pull(api: api)
         await CheckinStore.shared.load(api: api)
+        await BrainSync.shared.run(api: api)
         // The briefing loads the Fitness snapshot, which also goes on to Health and the widgets.
         // Calendar load and spending for the stats, and "Drinks at …?" for likely bar charges.
         await LifeContext.shared.load()

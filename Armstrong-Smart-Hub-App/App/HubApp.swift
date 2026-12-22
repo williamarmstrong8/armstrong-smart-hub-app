@@ -77,9 +77,9 @@ struct HubApp: App {
                 .onChange(of: scenePhase) { _, p in if p == .background { watch.live.save() } }
                 // Drinks logged while the hub was out of reach.
                 .onChange(of: scenePhase) { _, p in if p == .active, session.isSignedIn { AlcoholStore.shared.sync() } }
-                // Meals agents sent to the Pi's food API join the diet log.
+                // Meals agents sent to the Pi's food API join the diet log, then the day goes to the shared brain.
                 .onChange(of: scenePhase, initial: true) { _, p in
-                    if p == .active, session.isSignedIn { Task { await DietInbox.pull(api: session.api) } }
+                    if p == .active, session.isSignedIn { Task { await DietInbox.pull(api: session.api); await BrainSync.shared.run(api: session.api) } }
                 }
                 // Where you are, for the hub: a fresh look on opening, and when a workout starts or ends.
                 .onChange(of: scenePhase, initial: true) { _, p in if p == .active, session.isSignedIn { WhereReporter.shared.refresh() } }

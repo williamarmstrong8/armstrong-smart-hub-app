@@ -4,7 +4,7 @@ import Foundation
 /// instructions and tools it gives the iPad's voice agent (/api/mobile/voice/session), each
 /// model step goes through the hub's /api/mobile/llm relay, and each tool runs on the hub
 /// through /api/mobile/voice/tool. Tools that run against the iPhone's own data (money,
-/// calendar, habits, fitness, to-dos, memory) stay on the phone, so the notch leaves them out.
+/// calendar, habits, fitness, to-dos) stay on the phone, so the notch leaves them out.
 final class JarvisChat: @unchecked Sendable {
     static let shared = JarvisChat()
 
@@ -17,7 +17,7 @@ final class JarvisChat: @unchecked Sendable {
     /// The iPhone-only tools, and the iPad's screen-only ones.
     private static let skipped: Set<String> = [
         "showFinance", "showCalendar", "addCalendarEvent", "editCalendarEvent", "deleteCalendarEvent", "showHabits", "setHabit",
-        "showFitness", "remember", "forget", "recall", "showTodos", "addTodos", "checkTodo", "removeTodo", "clearDoneTodos",
+        "showFitness", "showTodos", "addTodos", "checkTodo", "removeTodo", "clearDoneTodos",
         "closeScreen", "openPlayer", "askHub",
     ]
 
@@ -101,7 +101,8 @@ final class JarvisChat: @unchecked Sendable {
         Right now you're not on the wall: William typed this into the notch on his Mac, and he reads your reply there.
         - Write, don't speak: one or two short sentences, plain text, no markdown, no lists.
         - There is no screen for cards here, so put the one fact that answers him in the sentence.
-        - Money, his calendar, habits, fitness, to-dos and your memory live on his iPhone: for those, tell him to ask in the Hub app on his phone.
+        - What he did and when (sleep, workouts, places, meals, habits, music) and what's known about him: recall. Something lasting he tells you about himself: remember.
+        - Money, his calendar, to-dos and changing habits live on his iPhone: for those, tell him to ask in the Hub app on his phone.
         """
         lock.withLock { setup = (system, tools, Date()) }
         return (system, tools)
@@ -118,6 +119,7 @@ final class JarvisChat: @unchecked Sendable {
         case "setWakeAlarm", "showWakeAlarm", "cancelWakeAlarm", "bedtime": return "Alarm…"
         case "findTitle", "downloadTitle", "playTitle": return "Movies and shows…"
         case "tvPower": return "The TV…"
+        case "remember", "forget", "recall": return "Memory…"
         case "showWeather": return "Weather…"
         case "showPi", "controlPi": return "The Pi…"
         case "askHub": return "Looking into it…"

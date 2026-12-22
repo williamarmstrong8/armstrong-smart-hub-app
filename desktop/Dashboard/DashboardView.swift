@@ -458,6 +458,7 @@ private struct GlanceStrip: View {
             }
             let down = (desk.pis ?? []).flatMap(\.services).filter { !$0.up }
             glance(.servers, down.isEmpty ? "server.rack" : "exclamationmark.triangle.fill", desk.pis == nil ? missing(desk.piError) : down.isEmpty ? "All healthy" : down.count == 1 ? "\(down[0].name) is down" : "\(down.count) down", loud: !down.isEmpty)
+            glance(.brain, "brain", nil)
         }
         .padding(.horizontal, 8).frame(height: 50)
         .glassEffect(.regular, in: .capsule)

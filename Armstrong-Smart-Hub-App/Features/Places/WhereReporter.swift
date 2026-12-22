@@ -46,7 +46,7 @@ final class WhereReporter: NSObject, CLLocationManagerDelegate {
     var enabled: Bool {
         didSet {
             UserDefaults.standard.set(enabled, forKey: "where.enabled")
-            if enabled { start(); refresh() } else { manager?.stopMonitoringSignificantLocationChanges(); forget() }
+            if enabled { start(); refresh() } else { manager?.stopMonitoringSignificantLocationChanges(); manager?.stopMonitoringVisits(); forget() }
         }
     }
     private(set) var lastSent: Date?
@@ -72,13 +72,15 @@ final class WhereReporter: NSObject, CLLocationManagerDelegate {
     /// Call at launch: iOS relaunches a closed app for a move, and hands it over once this is running.
     func start() {
         guard works, enabled, manager == nil else {
-            if works, enabled { manager?.startMonitoringSignificantLocationChanges() }
+            if works, enabled { manager?.startMonitoringSignificantLocationChanges(); manager?.startMonitoringVisits() }
             return
         }
         let m = CLLocationManager()
         m.delegate = self
         m.desiredAccuracy = kCLLocationAccuracyKilometer
         m.startMonitoringSignificantLocationChanges()
+        // The places he stops at, by name, for the brain (VisitLog).
+        m.startMonitoringVisits()
         manager = m
     }
 
@@ -96,6 +98,16 @@ final class WhereReporter: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last, location.timestamp.timeIntervalSinceNow > -15 * 60 else { return }
         Task { @MainActor in await self.moved(to: location) }
+    }
+    nonisolated func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
+        let (at, accuracy, arrived, left) = (visit.coordinate, visit.horizontalAccuracy, visit.arrivalDate, visit.departureDate)
+        Task { @MainActor in
+            guard BrainSync.shared.enabled else { return }
+            let task = UIApplication.shared.beginBackgroundTask(withName: "Brain: visit")
+            defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
+            await VisitLog.add(at: at, accuracy: accuracy, arrived: arrived, left: left)
+            if let api = PlaceMonitor.api() { await BrainSync.shared.run(api: api) }
+        }
     }
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
 

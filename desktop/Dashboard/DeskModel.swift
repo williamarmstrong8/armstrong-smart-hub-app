@@ -3,7 +3,7 @@ import EventKit
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case finance, agents, messages, house, fitness, projects, today, music, watch, servers
+    case finance, agents, messages, house, fitness, projects, today, music, watch, servers, brain
     var id: String { rawValue }
 
     var title: String {
@@ -18,6 +18,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .music: "Music"
         case .watch: "Movies & TV"
         case .servers: "Servers"
+        case .brain: "Brain"
         }
     }
 }
@@ -92,6 +93,9 @@ final class DeskModel: ObservableObject {
     @Published var tvChecked = false
     @Published var pis: [PiBox]?
     @Published var piError: String?
+    /// What the brain on the Pi knows about you.
+    @Published private(set) var brain: Brain?
+    @Published private(set) var brainError: String?
     /// Nil until the calendar has been read, so a week waiting on permission doesn't look free.
     @Published var week: [CalendarEvent]?
 
@@ -150,6 +154,7 @@ final class DeskModel: ObservableObject {
         every(30) { await $0.loadPis(); await $0.loadJobs() }
         // A finished change shows in the notch too.
         every(30, hidden: true) { await $0.loadJobs() }
+        every(60) { if $0.page == .brain || $0.brain == nil { await $0.loadBrain() } }
         every(120) { await $0.loadProjects(); await $0.loadTitles(); await $0.loadWeek() }
         every(300) { await $0.loadFitness() }
         every(900) { await $0.loadFinances() }
@@ -186,6 +191,7 @@ final class DeskModel: ObservableObject {
         case .music: await notch.loadMusic(); await notch.loadPlaylists()
         case .watch: await loadTitles(); await notch.loadTV(); tvChecked = true
         case .servers: await loadPis()
+        case .brain: await loadBrain()
         }
     }
 
@@ -246,6 +252,27 @@ final class DeskModel: ObservableObject {
         // Out of reach, or a hub without this yet: say nothing rather than something old.
         let found = (try? await hub.get("/api/mobile/where")).flatMap(Whereabouts.init)
         if found != whereabouts { whereabouts = found }
+    }
+
+    private func loadBrain() async {
+        do {
+            guard let found = Brain(try await hub.get("/api/brain")) else { throw HubError(message: "The hub on the Pi doesn't have the brain yet.") }
+            if found != brain { brain = found }
+            brainError = nil
+        } catch { brainError = error.localizedDescription }
+    }
+    /// True when it was saved.
+    func addToBrain(_ text: String) async -> Bool {
+        do { _ = try await hub.post("/api/brain/facts?source=mac", ["text": text]) } catch { brainError = error.localizedDescription; return false }
+        await loadBrain()
+        return true
+    }
+    func forgetInBrain(_ id: String) async {
+        var query = URLComponents()
+        query.path = "/api/brain/facts"
+        query.queryItems = [URLQueryItem(name: "id", value: id)]
+        do { try await hub.delete(query.string ?? "") } catch { brainError = error.localizedDescription; return }
+        await loadBrain()
     }
 
     private func loadPis() async {

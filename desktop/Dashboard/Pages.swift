@@ -28,6 +28,7 @@ struct PageView: View {
                 case .music: MusicPage()
                 case .watch: WatchPage()
                 case .servers: ServersPage()
+                case .brain: BrainPage()
                 }
             }
             .frame(maxWidth: 1240, alignment: .leading)

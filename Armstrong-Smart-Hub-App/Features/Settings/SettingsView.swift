@@ -34,6 +34,7 @@ struct SettingsView: View {
                 }
                 ICloudSyncSettings()
                 PhoneFeaturesSettings()
+                BrainSettings()
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     WakeRecordingSettings()
                 }
