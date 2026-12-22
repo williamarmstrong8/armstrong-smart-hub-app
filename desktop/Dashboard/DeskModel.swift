@@ -3,7 +3,7 @@ import EventKit
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case finance, agents, messages, automations, fitness, house, projects, today, music, watch, servers
+    case finance, agents, messages, house, fitness, projects, today, music, watch, servers
     var id: String { rawValue }
 
     var title: String {
@@ -11,9 +11,8 @@ enum Page: String, CaseIterable, Identifiable {
         case .finance: "Finance"
         case .agents: "Agents"
         case .messages: "Messages"
-        case .automations: "Automations"
         case .fitness: "Fitness"
-        case .house: "House"
+        case .house: "Smart Home"
         case .projects: "Projects"
         case .today: "Calendar"
         case .music: "Music"
@@ -146,7 +145,7 @@ final class DeskModel: ObservableObject {
         every(4) { await $0.loadSessions(); if $0.week == nil { await $0.loadWeek() } }
         every(20) { await $0.notch.loadLights(); await $0.notch.loadTV(); $0.tvChecked = true }
         every(10) { await $0.automations.refresh() }
-        every(30) { if $0.page == .automations { await $0.automations.refreshHouse() } }
+        every(30) { if $0.page == .house { await $0.automations.refreshHouse() } }
         every(20) { await $0.loadWhere() }
         every(30) { await $0.loadPis(); await $0.loadJobs() }
         // A finished change shows in the notch too.
@@ -175,9 +174,13 @@ final class DeskModel: ObservableObject {
         case .finance: await loadFinances()
         case .agents: await loadSessions(); await loadJobs()
         case .messages: await messages.refresh(force: true)
-        case .automations: await automations.refresh(); await automations.refreshHouse(); await loadWhere()
         case .fitness: await loadFitness()
-        case .house: await notch.loadLights()
+        case .house:
+            async let lights: Void = notch.loadLights()
+            async let schedule: Void = automations.refresh()
+            async let house: Void = automations.refreshHouse()
+            async let place: Void = loadWhere()
+            _ = await (lights, schedule, house, place)
         case .projects: await loadProjects()
         case .today: await loadWeek()
         case .music: await notch.loadMusic(); await notch.loadPlaylists()

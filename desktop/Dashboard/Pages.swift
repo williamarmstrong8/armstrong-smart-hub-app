@@ -12,7 +12,7 @@ struct PageView: View {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 16) {
                     RoundButton(symbol: "chevron.left", label: "Back (Esc)", size: 42) { desk.back() }
-                    Text(desk.project?.name ?? (page == .automations ? automations.draft.map { $0.id == nil ? "New automation" : $0.name } : nil) ?? page.title).font(.system(size: 34, weight: .light)).lineLimit(1)
+                    Text(desk.project?.name ?? (page == .house ? automations.draft.map { $0.id == nil ? "New automation" : $0.name } : nil) ?? page.title).font(.system(size: 34, weight: .light)).lineLimit(1)
                     Spacer()
                     if page == .finance { HideMoney() }
                     if page == .messages { MessageSearch() }
@@ -21,7 +21,6 @@ struct PageView: View {
                 case .finance: FinancePage()
                 case .agents: AgentsPage()
                 case .messages: MessagesPage()
-                case .automations: AutomationsPage()
                 case .fitness: FitnessPage()
                 case .house: HousePage()
                 case .projects: if let p = desk.project { ProjectPage(project: p) } else { ProjectsPage() }
@@ -440,14 +439,22 @@ private struct DayBars: View {
 
 // MARK: House
 
+/// The smart home in one place: lights, then everything that runs by itself, then the weather and timers.
 private struct HousePage: View {
     @EnvironmentObject private var notch: NotchModel
+    @EnvironmentObject private var automations: AutomationsModel
     var body: some View {
+        // An automation being written has the page to itself.
+        if automations.draft != nil { AutomationsList() } else { home }
+    }
+
+    private var home: some View {
         VStack(alignment: .leading, spacing: Glass.gap) {
             if let e = notch.lightsError { Label(e, systemImage: "exclamationmark.triangle").font(.system(size: 13)).foregroundStyle(.secondary).padding(.leading, 6) }
             LazyVGrid(columns: cards(260), spacing: Glass.gap) {
                 ForEach(notch.lights) { LightCard(light: $0) }
             }
+            AutomationsList()
             HStack(alignment: .top, spacing: Glass.gap) {
                 if let w = notch.weather {
                     VStack(alignment: .leading, spacing: 8) {

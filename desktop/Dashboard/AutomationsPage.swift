@@ -13,7 +13,8 @@ struct RunnerFace: View {
     }
 }
 
-struct AutomationsPage: View {
+/// The automations on the Smart Home page: the hub's own, then Home Assistant's.
+struct AutomationsList: View {
     @EnvironmentObject private var desk: DeskModel
     @EnvironmentObject private var automations: AutomationsModel
 

@@ -331,10 +331,10 @@ private struct DayRail: View {
             let stopped = automations.all != nil && !automations.clockRunning, bad = automations.troubled
             if stopped || bad > 0 {
                 line
-                section(.automations) { Label(stopped ? "The Pi's clock isn't answering" : "\(bad) didn't run last time", systemImage: "exclamationmark.triangle.fill").font(.system(size: 14, weight: .medium)).foregroundStyle(Glass.warn).lineLimit(1) }
+                section(.house, title: "Automations") { Label(stopped ? "The Pi's clock isn't answering" : "\(bad) didn't run last time", systemImage: "exclamationmark.triangle.fill").font(.system(size: 14, weight: .medium)).foregroundStyle(Glass.warn).lineLimit(1) }
             } else if let next = automations.next, let at = next.next {
                 line
-                section(.automations) {
+                section(.house, title: "Automations") {
                     HStack {
                         Text(next.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
                         Spacer(minLength: 8)
@@ -444,7 +444,7 @@ private struct GlanceStrip: View {
         HStack(spacing: 0) {
             glance(.finance, "creditcard", desk.finances.map { $0.total.money(hidden: hidden) } ?? missing(desk.financeError))
             let on = notch.lights.count { $0.on }
-            glance(.house, on > 0 ? "lightbulb.fill" : "lightbulb", notch.lights.isEmpty ? missing(notch.lightsError) : on == 0 ? "Lights off" : on == 1 ? "1 light on" : "\(on) lights on")
+            glance(.house, on > 0 ? "house.fill" : "house", on > 0 ? "Smart Home, \(on) on" : nil)
             let unread = (messages.conversations ?? []).count { messages.unread($0) > 0 }
             glance(.messages, "message", messages.problem == .denied ? "Connect" : messages.problem != nil ? "Not available" : unread > 0 ? "\(unread) new" : nil, loud: unread > 0)
             let coming = (desk.titles ?? []).count { !$0.ready && $0.progress > 0 }
