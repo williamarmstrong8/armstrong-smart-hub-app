@@ -698,6 +698,8 @@ struct ChatLine: Identifiable, Equatable {
     let role: Role
     var text: String
     var failed = false
+    /// Answers you can pick, under what Muse asked.
+    var choices: [String] = []
 }
 
 enum ISO8601 {

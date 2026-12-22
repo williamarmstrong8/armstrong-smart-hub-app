@@ -96,6 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if args.contains("--work"), args.contains("--messages-db"), HubClient.shared.baseURL.host() == "127.0.0.1" { desk.automations.startWorker() }
         if let i = args.firstIndex(of: "--talk"), i + 1 < args.count, let agent = DeskModel.Agent(rawValue: args[i + 1]) { desk.talk(to: agent) }
         // `--sign-in` opens Muse's sign-in page (a copy being checked keeps nothing).
+        if args.contains("--muse-page") {
+            // Presses the first button Muse offers, for `--choose`.
+            if args.contains("--choose") { DispatchQueue.main.asyncAfter(deadline: .now() + 12) { if let l = self.desk.threads[.muse]?.lines.last(where: { !$0.choices.isEmpty }) { self.desk.choose(l.choices[0], under: l) } } }
+        }
         if args.contains("--sign-in") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.desk.museLive.signIn() } }
         // `--notice open|dismiss` does what a click on the first notification does.
         if let i = args.firstIndex(of: "--notice"), i + 1 < args.count {

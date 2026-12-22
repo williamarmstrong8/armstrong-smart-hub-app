@@ -2,24 +2,37 @@ import SwiftUI
 import WebKit
 
 // Muse's live chat at muse.ai, for quicker answers than email. You sign in once on its own page, in the sidebar, and this
-// Mac keeps the sign-in like a browser does. The hub never sees the password.
+// Mac keeps the sign-in like a browser does. The hub never sees the password. MuseChat.swift talks through this page.
 
 @MainActor
 final class MuseLive: NSObject, ObservableObject {
-    static let home = URL(string: "https://muse.ai/")!
+    static let home: URL = {
+        #if DEBUG
+        // `--muse-page <address>`: a made-up Muse on this Mac.
+        if let i = CommandLine.arguments.firstIndex(of: "--muse-page"), i + 1 < CommandLine.arguments.count, let u = URL(string: CommandLine.arguments[i + 1]), u.host() == "127.0.0.1" { return u }
+        #endif
+        return URL(string: "https://muse.ai/")!
+    }()
+    /// A second copy being checked must not use your sign-in or change what's saved.
+    let testing = CommandLine.arguments.contains("--no-notch")
 
     @Published private(set) var loading = false
     @Published private(set) var problem: String?
     /// Shows the sign-in page in place of the conversation.
     @Published private(set) var signingIn = false
-    @Published private(set) var signedIn = UserDefaults.standard.bool(forKey: "muse.live") { didSet { UserDefaults.standard.set(signedIn, forKey: "muse.live") } }
+    @Published var signedIn = MuseLive.home.host() == "127.0.0.1" || UserDefaults.standard.bool(forKey: "muse.live") { didSet { if !testing { UserDefaults.standard.set(signedIn, forKey: "muse.live") } } }
+    /// Shows the page itself, for what the hub's chat can't do.
+    @Published private(set) var showing = false
+    var onScreen: Bool { signingIn || showing }
+    /// You just signed in.
+    var arrived: (() -> Void)?
     private var watch: Task<Void, Never>?
 
     /// Made on first use, then kept, so the conversation is still there when you open the sidebar again.
     private(set) lazy var web: WKWebView = {
         let c = WKWebViewConfiguration()
-        // A second copy being checked must not use your sign-in.
-        if CommandLine.arguments.contains("--no-notch") { c.websiteDataStore = .nonPersistent() }
+        c.preferences.inactiveSchedulingPolicy = .none
+        if testing { c.websiteDataStore = .nonPersistent() }
         return make(c)
     }()
     private var started = false
@@ -38,28 +51,58 @@ final class MuseLive: NSObject, ObservableObject {
                 // Let the conversation finish drawing.
                 try? await Task.sleep(for: .seconds(4))
                 guard self.signingIn, await self.chatIsThere() else { continue }
-                await self.saveLayout()
                 self.signedIn = true
                 withAnimation(Glass.open) { self.signingIn = false }
+                self.arrived?()
                 return
             }
         }
     }
-    func cancelSignIn() {
+    func showPage() { withAnimation(Glass.open) { showing = true }; open() }
+    func closePage() {
         watch?.cancel()
-        withAnimation(Glass.open) { signingIn = false }
+        withAnimation(Glass.open) { signingIn = false; showing = false }
+    }
+
+    /// Where the page lives while you don't see it. Pages in a window that's covered or closed are paused, so this one,
+    /// far off the screen, always says it can be seen.
+    private final class Stage: NSWindow {
+        override var occlusionState: NSWindow.OcclusionState { .visible }
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+        override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
+    }
+    private lazy var stage: NSWindow = {
+        // As narrow as the sidebar, and tall so the last screens of messages are all drawn.
+        let w = Stage(contentRect: NSRect(x: -9000, y: -9000, width: 400, height: 2400), styleMask: .borderless, backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.isExcludedFromWindowsMenu = true
+        w.ignoresMouseEvents = true
+        w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        return w
+    }()
+    func park() {
+        guard let v = stage.contentView, web.superview !== v else { return }
+        web.frame = v.bounds
+        web.autoresizingMask = [.width, .height]
+        v.addSubview(web)
+        stage.orderBack(nil)
+    }
+    func keepRunning() {
+        if !onScreen { park() }
+        if !started { load() }
     }
 
     /// A box to write a message in means you're in: the sign-in page only has a field for your number or email.
     private func chatIsThere() async -> Bool {
-        guard web.url?.host() == "muse.ai" else { return false }
+        guard web.url?.host() == Self.home.host() else { return false }
         return await (try? web.evaluateJavaScript("!!document.querySelector('textarea,[contenteditable=\"true\"],[role=\"textbox\"]') && !document.querySelector('input[type=password]')")) as? Bool ?? false
     }
 
-    /// How the chat page is put together, to connect the hub's chat to it: element names and labels, with the length of
+    /// Saved when sending fails, to see what changed on the page: element names and labels, with the length of
     /// each text and not its words.
-    private func saveLayout() async {
-        guard !CommandLine.arguments.contains("--no-notch"), let text = try? await web.evaluateJavaScript(Self.outline) as? String else { return }
+    func saveLayout() async {
+        guard !testing, let text = try? await web.evaluateJavaScript(Self.outline) as? String else { return }
         let file = URL.applicationSupportDirectory.appending(path: "Armstrong Hub/muse-page.txt")
         guard (try? Data(text.utf8).write(to: file, options: .atomic)) != nil else { return }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
@@ -200,12 +243,12 @@ struct MuseSignIn<Chat: View>: View {
     @ViewBuilder let chat: Chat
 
     var body: some View {
-        if live.signingIn {
+        if live.onScreen {
             VStack(spacing: 0) {
                 HStack {
-                    Text("Sign in on Muse's page").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text(live.signingIn ? "Sign in on Muse's page" : "Muse's own page").font(.system(size: 13)).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Cancel") { live.cancelSignIn() }.buttonStyle(.glass)
+                    Button(live.signingIn ? "Cancel" : "Done") { live.closePage() }.buttonStyle(.glass)
                 }
                 .padding(.horizontal, 20)
                 MuseLivePanel(live: live)
@@ -233,7 +276,7 @@ struct MuseLivePanel: View {
 
     var body: some View {
         ZStack {
-            Page(web: live.web).opacity(live.problem == nil ? 1 : 0)
+            Page(live: live).opacity(live.problem == nil ? 1 : 0)
             if let problem = live.problem {
                 VStack(spacing: 14) {
                     Text("Can't open Muse").font(.system(size: 17, weight: .semibold))
@@ -249,14 +292,17 @@ struct MuseLivePanel: View {
     }
 
     private struct Page: NSViewRepresentable {
-        let web: WKWebView
+        let live: MuseLive
+        func makeCoordinator() -> MuseLive { live }
         func makeNSView(context: Context) -> NSView {
-            let holder = NSView()
+            let holder = NSView(), web = live.web
             web.frame = holder.bounds
             web.autoresizingMask = [.width, .height]
             holder.addSubview(web)
             return holder
         }
         func updateNSView(_ holder: NSView, context: Context) {}
+        // Back out of sight, still running.
+        static func dismantleNSView(_ holder: NSView, coordinator live: MuseLive) { if live.web.superview === holder { live.park() } }
     }
 }

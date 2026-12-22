@@ -104,6 +104,13 @@ final class DeskModel: ObservableObject {
     let automations: AutomationsModel
     let muse = MuseModel()
     let museLive = MuseLive()
+    private(set) lazy var museChat = MuseChat(page: museLive)
+    /// Muse answers live once you're signed in. By email otherwise, or when its page can't be used.
+    @Published private(set) var museByEmail = false
+    var museIsLive: Bool { museLive.signedIn && !museByEmail }
+    /// What each way of reaching Muse last said, and its unread news.
+    private var museSaid: [Bool: ([ChatLine], Bool, String?)] = [:]
+    private var museNews: [Bool: AgentNotice] = [:]
     let instinct: TextAgentModel
     private let hub = HubClient.shared
     private let reader = SessionReader()
@@ -115,16 +122,21 @@ final class DeskModel: ObservableObject {
     init(notch: NotchModel) { self.notch = notch; board = BoardModel(messages: messages); pins = PinsModel(messages: messages); instinct = TextAgentModel(agent: .instinct, messages: messages, board: board); automations = AutomationsModel(messages: messages, board: board) }
 
     func start() {
-        muse.show = { [weak self] in self?.mirror(.muse, $0, $1, $2) }
+        muse.show = { [weak self] in self?.museSaid[false] = ($0, $1, $2); self?.showMuse() }
+        museChat.show = { [weak self] in self?.museSaid[true] = ($0, $1, $2); self?.showMuse() }
+        museChat.watching = { [weak self] in self.map { $0.museIsLive && $0.watching(.muse) } ?? false }
+        museChat.news = { [weak self] in self?.museNews[true] = $0; self?.tellMuse() }
+        museChat.fallback = { [weak self] in self?.emailInstead($0) }
         instinct.show = { [weak self] in self?.mirror(.instinct, $0, $1, $2) }
         instinct.watching = { [weak self] in
             guard let self else { return false }
             return self.watching(.instinct) || (NSApp.isActive && self.visible && self.page == .messages && self.messages.open.map { $0.id == self.instinct.handle } == true)
         }
-        muse.watching = { [weak self] in self?.watching(.muse) ?? false }
-        muse.news = { [weak self] in self?.notify(.muse, $0) }
+        muse.watching = { [weak self] in self.map { !$0.museIsLive && $0.watching(.muse) } ?? false }
+        muse.news = { [weak self] in self?.museNews[false] = $0; self?.tellMuse() }
         instinct.news = { [weak self] in self?.notify(.instinct, $0) }
         muse.start()
+        museChat.start()
         pins.agents = { [weak self] in Set((self?.board.agents.map(\.id) ?? []) + [self?.instinct.handle].compactMap { $0 }) }
         every(3) { await $0.messages.refresh(); await $0.pins.refresh(); await $0.board.refresh(); await $0.instinct.refresh(); $0.boardNews() }
         // Replies have to be noticed while the window is closed too.
@@ -269,7 +281,7 @@ final class DeskModel: ObservableObject {
             switch self {
             case .jarvis: "Runs the house"
             case .claude: "Works in your projects"
-            case .muse: "Answers by email"
+            case .muse: "Runs your errands"
             case .instinct: "Answers by text"
             case .builder: "Changes your apps"
             case .team: "Tasks for the agents you text"
@@ -322,6 +334,22 @@ final class DeskModel: ObservableObject {
         if t.lines != old?.lines || t.busy != old?.busy || t.activity != old?.activity { threads[agent] = t }
     }
 
+    private func showMuse() { if let s = museSaid[museIsLive] { mirror(.muse, s.0, s.1, s.2) } else { mirror(.muse, [], false, nil) } }
+    private func tellMuse() { notify(.muse, museNews[true] ?? museNews[false]) }
+    func useEmail(_ email: Bool) { museByEmail = email; showMuse(); if chatOpen { looked() } }
+    /// Muse's page didn't work, so this one goes the slow way.
+    private func emailInstead(_ text: String) {
+        guard muse.connected else {
+            var t = threads[.muse] ?? Thread()
+            t.lines += [ChatLine(role: .you, text: text), ChatLine(role: .jarvis, text: "Muse can't be reached right now, so it wasn't sent.", failed: true)]
+            museSaid[true] = (t.lines, false, nil)
+            return showMuse()
+        }
+        useEmail(true)
+        muse.send(text)
+    }
+    func choose(_ choice: String, under line: ChatLine) { museChat.choose(choice, under: line) }
+
     var thread: Thread { threads[agent] ?? Thread() }
     var target: Project? { projects?.first { $0.id == claudeProject } ?? projects?.first }
 
@@ -329,8 +357,9 @@ final class DeskModel: ObservableObject {
     func talk(to agent: Agent, about project: Project? = nil) {
         self.agent = agent
         if let project { claudeProject = project.id }
-        // Muse is one running conversation, so it opens as one.
-        if agent == .muse, !needsSetup(agent) && hasConversation || !museLive.signedIn { return openChat() }
+        // Muse is one running conversation, so it opens as one. An emailed answer you haven't read comes first.
+        if agent == .muse, museLive.signedIn { useEmail(muse.unread && !museChat.unread) }
+        if agent == .muse, !needsSetup(agent) || !museLive.signedIn { return openChat() }
         let news = notices.contains { $0.id == chosen?.id } || agent == .team && openTasks.contains { board.column($0) == .you }
         if !needsSetup(agent), project == nil, news || thread.busy && !agent.takesMore || chatOpen && hasConversation { openChat() } else { compose() }
     }
@@ -355,6 +384,7 @@ final class DeskModel: ObservableObject {
     func read(_ notice: AgentNotice) {
         agent = notice.agent
         if let from = notice.from { boardAgent = from.id }
+        if agent == .muse, museLive.signedIn { useEmail(muse.unread && !museChat.unread) }
         openChat()
     }
 
@@ -492,7 +522,7 @@ final class DeskModel: ObservableObject {
     }
 
     /// Whether the agent has to be connected, or its settings are open.
-    func needsSetup(_ a: Agent) -> Bool { a == .muse ? !muse.connected || muse.editing : a == .instinct && (!instinct.connected || instinct.choosing) }
+    func needsSetup(_ a: Agent) -> Bool { a == .muse ? muse.editing || !museIsLive && !muse.connected : a == .instinct && (!instinct.connected || instinct.choosing) }
 
     /// You've seen the open conversation.
     func looked() { if chatOpen, let id = chosen?.id { dismiss(id) } }
@@ -575,7 +605,7 @@ final class DeskModel: ObservableObject {
     /// Puts a notification away: you've seen it.
     func dismiss(_ id: String) {
         switch Agent(rawValue: id) {
-        case .muse: muse.seen()
+        case .muse: if museIsLive { museChat.seen() } else { muse.seen() }
         case .instinct: instinct.seen()
         case nil: seeBoard(id); notify(id, nil)
         default: notify(id, nil)
@@ -586,11 +616,11 @@ final class DeskModel: ObservableObject {
         // Until it's connected, or while the last one is still going out, keep what was typed.
         guard !needsSetup(agent), thread.activity != "Sending…" else { return }
         draft = ""
-        if agent == .muse { muse.send(text) } else { instinct.send(text) }
+        if agent == .muse { if museIsLive { museChat.send(text) } else { muse.send(text) } } else { instinct.send(text) }
     }
 
     func stop() {
-        if agent == .muse { return muse.stopWaiting() }
+        if agent == .muse { return museIsLive ? museChat.stopWaiting() : muse.stopWaiting() }
         if agent == .instinct { return instinct.stopWaiting() }
         running[agent]?()
         finish(agent, fallback: "Stopped.", tell: false)

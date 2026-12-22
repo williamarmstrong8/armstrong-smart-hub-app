@@ -44,9 +44,13 @@ struct AgentSidebar: View {
             Spacer(minLength: 0)
             Menu {
                 if desk.agent == .claude, let session = desk.thread.session, !desk.thread.busy { Button("Continue in Claude") { desk.openInClaude(session) } }
+                if desk.agent == .muse, desk.museLive.signedIn {
+                    Button("Show Muse's page") { desk.museLive.showPage() }
+                    if desk.muse.connected { Button(desk.museByEmail ? "Back to live chat" : "Use email instead") { desk.useEmail(!desk.museByEmail) } }
+                }
                 if desk.agent == .muse { Button("Email settings") { desk.muse.editing = true; desk.compose() } }
                 if desk.agent == .instinct { Button("Change conversation") { desk.instinct.choosing = true; desk.compose() } }
-                if desk.agent == .team { Button("Open the board") { desk.open(.agents) } } else { Button("New chat") { desk.newChat(); desk.compose() } }
+                if desk.agent == .team { Button("Open the board") { desk.open(.agents) } } else if desk.agent != .muse || !desk.museIsLive { Button("New chat") { desk.newChat(); desk.compose() } }
             } label: { icon("ellipsis") }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
             Button { desk.closeChat() } label: { icon("xmark") }.buttonStyle(.plain).help("Close (Esc)").accessibilityLabel("Close")
@@ -74,6 +78,12 @@ private struct Lines: View {
                     let last = line.id == desk.thread.lines.last?.id
                     VStack(alignment: .leading, spacing: 6) {
                         if !line.text.isEmpty { Text(Self.markdown(line.text)).lineSpacing(3) }
+                        if !line.choices.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(Array(line.choices.enumerated()), id: \.offset) { _, c in Button(c) { desk.choose(c, under: line) }.buttonStyle(.glass) }
+                            }
+                            .disabled(desk.thread.activity == "Sending…")
+                        }
                         if line.failed { Label("That didn't go through", systemImage: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(Glass.bad) }
                         if last, desk.thread.busy, line.text.isEmpty || desk.thread.activity != nil {
                             HStack(spacing: 8) { ProgressView().controlSize(.mini); Text(desk.thread.activity ?? "Thinking…").foregroundStyle(.secondary) }
