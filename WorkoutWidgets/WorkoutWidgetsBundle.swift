@@ -9,7 +9,6 @@ struct WorkoutWidgetsBundle: WidgetBundle {
         WorkoutHomeWidget()
         TVLiveActivity()
         MeditationLiveActivity()
-        FocusLiveActivity()
         LightsWidget()
         LightControl()
         HabitsWidget()
@@ -31,7 +30,7 @@ enum WidgetColor {
     static let muted = Color.white.opacity(0.6)
 }
 
-// MARK: Pieces shared by the lock screen, island and widget
+// MARK: Pieces of the workout's home screen widget
 
 /// Reps done out of reps planned, as a thin bar with the numbers.
 struct RepsBar: View {
@@ -63,10 +62,12 @@ struct RepsBar: View {
 
 /// The big check button that completes the next set.
 struct CompleteSetButton: View {
+    /// The set on show, so a second tap can't log the one after it.
+    var set: UUID?
     var size: CGFloat = 52
 
     var body: some View {
-        Button(intent: CompleteSetIntent()) {
+        Button(intent: CompleteSetIntent(set: set)) {
             Image(systemName: "checkmark")
                 .font(.system(size: size * 0.4, weight: .bold))
                 .foregroundStyle(.white)
@@ -117,27 +118,6 @@ struct NextSetText: View {
                 Text("All sets done").font(.headline)
                 Text("Open the app to finish").font(.subheadline).foregroundStyle(WidgetColor.muted)
             }
-        }
-    }
-}
-
-/// The rest countdown, ticking on its own.
-struct RestCountdown: View {
-    var endsAt: Date
-    var total: TimeInterval
-    var font: Font = .system(size: 40, weight: .medium)
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Rest").font(.subheadline).foregroundStyle(WidgetColor.muted)
-            Text(timerInterval: Date.now...max(endsAt, .now), countsDown: true)
-                .font(font).monospacedDigit()
-            ProgressView(timerInterval: endsAt.addingTimeInterval(-max(total, 1))...endsAt, countsDown: true) {
-                EmptyView()
-            } currentValueLabel: {
-                EmptyView()
-            }
-            .tint(WidgetColor.blue)
         }
     }
 }

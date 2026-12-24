@@ -84,7 +84,7 @@ private struct WorkoutWidgetView: View {
                 HStack(alignment: .bottom) {
                     Text(snapshot.state.target).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                     Spacer(minLength: 4)
-                    CompleteSetButton(size: 40)
+                    CompleteSetButton(set: snapshot.state.setId, size: 40)
                 }
             } else {
                 NextSetText(state: snapshot.state)
@@ -118,7 +118,7 @@ private struct WorkoutWidgetView: View {
                 HStack(alignment: .center) {
                     NextSetText(state: snapshot.state)
                     Spacer(minLength: 8)
-                    if snapshot.state.exerciseName != nil { CompleteSetButton(size: 46) }
+                    if snapshot.state.exerciseName != nil { CompleteSetButton(set: snapshot.state.setId, size: 46) }
                 }
             }
             Spacer(minLength: 0)

@@ -2,7 +2,7 @@ import SwiftUI
 import WidgetKit
 
 // The pieces every Live Activity here is built from, so the workout, the
-// meditation, the Brick and the TV read as one family in the Dynamic Island:
+// meditation and the TV read as one family in the Dynamic Island:
 // one coloured glyph on the camera's left, the live number on its right, both
 // in the activity's colour (Apple's HIG: the two halves read as one thing).
 
@@ -23,10 +23,12 @@ struct IslandGlyph: View {
 /// `Text(timerInterval:)` takes all the width it's offered, so it's fixed to fit.
 struct IslandCountdown: View {
     var end: Date
+    /// When the countdown began. Given, the text stays the same view across updates instead of redrawing.
+    var start: Date? = nil
     var tint: Color
 
     var body: some View {
-        Text(timerInterval: Date.now...max(end, .now), countsDown: true)
+        Text(timerInterval: min(start ?? .now, end)...end, countsDown: true)
             .font(.system(size: 15, weight: .semibold))
             .monospacedDigit()
             .foregroundStyle(tint)
@@ -46,6 +48,9 @@ struct IslandElapsed: View {
             .monospacedDigit()
             .foregroundStyle(tint)
             .multilineTextAlignment(.trailing)
+            // It can pass an hour without being redrawn: shrink to fit rather than cut off.
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             .frame(width: IslandClock.width(Date.now.timeIntervalSince(start)))
     }
 }

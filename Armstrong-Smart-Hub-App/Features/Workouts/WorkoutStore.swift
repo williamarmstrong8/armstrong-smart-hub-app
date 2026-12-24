@@ -74,8 +74,13 @@ final class WorkoutStore {
 
     /// When the rest timer ends, and how long it was set for.
     private(set) var restEndsAt: Date? {
-        didSet { changed() }
+        didSet {
+            // Kept, so a rest carries on if iOS closes the app partway through it.
+            UserDefaults.standard.set(restEndsAt.map { [$0.timeIntervalSinceReferenceDate, restTotal] }, forKey: Self.restKey)
+            changed()
+        }
     }
+    private static let restKey = "workouts.rest"
     private(set) var restTotal: TimeInterval = 0
 
     static let defaultRest = 90
@@ -87,7 +92,13 @@ final class WorkoutStore {
         var endsAt: Date
         var total: TimeInterval
     }
-    private(set) var setTimer: SetTimer?
+    private(set) var setTimer: SetTimer? {
+        didSet {
+            guard setTimer != oldValue else { return }
+            scheduleSetNotification()
+            changed()
+        }
+    }
 
     /// The warm-up or circuit being walked through, one timed exercise after another.
     private(set) var player: CircuitPlayer?
@@ -99,6 +110,13 @@ final class WorkoutStore {
         active = Demo.isOn ? nil : Self.read(ActiveWorkout.self, from: Self.activeURL)
         // didSet doesn't run in init.
         isActive = active != nil
+        if active != nil, let saved = UserDefaults.standard.array(forKey: Self.restKey) as? [Double], saved.count == 2 {
+            let end = Date(timeIntervalSinceReferenceDate: saved[0])
+            if end > .now {
+                restTotal = saved[1]
+                restEndsAt = end
+            }
+        }
         pending = Self.read([ActiveWorkout].self, from: Self.pendingURL) ?? []
         libraryCache = Self.read([Exercise].self, from: Self.libraryURL) ?? []
         if !Demo.isOn {
@@ -597,8 +615,8 @@ final class WorkoutStore {
         guard let end = restEndsAt else { return }
         let next = end.addingTimeInterval(seconds)
         if next <= .now { skipRest(); return }
-        restEndsAt = next
         restTotal = max(restTotal + seconds, next.timeIntervalSinceNow)
+        restEndsAt = next
         scheduleRestNotification()
     }
 
@@ -627,6 +645,22 @@ final class WorkoutStore {
         content.interruptionLevel = .timeSensitive
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, end.timeIntervalSinceNow), repeats: false)
         center.add(UNNotificationRequest(identifier: Self.restNotification, content: content, trigger: trigger))
+    }
+
+    private static let setNotification = "workout.set"
+
+    /// The same for a timed set, which can be started from the lock screen.
+    private func scheduleSetNotification() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.setNotification])
+        guard let timer = setTimer, timer.endsAt > .now else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Time's up"
+        content.body = "Your timed set is done."
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, timer.endsAt.timeIntervalSinceNow), repeats: false)
+        center.add(UNNotificationRequest(identifier: Self.setNotification, content: content, trigger: trigger))
     }
 
     // MARK: Finish

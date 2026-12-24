@@ -56,7 +56,7 @@ struct MiniWorkoutBar: View {
         } else if store.nextSet != nil {
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                store.handle(.completeSet)
+                store.handle(.completeSet(nil))
             } label: {
                 Image(systemName: "checkmark").font(.subheadline.weight(.bold)).foregroundStyle(BrickLook.page)
                     .frame(width: 34, height: 34)

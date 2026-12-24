@@ -14,7 +14,12 @@ struct HubApp: App {
         // The phone's and the wall's databases stay the same through iCloud.
         LocalSync.shared.start()
         // Lock screen and widget buttons run here, even when they wake the app in the background.
-        WorkoutActions.handler = { WorkoutStore.shared.handle($0) }
+        WorkoutActions.handler = { action in
+            WorkoutStore.shared.handle(action)
+            #if os(iOS)
+            await WorkoutActivityController.shared.flush()
+            #endif
+        }
         TVActions.handler = { await TVActivityController.shared.handle($0) }
         // Check-in notifications answer themselves from the lock screen.
         CheckinReminders.shared.start()
@@ -40,7 +45,14 @@ struct HubApp: App {
                 .onAppear { FitnessRenderDebug.runIfAsked(watch: watch, session: session) }
                 #endif
                 // Brick timers and schedules, whichever tab is open.
-                .onChange(of: scenePhase, initial: true) { _, p in if p == .active { BrickStore.shared.check() } }
+                .onChange(of: scenePhase, initial: true) { _, p in
+                    guard p == .active else { return }
+                    BrickStore.shared.check()
+                    #if os(iOS)
+                    // A Live Activity can only be started with the app open: catch up on one that couldn't be.
+                    WorkoutActivityController.shared.sync(WorkoutStore.shared)
+                    #endif
+                }
                 // Catch up with the other device whenever the app comes to the front.
                 .onChange(of: scenePhase) { _, p in if p == .active { Task { await LocalSync.shared.syncNow() } } }
                 // What's playing on the TV, checked while the app is open.
@@ -277,6 +289,14 @@ struct MainTabView: View {
             try? await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow)))
             guard !Task.isCancelled, workouts.restEndsAt == end else { return }
             workouts.skipRest()
+        }
+        // A timed set started from the lock screen is logged with the workout closed too. The open
+        // workout does this itself (with a buzz), so it gets there first.
+        .task(id: workouts.setTimer) {
+            guard let timer = workouts.setTimer else { return }
+            try? await Task.sleep(for: .seconds(max(0, timer.endsAt.timeIntervalSinceNow) + 0.5))
+            guard !Task.isCancelled, workouts.setTimer == timer else { return }
+            workouts.finishSetTimer(liveHr: workouts.recentBpm)
         }
     }
 }
