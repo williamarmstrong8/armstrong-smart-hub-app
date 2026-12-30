@@ -505,6 +505,17 @@ final class BrickStore: NSObject {
         reload()
     }
 
+    /// One-off for 2026-12-30, asked for by hand: 5 more emergency unbricks on top of whatever is left.
+    /// Runs after the older refills, which set the count rather than add to it.
+    private func addUnbricksDecember30() {
+        guard !Demo.isOn else { return }
+        let key = "brick.repair.addUnbricks.2026-12-30"
+        guard !defaults.bool(forKey: key) else { return }
+        emergencyLeft += 5
+        defaults.set(emergencyLeft, forKey: "brick.emergencyLeft")
+        defaults.set(true, forKey: key)
+    }
+
     /// One-off for 2026-12-13, asked for by hand: the lockdown tag was lost, and only that tag ends a lockdown.
     /// Ends every lockdown that's on, and unpairs the tags that were their keys, so the lost one can be deleted
     /// and a new tag paired. Runs once, after Screen Time access is confirmed.
@@ -606,6 +617,7 @@ final class BrickStore: NSObject {
         reload()
         repairEmergencyLockdowns()
         repairDecember2()
+        addUnbricksDecember30()
         repairLostLockdownTag()
         if isBlocking { now = Date() }
         if let endsAt, endsAt <= Date(), let id = blockingProfileID { end(id, byTimer: true) }

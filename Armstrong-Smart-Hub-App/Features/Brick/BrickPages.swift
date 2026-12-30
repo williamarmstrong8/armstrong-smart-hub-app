@@ -539,7 +539,7 @@ struct BrickEmergencyPage: View {
         BrickPage(title: Demo.copy("Emergency Unbrick", "Emergency Unlock")) {
             VStack(spacing: 8) {
                 Text("\(store.emergencyLeft)").font(.system(size: 72, weight: .light).monospacedDigit())
-                Text("of \(BrickStore.emergencyAllowance) left").font(.system(size: 18)).foregroundStyle(BrickLook.soft)
+                Text(store.emergencyLeft > BrickStore.emergencyAllowance ? "left" : "of \(BrickStore.emergencyAllowance) left").font(.system(size: 18)).foregroundStyle(BrickLook.soft)
             }
             .padding(.vertical, 32)
             Button { confirming = true } label: {
