@@ -1,7 +1,7 @@
 // node --test tests/instagram-filter.test.js
 const test = require('node:test');
 const assert = require('node:assert');
-const { decide, css, reelID } = require('../Armstrong-Smart-Hub-App/Features/Brick/InstagramFilter.js.txt');
+const { decide, css, reelID, place } = require('../Armstrong-Smart-Hub-App/Features/Brick/InstagramFilter.js.txt');
 
 const on = { reels: true, explore: true, suggested: true, feed: false };
 const off = { reels: false, explore: false, suggested: false, feed: false };
@@ -34,10 +34,18 @@ test('messages, stories, posts, login and search are left alone', () => {
   assert.ok(!css('/direct/t/1/', on).includes('/reel/'));
 });
 test('styles follow the page', () => {
+  assert.match(css('/nasa/', on), /a:has\(svg\[aria-label="Video"\]\)/);
+  assert.ok(!css('/direct/inbox/', on).includes('aria-label'));
   assert.match(css('/', on), /article:has/);
   assert.doesNotMatch(css('/p/DAbc_12-x/', on), /article/);
   assert.match(css('/explore/', on), /main a\[href\*="\/p\/"\]/);
   assert.match(css('/', { ...off, feed: true }), /main article/);
+});
+test('each address lights the right tab', () => {
+  const at = { '/': 'home', '/explore/': 'search', '/explore/search/': 'search', '/direct/inbox/': 'messages', '/me.1/': 'profile',
+    '/me.1/saved/': 'profile', '/nasa/': '', '/p/DAbc_12-x/': '', '/direct/t/123/': 'full', '/stories/nasa/1/': 'full', '/accounts/login/': 'full' };
+  for (const [p, tab] of Object.entries(at)) assert.equal(place(p, 'me.1'), tab, p);
+  assert.equal(place('/nasa/', null), '');
 });
 test('everything off changes nothing', () => {
   for (const p of ['/', '/reels/', '/reel/DAbc_12-x/', '/explore/']) {

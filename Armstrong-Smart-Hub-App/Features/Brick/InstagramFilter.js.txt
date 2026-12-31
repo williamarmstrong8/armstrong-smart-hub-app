@@ -37,7 +37,11 @@
     const hide = [];
     if (o.reels) {
       hide.push('a[href="/reels/"]', 'a[href^="/reels/?"]');
-      if (!path.startsWith('/direct')) hide.push('a[href*="/reel/"]', 'a[href*="/reels/"]');
+      if (!path.startsWith('/direct')) {
+        hide.push('a[href*="/reel/"]', 'a[href*="/reels/"]');
+        // Some links don't say where they go (they all point at the app), but the reel ones carry an icon.
+        for (const icon of ['Reels', 'Reel', 'Clip', 'Video']) hide.push('a:has(svg[aria-label="' + icon + '"])');
+      }
       if (path === '/') hide.push('article:has(a[href*="/reel/"])', 'article:has(a[href*="/reels/"])');
     }
     if (o.feed && path === '/') hide.push('main article');
@@ -46,7 +50,32 @@
     return hide.length ? hide.join(',') + '{display:none!important}' : '';
   }
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { reelID, decide, css }; return; }
+  /// Which of the app's tabs an address belongs to. 'full' is a page the tab bar gets out of the way of.
+  function place(path, me) {
+    if (/^\/(stories|create|accounts|challenge|auth_platform)\//.test(path) || /^\/direct\/(t|new)\b/.test(path)) return 'full';
+    if (path === '/') return 'home';
+    if (path.startsWith('/explore')) return 'search';
+    if (path.startsWith('/direct')) return 'messages';
+    if (me && path.split('/')[1] === me) return 'profile';
+    return '';
+  }
+
+  /// Makes the site behave like an app: nothing to select or hold, taps that dim, no nudges to the real app.
+  const feel = `
+    * { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { -webkit-user-select: none; user-select: none; }
+    input, textarea, [contenteditable="true"], [contenteditable="true"] * { -webkit-user-select: text; user-select: text; }
+    a, button, [role="button"] { transition: opacity .12s ease-out; }
+    a:active, button:active, [role="button"]:active { opacity: .55; }
+    a[href^="intent:"], a[href^="instagram:"], a[href*="/_u/"], a[href*="apps.apple.com"], a[href^="itms"],
+    [data-hub-nav], [data-hub-nudge] { display: none !important; }
+  `;
+  const appLink = 'a[href^="intent:"],a[href^="instagram:"],a[href*="/_u/"],a[href*="apps.apple.com"]';
+
+  const nudge = /^(open app|open instagram|use the app|use app|get the app|switch to the app)$/i;
+
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { reelID, decide, css, place }; return; }
   if (!/(^|\.)instagram\.com$/.test(location.hostname) || root.__hubInstagramOn) return;
   root.__hubInstagramOn = true;
 
@@ -62,7 +91,7 @@
     if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     const tried = read('hub.tried', []);
     const d = decide(path, location.search, o, from, tried, /(^|; )ds_user_id=/.test(document.cookie));
-    sheet.replaceSync(css(path, o));
+    sheet.replaceSync(feel + css(path, o));
     locked = d.lock;
     if (d.tried) write('hub.tried', [...tried, d.tried].slice(-200));
     if (d.to) {
@@ -74,7 +103,75 @@
       return;
     }
     from = path;
+    look();
   }
+
+  // The app draws the tab bar, so the site's own is found by its links and hidden, and the app is told where it is.
+  // If the site's bar can't be found it stays, and the app doesn't draw one.
+  let told = '', closes = 0, waiting = false, shown = false;
+  function siteBar() {
+    const link = [...document.querySelectorAll('a[href="/explore/"]')].find((a) => !a.closest('main,article'));
+    let bar = link;
+    while (bar && !bar.querySelector('a[href="/"]')) bar = bar.parentElement;
+    if (!bar || bar === document.body || bar.querySelector('main,article')) return null;
+    // Its wrappers hold nothing else, so they go with it and leave no gap.
+    while (bar.parentElement && bar.parentElement !== document.body && bar.parentElement.childElementCount === 1) bar = bar.parentElement;
+    return bar.getBoundingClientRect().height > 160 ? null : bar;
+  }
+
+  function look() {
+    if (!document.body) return;
+    const signedIn = /(^|; )ds_user_id=/.test(document.cookie);
+    const bar = signedIn ? siteBar() : null;
+    if (bar && !shown && !bar.hasAttribute('data-hub-nav')) bar.setAttribute('data-hub-nav', '');
+    let me = null, face = null;
+    for (const a of bar ? bar.querySelectorAll('a[href]') : []) {
+      const m = a.getAttribute('href').match(/^\/([\w.]+)\/$/), img = a.querySelector('img');
+      if (m && img && !['explore', 'reels', 'direct'].includes(m[1])) { me = m[1]; face = img.src; }
+    }
+    if (me) write('hub.me', me);
+    // "Open app" is a link on some phones and a plain button on iPhone, where only its words give it away.
+    for (const a of document.querySelectorAll('a,button,[role="button"]')) {
+      if (a.hasAttribute('data-hub-nudge') || !(a.matches(appLink) || nudge.test(a.textContent.trim()))) continue;
+      let box = a;
+      while (box && getComputedStyle(box).position !== 'fixed') box = box.parentElement;
+      // One that covers the page is closed with its own button; anything else is just hidden.
+      if (box && box.getBoundingClientRect().height > innerHeight * 0.6) {
+        const x = closes < 5 && [...document.querySelectorAll('svg[aria-label="Close"]')].pop();
+        const button = x && (x.closest('button,[role="button"]') || x.parentElement);
+        if (button) { closes++; button.click(); }
+        break;
+      }
+      a.setAttribute('data-hub-nudge', '');
+    }
+    const inbox = document.querySelector('a[href^="/direct/inbox"]');
+    const unread = parseInt((inbox && inbox.textContent.match(/\d+/) || ['0'])[0], 10);
+    const news = JSON.stringify({ tab: place(location.pathname, me || read('hub.me', null)), signedIn, bar: !!bar, me, face, unread });
+    if (news === told) return;
+    told = news;
+    try { webkit.messageHandlers.hub.postMessage(news); } catch {}
+  }
+  new MutationObserver(() => {
+    if (waiting) return;
+    waiting = true;
+    setTimeout(() => { waiting = false; look(); }, 200);
+  }).observe(document, { childList: true, subtree: true });
+
+  /// A tab tapped in the app: the site's own link when there is one, which doesn't reload the page.
+  root.__hubGo = (path) => {
+    const a = document.querySelector('[data-hub-nav] a[href="' + path + '"]') || document.querySelector('a[href="' + path + '"]');
+    if (a) a.click(); else location.assign(path);
+  };
+  /// Brings the site's own bar back.
+  root.__hubShowBar = () => { shown = true; document.querySelectorAll('[data-hub-nav]').forEach((e) => e.removeAttribute('data-hub-nav')); };
+  /// The + button. False when the site's own can't be found, so the app can show the site's bar instead.
+  root.__hubCreate = () => {
+    const icon = document.querySelector('svg[aria-label="New post"],svg[aria-label="New Post"],svg[aria-label="Create"]');
+    const button = icon && (icon.closest('a,button,[role="button"],[role="menuitem"]') || icon.parentElement);
+    if (!button) return false;
+    button.click();
+    return true;
+  };
 
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name];
@@ -82,6 +179,7 @@
   }
   addEventListener('popstate', check);
   addEventListener('pageshow', check);
+  addEventListener('DOMContentLoaded', check);
   const stop = (e) => { if (locked) { e.preventDefault(); e.stopImmediatePropagation(); } };
   addEventListener('touchmove', stop, { capture: true, passive: false });
   addEventListener('wheel', stop, { capture: true, passive: false });

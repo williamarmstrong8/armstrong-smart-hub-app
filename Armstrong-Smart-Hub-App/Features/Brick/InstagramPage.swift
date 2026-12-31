@@ -39,7 +39,7 @@ struct InstagramPage: View {
                 BrickDivider().padding(.vertical, 18)
                 toggle(\.feed, "Hide the home feed", "Home keeps only stories.")
             }
-            Takeaway(text: "Add the Instagram app to a mode's blocked apps, so this is the only way in. While bricked, these can be turned on but not off.")
+            Takeaway(text: "Add the Instagram app to a mode's blocked apps, so this is the only way in. Hold your profile picture to close Instagram. While bricked, these can be turned on but not off.")
                 .padding(.horizontal, 4)
             BrickCard {
                 VStack(alignment: .leading, spacing: 6) {
@@ -98,10 +98,11 @@ final class InstagramLauncher {
     }
 }
 
-/// The site, full screen, with a way back and out.
+/// The site under an Instagram-style tab bar. The site draws its own header, feed and messages.
 private struct InstagramBrowser: View {
     let close: () -> Void
     @State private var site: InstagramSite
+    @State private var taps = 0
 
     init(hides: InstagramHides, close: @escaping () -> Void) {
         self.close = close
@@ -109,33 +110,97 @@ private struct InstagramBrowser: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
             InstagramWeb(web: site.web)
-                .ignoresSafeArea(.container, edges: .bottom)
-                .overlay {
-                    if let problem = site.problem {
-                        ContentUnavailableView {
-                            Label("Instagram didn't open", systemImage: "wifi.exclamationmark")
-                        } description: { Text(problem) } actions: {
-                            Button("Try again") { site.open() }
-                        }
-                        .background(BrickLook.page)
-                    }
-                }
-                .navigationTitle("Instagram")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItemGroup(placement: .topBarLeading) {
-                        Button("Back", systemImage: "chevron.left") { site.web.goBack() }
-                            .disabled(!site.canGoBack)
-                        Button("Reload", systemImage: "arrow.clockwise") { site.reload() }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { close() } }
-                }
+                .overlay { if let problem = site.problem { failure(problem) } }
+                // Before signing in there's no tab bar, so no other way out.
+                .overlay(alignment: .bottomTrailing) { if !site.hasBar && site.problem == nil { closeButton } }
+            if site.showsBar { bar }
         }
-        .onAppear { site.open() }
-        .onDisappear { site.close() }
+        .background(InstagramLook.page.ignoresSafeArea())
+        // The site makes its own room for the keyboard; the bar stays under it.
+        .ignoresSafeArea(.keyboard)
+        .sensoryFeedback(.selection, trigger: taps)
+        .onAppear { site.openIfNeeded() }
+        .onDisappear { site.web.pauseAllMediaPlayback() }
     }
+
+    private var bar: some View {
+        HStack(spacing: 0) {
+            tab("Home", site.tab == .home ? "house.fill" : "house") { site.go(.home) }
+            tab("Search", "magnifyingglass", bold: site.tab == .search) { site.go(.search) }
+            tab("New post", "plus.app") { site.create() }
+            tab("Messages", site.tab == .messages ? "paperplane.fill" : "paperplane", badge: site.unread) { site.go(.messages) }
+            Button { taps += 1; site.go(.profile) } label: {
+                face.frame(maxWidth: .infinity, minHeight: 49).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Profile")
+            .contextMenu {
+                Button("Reload", systemImage: "arrow.clockwise") { site.web.reload() }
+                Button("Close Instagram", systemImage: "xmark") { close() }
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(InstagramLook.ink)
+        .background(alignment: .top) { InstagramLook.line.frame(height: 0.5) }
+    }
+
+    private func tab(_ name: String, _ icon: String, bold: Bool = false, badge: Int = 0, _ action: @escaping () -> Void) -> some View {
+        Button { taps += 1; action() } label: {
+            Image(systemName: icon)
+                .font(.system(size: 24, weight: bold ? .bold : .regular))
+                .overlay(alignment: .topTrailing) {
+                    if badge > 0 {
+                        Text("\(badge)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+                            .background(InstagramLook.badge, in: .capsule)
+                            .offset(x: 10, y: -7)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 49)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(badge > 0 ? "\(name), \(badge) unread" : name)
+    }
+
+    private var face: some View {
+        AsyncImage(url: site.face) { $0.resizable().scaledToFill() } placeholder: {
+            Image(systemName: "person.crop.circle").resizable()
+        }
+        .frame(width: 26, height: 26)
+        .clipShape(.circle)
+        .padding(2)
+        .overlay { if site.tab == .profile { Circle().stroke(InstagramLook.ink, lineWidth: 1.5) } }
+    }
+
+    private var closeButton: some View {
+        Button(action: close) {
+            Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(InstagramLook.ink)
+                .frame(width: 44, height: 44)
+                .background(.regularMaterial, in: .circle)
+        }
+        .accessibilityLabel("Close Instagram")
+        .padding(16)
+    }
+
+    private func failure(_ problem: String) -> some View {
+        ContentUnavailableView {
+            Label("Instagram didn't open", systemImage: "wifi.exclamationmark")
+        } description: { Text(problem) } actions: {
+            Button("Try again") { site.open() }
+            Button("Close") { close() }
+        }
+        .background(InstagramLook.page)
+    }
+}
+
+/// The site's own colors, so the bar and the page are one surface.
+private enum InstagramLook {
+    static let page = HubDesign.adaptive(0xFFFFFF, 0x0C1014)
+    static let ink = HubDesign.adaptive(0x0C1014, 0xF5F5F5)
+    static let line = HubDesign.adaptive(0xDBDBDB, 0x25292E)
+    static let badge = Color(red: 1, green: 0.19, blue: 0.25)
 }
 
 private struct InstagramWeb: UIViewRepresentable {
@@ -146,12 +211,26 @@ private struct InstagramWeb: UIViewRepresentable {
 
 /// The web view and its rules. The sign-in is kept by iOS's own web storage for this app; the app never reads it.
 @MainActor @Observable
-private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate {
+private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    /// What the filter calls the page showing (its `place`). `other` is someone else's page, `full` one without the bar.
+    enum Place: String { case home, search, messages, profile, full, other = "" }
+
     private(set) var problem: String?
-    private(set) var canGoBack = false
+    private(set) var tab = Place.home
+    private(set) var unread = 0
+    private(set) var face: URL?
+    /// Your username, from the site's own bar. Kept, so the tab bar is there from the start next time.
+    private(set) var me = BrickEngine.defaults.string(forKey: "brick.instagram.me")
+    private(set) var signedIn = true
+    /// The site's + button couldn't be found, so its own bar is showing for now.
+    private var usesSiteBar = false
     @ObservationIgnored let web: WKWebView
     @ObservationIgnored private let filtered: Bool
-    @ObservationIgnored private var watch: NSKeyValueObservation?
+
+    /// Drawn once the filter has found the site's bar and hidden it, so there's never two or none.
+    var hasBar: Bool { signedIn && me != nil && !usesSiteBar }
+    /// Stories, a conversation and a new post take the whole screen.
+    var showsBar: Bool { hasBar && tab != .full }
 
     init(hides: InstagramHides) {
         let c = WKWebViewConfiguration()
@@ -174,11 +253,58 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate 
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
-        watch = web.observe(\.canGoBack) { [weak self] _, _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.canGoBack = self.web.canGoBack
-            }
+        web.isOpaque = false
+        web.backgroundColor = .clear
+        web.scrollView.showsVerticalScrollIndicator = false
+        web.scrollView.showsHorizontalScrollIndicator = false
+        // Pull down to refresh, like the app.
+        let pull = UIRefreshControl()
+        pull.addAction(UIAction { [weak self] _ in self?.web.reload() }, for: .valueChanged)
+        web.scrollView.refreshControl = pull
+        c.userContentController.add(WeakHandler(self), name: "hub")
+    }
+
+    /// Coming back from the photo picker mustn't lose the post being made.
+    func openIfNeeded() { if web.url == nil { open() } }
+
+    /// Where the filter says the site is.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        struct News: Decodable { var tab: String; var signedIn: Bool; var bar: Bool; var me: String?; var face: String?; var unread: Int }
+        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host.hasSuffix("instagram.com"),
+              let text = message.body as? String,
+              let news = try? JSONDecoder().decode(News.self, from: Data(text.utf8)) else { return }
+        tab = Place(rawValue: news.tab) ?? .other
+        signedIn = news.signedIn
+        if news.bar { unread = news.unread }
+        if let name = news.me, name != me {
+            me = name
+            BrickEngine.defaults.set(name, forKey: "brick.instagram.me")
+        }
+        if let url = news.face.flatMap(URL.init(string:)), url.scheme == "https" { face = url }
+    }
+
+    /// A tab: goes there, or back to the top if it's the one showing.
+    func go(_ place: Place) {
+        if tab == place {
+            let scroll = web.scrollView
+            scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: true)
+            return
+        }
+        let to = switch place {
+        case .home, .full, .other: "/"
+        case .search: "/explore/"
+        case .messages: "/direct/inbox/"
+        case .profile: "/\(me ?? "")/"
+        }
+        web.evaluateJavaScript("window.__hubGo ? __hubGo('\(to)') : location.assign('\(to)')")
+    }
+
+    /// Presses the site's own + button. If it can't be found, the site's bar comes back, which has one.
+    func create() {
+        web.evaluateJavaScript("window.__hubCreate ? __hubCreate() : false") { [weak self] done, _ in
+            guard let self, done as? Bool != true else { return }
+            self.usesSiteBar = true
+            self.web.evaluateJavaScript("window.__hubShowBar && __hubShowBar()")
         }
     }
 
@@ -187,14 +313,6 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate 
         guard filtered else { problem = "The filter is missing from this build."; return }
         problem = nil
         web.load(URLRequest(url: URL(string: "https://www.instagram.com/")!))
-    }
-
-    func reload() { if web.url == nil || problem != nil { open() } else { web.reload() } }
-
-    /// Stops any sound when the page is closed.
-    func close() {
-        web.stopLoading()
-        web.pauseAllMediaPlayback()
     }
 
     /// Instagram, and Facebook's sign-in pages only, so this can't become a browser with no filter.
@@ -210,6 +328,8 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         if let frame = action.targetFrame, !frame.isMainFrame { return .allow }
+        // "Open in the app" links.
+        if url.path().hasPrefix("/_u/") || ["apps.apple.com", "applink.instagram.com"].contains(url.host() ?? "") { return .cancel }
         if Self.stays(url) { return .allow }
         // Other sites open in the browser, where the Brick's website blocks apply. App links go nowhere.
         if url.scheme == "https" || url.scheme == "http" { _ = await UIApplication.shared.open(url) }
@@ -223,16 +343,27 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate 
         return nil
     }
 
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { problem = nil }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { problem = nil; usesSiteBar = false }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { webView.scrollView.refreshControl?.endRefreshing() }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
 
     private func failed(_ error: Error) {
+        web.scrollView.refreshControl?.endRefreshing()
         let e = error as NSError
         // A page replaced by another (the filter does this), or a link handed to the browser.
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
         problem = error.localizedDescription + "\n\nIf the mode that's on blocks websites, it may be blocking instagram.com here too."
+    }
+}
+
+/// The web view keeps its message handler alive, so it gets this instead of the site itself.
+private final class WeakHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: InstagramSite?
+    init(_ target: InstagramSite) { self.target = target }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
     }
 }
 #endif
