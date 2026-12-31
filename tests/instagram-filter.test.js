@@ -1,7 +1,7 @@
 // node --test tests/instagram-filter.test.js
 const test = require('node:test');
 const assert = require('node:assert');
-const { decide, css, reelID, place } = require('../Armstrong-Smart-Hub-App/Features/Brick/InstagramFilter.js.txt');
+const { decide, css, reelID, place, merge } = require('../Armstrong-Smart-Hub-App/Features/Brick/InstagramFilter.js.txt');
 
 const on = { reels: true, explore: true, suggested: true, feed: false };
 const off = { reels: false, explore: false, suggested: false, feed: false };
@@ -36,14 +36,41 @@ test('messages, stories, posts, login and search are left alone', () => {
 test('styles follow the page', () => {
   assert.match(css('/nasa/', on), /a:has\(svg\[aria-label="Video"\]\)/);
   assert.ok(!css('/direct/inbox/', on).includes('aria-label'));
-  assert.match(css('/', on), /article:has/);
   assert.doesNotMatch(css('/p/DAbc_12-x/', on), /article/);
   assert.match(css('/explore/', on), /main a\[href\*="\/p\/"\]/);
   assert.match(css('/', { ...off, feed: true }), /main article/);
+  assert.ok(!css('/direct/t/1/', on).includes('overflow-y'));
+});
+test('a reel in the feed keeps a size, so the feed goes on loading', () => {
+  assert.match(css('/', on), /article\[data-hub-reel\]\{height:1px/);
+  assert.doesNotMatch(css('/', on), /article[^{}]*\{display:none/);
+});
+test('the search page says what it is for, and has no spinner', () => {
+  assert.match(css('/explore/', on), /Search for people/);
+  assert.match(css('/explore/', on), /progressbar[^{]*\{display:none/);
+  assert.doesNotMatch(css('/explore/', { ...on, explore: false }), /Search for people/);
+});
+test('making a post uses the plain home page, without its feed', () => {
+  assert.equal(decide('/', '', on, null, [], true, true).to, null);
+  assert.match(css('/', on, true), /main article\{display:none/);
+});
+test('people you follow come first, best match first, nobody twice', () => {
+  const mine = { users: [{ username: 'zed_mayan', full_name: 'Zed' }, { username: 'maya', full_name: 'Maya O' }] };
+  const all = { users: [{ user: { username: 'mayafamous', is_verified: true } }, { user: { username: 'maya' } },
+    { user: { username: 'mayapal', friendship_status: { following: true } } }] };
+  assert.deepEqual(merge(mine, all, 'may').map((u) => u.username), ['maya', 'mayapal', 'zed_mayan', 'mayafamous']);
+  assert.deepEqual(merge(null, all, 'may').map((u) => u.following), [true, false, false]);
+  assert.deepEqual(merge(null, null, 'x'), []);
+});
+test('Home makes room for the app header, and the inbox loses its back button', () => {
+  assert.match(css('/', { ...on, header: 48 }), /padding-top:48px/);
+  assert.doesNotMatch(css('/nasa/', { ...on, header: 48 }), /padding-top/);
+  assert.match(css('/direct/inbox/', on), /data-hub-back/);
+  assert.doesNotMatch(css('/direct/t/1/', on), /data-hub-back/);
 });
 test('each address lights the right tab', () => {
   const at = { '/': 'home', '/explore/': 'search', '/explore/search/': 'search', '/direct/inbox/': 'messages', '/me.1/': 'profile',
-    '/me.1/saved/': 'profile', '/nasa/': '', '/p/DAbc_12-x/': '', '/direct/t/123/': 'full', '/stories/nasa/1/': 'full', '/accounts/login/': 'full' };
+    '/me.1/saved/': 'profile', '/nasa/': '', '/p/DAbc_12-x/': '', '/direct/t/123/': 'full', '/stories/nasa/1/': 'full', '/accounts/login/': 'full', '/p/DAbc_12-x/comments/': 'full' };
   for (const [p, tab] of Object.entries(at)) assert.equal(place(p, 'me.1'), tab, p);
   assert.equal(place('/nasa/', null), '');
 });

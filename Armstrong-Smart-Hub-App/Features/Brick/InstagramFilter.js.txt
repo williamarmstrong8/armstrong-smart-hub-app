@@ -12,7 +12,7 @@
 
   /// What to do at an address. `from` is the address before it, `tried` the reels already sent to their post page.
   /// `to` is where to go instead; `lock` stops scrolling, so one reel can't lead to the next.
-  function decide(path, search, o, from, tried, signedIn) {
+  function decide(path, search, o, from, tried, signedIn, creating) {
     if (o.reels) {
       const id = reelID(path);
       if (id) {
@@ -26,38 +26,74 @@
       if (tab) return { to: '/' + tab[1] + '/', lock: false };
     }
     // Instagram's own Following feed: only accounts you follow, newest first.
-    if (o.suggested && !o.feed && signedIn && path === '/' && !/[?&]variant=/.test(search)) {
+    if (o.suggested && !o.feed && signedIn && !creating && path === '/' && !/[?&]variant=/.test(search)) {
       return { to: '/?variant=following', lock: false };
     }
     return { to: null, lock: false };
   }
 
+  const anyOn = (o) => o.reels || o.explore || o.suggested || o.feed;
+
   /// The styles for an address. Messages are left alone, so a reel a friend sends still shows.
-  function css(path, o) {
+  function css(path, o, creating) {
     const hide = [];
+    let more = '';
     if (o.reels) {
       hide.push('a[href="/reels/"]', 'a[href^="/reels/?"]');
-      if (!path.startsWith('/direct')) {
+      if (!path.startsWith('/direct') && path !== '/') {
         hide.push('a[href*="/reel/"]', 'a[href*="/reels/"]');
         // Some links don't say where they go (they all point at the app), but the reel ones carry an icon.
         for (const icon of ['Reels', 'Reel', 'Clip', 'Video']) hide.push('a:has(svg[aria-label="' + icon + '"])');
       }
-      if (path === '/') hide.push('article:has(a[href*="/reel/"])', 'article:has(a[href*="/reels/"])');
+      // Kept as a sliver, not removed: the feed measures its posts, and one with no size stops it loading more.
+      // Marked by `mark` rather than found with :has(), which is slow to keep up with in a long feed.
+      if (path === '/') more += 'article[data-hub-reel]{height:1px!important;min-height:0!important;margin:0!important;'
+        + 'padding:0!important;border:0!important;overflow:hidden!important;visibility:hidden!important;pointer-events:none!important}';
     }
-    if (o.feed && path === '/') hide.push('main article');
+    if ((o.feed || creating) && path === '/') hide.push('main article');
     // The search box lives on the Explore page, so only its grid goes.
-    if (o.explore && /^\/explore\/?$/.test(path)) hide.push('main a[href*="/p/"]', 'main a[href*="/reel/"]');
-    return hide.length ? hide.join(',') + '{display:none!important}' : '';
+    if (o.explore && /^\/explore\/?$/.test(path)) {
+      // The grid never finishes loading once it's hidden, so its spinner goes too, and a line says what the page is for.
+      hide.push('main a[href*="/p/"]', 'main a[href*="/reel/"]', 'main [role="progressbar"]',
+        'main [data-visualcompletion="loading-state"]', 'main svg[aria-label^="Loading"]');
+      more += 'body:not(:has(input:focus,input:not(:placeholder-shown)))::after{content:"Search for people, places and tags";position:fixed;'
+        + 'top:42%;left:32px;right:32px;text-align:center;font:400 17px/1.4 -apple-system,sans-serif;color:#8e8e8e;pointer-events:none}';
+    }
+    // A closed pop-up can leave the page unable to scroll. Only while one is open should it be.
+    if (!/^\/(direct|stories|create|accounts|explore)\//.test(path)) {
+      more += 'html[data-hub-free],html[data-hub-free] body{overflow-y:visible!important;position:static!important}';
+    }
+    // The app draws the header on Home, over this space.
+    if (o.header && path === '/') more += 'body{padding-top:' + o.header + 'px!important}[data-hub-head]{display:none!important}';
+    if (/^\/direct\/inbox/.test(path)) more += '[data-hub-back]{visibility:hidden!important}';
+    return (hide.length ? hide.join(',') + '{display:none!important}' : '') + (anyOn(o) || creating || o.header ? more : '');
   }
 
   /// Which of the app's tabs an address belongs to. 'full' is a page the tab bar gets out of the way of.
   function place(path, me) {
-    if (/^\/(stories|create|accounts|challenge|auth_platform)\//.test(path) || /^\/direct\/(t|new)\b/.test(path)) return 'full';
+    if (/^\/(stories|create|accounts|challenge|auth_platform)\//.test(path) || /^\/direct\/(t|new)\b/.test(path)
+      || /^\/(p|reel)\/[^/]+\/comments/.test(path)) return 'full';
     if (path === '/') return 'home';
     if (path.startsWith('/explore')) return 'search';
     if (path.startsWith('/direct')) return 'messages';
     if (me && path.split('/')[1] === me) return 'profile';
     return '';
+  }
+
+  /// Search results, with the people you follow first. `mine` is a search of who you follow, `all` Instagram's usual one.
+  function merge(mine, all, q) {
+    const out = new Map(), want = q.toLowerCase();
+    const add = (u, following) => {
+      if (!u || !u.username || out.has(u.username)) return;
+      out.set(u.username, { username: u.username, name: u.full_name || '', face: u.profile_pic_url || null, verified: !!u.is_verified, following });
+    };
+    for (const u of (mine && mine.users) || []) add(u, true);
+    const others = ((all && all.users) || []).map((x) => x.user || x);
+    for (const u of others) if (u.friendship_status && u.friendship_status.following) add(u, true);
+    for (const u of others) add(u, false);
+    // Among those, names that start with what was typed.
+    const rank = (u) => (u.following ? 0 : 2) + (u.following && ![u.username, ...u.name.split(' ')].some((n) => n.toLowerCase().startsWith(want)) ? 1 : 0);
+    return [...out.values()].map((u, i) => [rank(u), i, u]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
   }
 
   /// Makes the site behave like an app: nothing to select or hold, taps that dim, no nudges to the real app.
@@ -66,6 +102,8 @@
     html { -webkit-text-size-adjust: 100%; }
     body { -webkit-user-select: none; user-select: none; }
     input, textarea, [contenteditable="true"], [contenteditable="true"] * { -webkit-user-select: text; user-select: text; }
+    /* Instagram moves focus to each page's title, which Safari outlines in blue. */
+    *:focus, *:focus-visible { outline: none !important; }
     a, button, [role="button"] { transition: opacity .12s ease-out; }
     a:active, button:active, [role="button"]:active { opacity: .55; }
     a[href^="intent:"], a[href^="instagram:"], a[href*="/_u/"], a[href*="apps.apple.com"], a[href^="itms"],
@@ -75,24 +113,36 @@
 
   const nudge = /^(open app|open instagram|use the app|use app|get the app|switch to the app)$/i;
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { reelID, decide, css, place }; return; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { reelID, decide, css, place, merge }; return; }
   if (!/(^|\.)instagram\.com$/.test(location.hostname) || root.__hubInstagramOn) return;
   root.__hubInstagramOn = true;
 
   const o = root.__hubInstagram || { reels: true, explore: true, suggested: true, feed: false };
   const sheet = new CSSStyleSheet();
-  let from = null, locked = false;
+  let from = null, locked = false, scrolled = 0;
 
   const read = (k, none) => { try { return JSON.parse(sessionStorage.getItem(k)) || none; } catch { return none; } };
   const write = (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+  const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+  const stopKey = (e) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'].includes(e.key)) stop(e); };
+  /// Listens only while locked. Just having these makes every swipe wait for the page's code.
+  function lock(on) {
+    if (on === locked) return;
+    locked = on;
+    const set = on ? addEventListener : removeEventListener;
+    set('touchmove', stop, { capture: true, passive: false });
+    set('wheel', stop, { capture: true, passive: false });
+    set('keydown', stopKey, true);
+  }
 
   function check() {
     const path = location.pathname;
     if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     const tried = read('hub.tried', []);
-    const d = decide(path, location.search, o, from, tried, /(^|; )ds_user_id=/.test(document.cookie));
-    sheet.replaceSync(feel + css(path, o));
-    locked = d.lock;
+    const d = decide(path, location.search, o, from, tried, /(^|; )ds_user_id=/.test(document.cookie), !!o.create);
+    sheet.replaceSync(feel + css(path, o, !!o.create));
+    lock(d.lock);
     if (d.tried) write('hub.tried', [...tried, d.tried].slice(-200));
     if (d.to) {
       // If Instagram keeps undoing the same move, stop after one, rather than reload forever.
@@ -107,8 +157,8 @@
   }
 
   // The app draws the tab bar, so the site's own is found by its links and hidden, and the app is told where it is.
-  // If the site's bar can't be found it stays, and the app doesn't draw one.
-  let told = '', closes = 0, waiting = false, shown = false;
+  let told = '', closes = 0, waiting = false;
+  const plain = new WeakSet();
   function siteBar() {
     const link = [...document.querySelectorAll('a[href="/explore/"]')].find((a) => !a.closest('main,article'));
     let bar = link;
@@ -119,11 +169,63 @@
     return bar.getBoundingClientRect().height > 160 ? null : bar;
   }
 
+  /// Instagram draws a new bar for most pages. This runs before the screen does, so it's never seen.
+  function hideBar() {
+    const hidden = document.querySelector('[data-hub-nav]');
+    if (hidden && [...document.querySelectorAll('a[href="/explore/"]')].every((a) => a.closest('[data-hub-nav],main,article'))) return hidden;
+    if (!document.body || !/(^|; )ds_user_id=/.test(document.cookie)) return null;
+    const bar = siteBar();
+    if (bar) bar.setAttribute('data-hub-nav', '');
+    return bar || hidden;
+  }
+
+  /// A pop-up over the page, which the tab bar shouldn't sit on.
+  const covered = () => [0.5, 0.96].some((y) => {
+    const e = document.elementFromPoint(innerWidth / 2, innerHeight * y);
+    return !!(e && e.closest('[role="dialog"]'));
+  });
+
+  /// Marks the feed's reels as they arrive, before they're drawn.
+  function mark(node) {
+    if (!o.reels || location.pathname !== '/' || !node.querySelectorAll) return;
+    const links = 'a[href*="/reel/"],a[href*="/reels/"]';
+    for (const a of node.matches(links) ? [node] : node.querySelectorAll(links)) {
+      const post = a.closest('article');
+      if (post) post.setAttribute('data-hub-reel', '');
+    }
+  }
+
+  /// Hides the site's header on Home, where the app draws one, and the inbox's back button, which has nowhere to go.
+  function tidy() {
+    const path = location.pathname;
+    if (/^\/direct\/inbox/.test(path)) {
+      for (const i of document.querySelectorAll('svg[aria-label="Back"]')) (i.closest('a,button,[role="button"]') || i).setAttribute('data-hub-back', '');
+    }
+    if (!o.header || path !== '/' || document.querySelector('[data-hub-head]')) return;
+    for (const i of document.querySelectorAll('svg[aria-label="Back"],svg[aria-label="Instagram"],svg[aria-label="Notifications"]')) {
+      if (i.closest('article,[data-hub-nav],[role="dialog"]')) continue;
+      let head = null;
+      for (let e = i.parentElement; e && e !== document.body; e = e.parentElement) {
+        const b = e.getBoundingClientRect();
+        if (b.height > 90 || e.querySelector('article,main')) break;
+        if (b.width >= innerWidth * 0.9) head = e;
+      }
+      if (head) { head.setAttribute('data-hub-head', ''); return; }
+    }
+  }
+
+  /// Whether the page has something to show yet, so the app can cover it until then.
+  function ready() {
+    const path = location.pathname;
+    if (path === '/') return !!document.querySelector('article,main input,form');
+    if (/^\/direct\/inbox/.test(path)) return !!document.querySelector('a[href^="/direct/t/"],[role="listitem"],[role="list"] img,main [role="button"] img');
+    return !!document.querySelector('main img,main input,main header,form');
+  }
+
   function look() {
     if (!document.body) return;
     const signedIn = /(^|; )ds_user_id=/.test(document.cookie);
-    const bar = signedIn ? siteBar() : null;
-    if (bar && !shown && !bar.hasAttribute('data-hub-nav')) bar.setAttribute('data-hub-nav', '');
+    const bar = hideBar();
     let me = null, face = null;
     for (const a of bar ? bar.querySelectorAll('a[href]') : []) {
       const m = a.getAttribute('href').match(/^\/([\w.]+)\/$/), img = a.querySelector('img');
@@ -132,7 +234,8 @@
     if (me) write('hub.me', me);
     // "Open app" is a link on some phones and a plain button on iPhone, where only its words give it away.
     for (const a of document.querySelectorAll('a,button,[role="button"]')) {
-      if (a.hasAttribute('data-hub-nudge') || !(a.matches(appLink) || nudge.test(a.textContent.trim()))) continue;
+      if (plain.has(a) || a.hasAttribute('data-hub-nudge')) continue;
+      if (!(a.matches(appLink) || nudge.test(a.textContent.trim()))) { if (a.textContent) plain.add(a); continue; }
       let box = a;
       while (box && getComputedStyle(box).position !== 'fixed') box = box.parentElement;
       // One that covers the page is closed with its own button; anything else is just hidden.
@@ -144,35 +247,129 @@
       }
       a.setAttribute('data-hub-nudge', '');
     }
+    document.documentElement.toggleAttribute('data-hub-free', ![...document.querySelectorAll('[role="dialog"]')].some((e) => e.getClientRects().length));
+    tidy();
     const inbox = document.querySelector('a[href^="/direct/inbox"]');
     const unread = parseInt((inbox && inbox.textContent.match(/\d+/) || ['0'])[0], 10);
-    const news = JSON.stringify({ tab: place(location.pathname, me || read('hub.me', null)), signedIn, bar: !!bar, me, face, unread });
+    const news = JSON.stringify({ tab: covered() ? 'full' : place(location.pathname, me || read('hub.me', null)), signedIn, bar: !!bar, me, face, unread, ready: ready(), create: /^\/create\//.test(location.pathname) });
     if (news === told) return;
     told = news;
     try { webkit.messageHandlers.hub.postMessage(news); } catch {}
   }
-  new MutationObserver(() => {
+  const later = () => {
+    // The slower checks wait for a swipe to finish, but not forever.
+    if (Date.now() - scrolled < 150 && ++held < 8) { setTimeout(later, 200); return; }
+    waiting = false; held = 0; look();
+  };
+  let held = 0;
+  new MutationObserver((changes) => {
+    let added = false;
+    for (const c of changes) for (const n of c.addedNodes) if (n.nodeType === 1) { added = true; mark(n); }
+    if (added) hideBar();
     if (waiting) return;
     waiting = true;
-    setTimeout(() => { waiting = false; look(); }, 200);
+    setTimeout(later, 200);
   }).observe(document, { childList: true, subtree: true });
 
-  /// A tab tapped in the app: the site's own link when there is one, which doesn't reload the page.
-  root.__hubGo = (path) => {
-    const a = document.querySelector('[data-hub-nav] a[href="' + path + '"]') || document.querySelector('a[href="' + path + '"]');
-    if (a) a.click(); else location.assign(path);
-  };
-  /// Brings the site's own bar back.
-  root.__hubShowBar = () => { shown = true; document.querySelectorAll('[data-hub-nav]').forEach((e) => e.removeAttribute('data-hub-nav')); };
-  /// The + button. False when the site's own can't be found, so the app can show the site's bar instead.
-  root.__hubCreate = () => {
-    const icon = document.querySelector('svg[aria-label="New post"],svg[aria-label="New Post"],svg[aria-label="Create"]');
-    const button = icon && (icon.closest('a,button,[role="button"],[role="menuitem"]') || icon.parentElement);
-    if (!button) return false;
-    button.click();
-    return true;
+  // The feed loads more when a marker under the last post comes into view. If the posts that arrive are all hidden,
+  // the marker never leaves, so nothing says it came back. Watching it afresh reports it again.
+  const Watcher = root.IntersectionObserver, watched = new Map();
+  if (Watcher && !o.create) {
+    const { observe: watch, unobserve: drop, disconnect: end } = Watcher.prototype;
+    Watcher.prototype.observe = function (e) {
+      watch.call(this, e);
+      if (!watched.has(this)) watched.set(this, new Set());
+      watched.get(this).add(e);
+    };
+    Watcher.prototype.unobserve = function (e) {
+      drop.call(this, e);
+      const all = watched.get(this);
+      if (all && all.delete(e) && !all.size) watched.delete(this);
+    };
+    Watcher.prototype.disconnect = function () { end.call(this); watched.delete(this); };
+    let height = 0, tries = 0, turn = 0;
+    setInterval(() => {
+      // Posts the feed has thrown away aren't kept alive by this list.
+      if (++turn % 20 === 0) for (const [by, all] of watched) { for (const e of all) if (!e.isConnected) all.delete(e); if (!all.size) watched.delete(by); }
+      if (location.pathname !== '/' || document.hidden || o.feed || Date.now() - scrolled < 150) return;
+      const page = document.scrollingElement, now = page.scrollHeight;
+      if (now !== height) { height = now; tries = 0; return; }
+      // A feed that has really ended is left alone after a few tries.
+      if (now - page.scrollTop - innerHeight > innerHeight * 1.5) { tries = 0; return; }
+      const last = [...document.querySelectorAll('article')].pop();
+      if (!last || tries >= 6) return;
+      tries++;
+      for (const [by, all] of [...watched]) for (const e of [...all]) {
+        if (!e.isConnected || !(last.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) || last.contains(e)) continue;
+        drop.call(by, e);
+        watch.call(by, e);
+      }
+    }, 700);
+  }
+
+  // A page the app has slid over another: its Back button takes the app back.
+  if (o.pushed) addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('a,button,[role="button"]');
+    if (!b || !b.querySelector('svg[aria-label="Back"]') || b.closest('[role="dialog"]')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    try { webkit.messageHandlers.hub.postMessage('back'); } catch {}
+  }, true);
+
+  /// People for the app's search page, or null if Instagram didn't answer. The same requests its own site makes.
+  root.__hubSearch = async (q) => {
+    const id = (document.cookie.match(/(?:^|; )ds_user_id=(\d+)/) || [])[1];
+    const ask = (url) => fetch(url, { credentials: 'include', headers: { 'x-ig-app-id': '936619743392459', 'x-requested-with': 'XMLHttpRequest' } })
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const text = encodeURIComponent(q);
+    const [mine, all] = await Promise.all([
+      id ? ask('/api/v1/friendships/' + id + '/following/?count=12&query=' + text) : null,
+      ask('/web/search/topsearch/?context=user&include_reel=false&query=' + text)]);
+    return mine || all ? JSON.stringify(merge(mine, all, q).slice(0, 40)) : null;
   };
 
+  // A new post. The app has already picked the photo, so when the site asks for a file it gets that, not the photo picker.
+  let photo = null, given = false, pressed = 0, presses = 0;
+  const isFile = (e) => e instanceof HTMLInputElement && e.type === 'file';
+  function give(input) {
+    const files = new DataTransfer();
+    files.items.add(photo);
+    photo = null; given = true;
+    input.files = files.files;
+    for (const kind of ['input', 'change']) input.dispatchEvent(new Event(kind, { bubbles: true }));
+  }
+  if (o.create) {
+    for (const name of ['click', 'showPicker']) {
+      const usual = HTMLInputElement.prototype[name];
+      if (usual) HTMLInputElement.prototype[name] = function () { if (photo && isFile(this)) give(this); else return usual.call(this); };
+    }
+    addEventListener('click', (e) => { if (photo && isFile(e.target)) { e.preventDefault(); give(e.target); } }, true);
+  }
+  root.__hubPhoto = (base64) => {
+    photo = new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], 'photo.jpg', { type: 'image/jpeg' });
+    given = false; pressed = 0; presses = 0;
+  };
+  /// Called until it says 'open': presses the site's +, then Post if that opens a menu.
+  root.__hubCreate = () => {
+    if (given) return /^\/create\//.test(location.pathname) || document.querySelector('[role="dialog"]') ? 'open' : 'wait';
+    if (!photo) return 'no photo';
+    const outside = (e) => !e.closest('article');
+    const post = pressed && [...document.querySelectorAll('a,button,[role="button"],[role="menuitem"]')].find((e) => outside(e) && /^post$/i.test(e.textContent.trim()));
+    if (post) { post.click(); return 'wait'; }
+    if (Date.now() - pressed < 2000) return 'wait';
+    const icon = [...document.querySelectorAll('svg[aria-label],[role="button"][aria-label],button[aria-label],a[href^="/create"]')].find((e) => outside(e)
+      && (e.matches('a[href^="/create"]') || /^(new post|create|create new post|new|create new|add post)$/i.test(e.getAttribute('aria-label') || '')));
+    const button = icon && (icon.closest('a,button,[role="button"],[role="menuitem"]') || icon.parentElement);
+    // No +, or pressing it did nothing: the file box it would have opened.
+    const box = (!button || presses >= 2) && [...document.querySelectorAll('input[type="file"]')].find((e) => outside(e) && /image/.test(e.accept));
+    if (box) { give(box); return 'wait'; }
+    if (!button) return 'none';
+    pressed = Date.now(); presses++;
+    button.click();
+    return 'wait';
+  };
+  /// The names of the buttons on the page, for finding out what Instagram calls the + now.
+  root.__hubNames = () => [...new Set([...document.querySelectorAll('svg[aria-label],button[aria-label],[role="button"][aria-label]')]
+    .filter((e) => !e.closest('main article')).map((e) => e.getAttribute('aria-label')))].filter((n) => n.length < 24).slice(0, 30).join(', ');
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name];
     history[name] = function () { const r = original.apply(this, arguments); check(); return r; };
@@ -180,9 +377,6 @@
   addEventListener('popstate', check);
   addEventListener('pageshow', check);
   addEventListener('DOMContentLoaded', check);
-  const stop = (e) => { if (locked) { e.preventDefault(); e.stopImmediatePropagation(); } };
-  addEventListener('touchmove', stop, { capture: true, passive: false });
-  addEventListener('wheel', stop, { capture: true, passive: false });
-  addEventListener('keydown', (e) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'].includes(e.key)) stop(e); }, true);
+  addEventListener('scroll', () => { scrolled = Date.now(); }, { capture: true, passive: true });
   check();
 })(typeof window !== 'undefined' ? window : globalThis);
