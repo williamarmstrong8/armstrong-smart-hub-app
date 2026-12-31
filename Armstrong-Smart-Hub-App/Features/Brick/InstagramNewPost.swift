@@ -15,64 +15,126 @@ enum InstagramPostKind: String, CaseIterable {
 
 struct InstagramFile { var url: URL; var type: String }
 
+/// Your photos, or your videos. Read in the background and remembered, so the page opens with them already there.
 @MainActor @Observable
-private final class InstagramLibrary {
+final class InstagramLibrary {
     struct Album: Identifiable { var id: String; var name: String; var count: Int; var collection: PHAssetCollection }
+    private struct Shelf { var recents: PHFetchResult<PHAsset>?; var albums: [Album] = [] }
     private(set) var allowed: Bool?
-    private(set) var albums: [Album] = []
+    /// The album chosen. Nil is Recents, which is everything.
     private(set) var album: Album?
     private(set) var assets: PHFetchResult<PHAsset>?
-    @ObservationIgnored private var videos = false
+    /// Goes up when `assets` changes.
+    private(set) var version = 0
+    private(set) var videos = false
+    private var shelves: [Bool: Shelf] = [:]
+    var albums: [Album] { shelves[videos]?.albums ?? [] }
 
-    func start(videos: Bool) async {
-        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        allowed = status == .authorized || status == .limited
-        if allowed == true { show(videos: videos) }
+    private func check() {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        allowed = status == .notDetermined ? nil : status == .authorized || status == .limited
     }
 
-    /// The albums that have any of what's wanted, Recents first.
-    func show(videos: Bool) {
+    /// Reads ahead while nothing is waiting for it. Never asks for access.
+    func warm() async {
+        check()
         guard allowed == true else { return }
+        for videos in [false, true] { await read(videos) }
+    }
+
+    func start(videos: Bool) async {
+        check()
+        if allowed == nil {
+            _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            check()
+        }
+        guard allowed == true else { return }
+        // What was read before shows at once. Reading again catches photos taken since.
+        show(videos: videos)
+        await read(videos)
+        await read(!videos)
+    }
+
+    func show(videos: Bool) {
         self.videos = videos
-        var all: [Album] = []
-        func add(_ found: PHFetchResult<PHAssetCollection>) {
-            found.enumerateObjects { c, _, _ in
-                let n = PHAsset.fetchAssets(in: c, options: Self.options(videos)).count
-                if n > 0 { all.append(Album(id: c.localIdentifier, name: c.localizedTitle ?? "Album", count: n, collection: c)) }
-            }
-        }
-        for kind in [PHAssetCollectionSubtype.smartAlbumUserLibrary, .smartAlbumFavorites, .smartAlbumSelfPortraits,
-                     .smartAlbumDepthEffect, .smartAlbumLivePhotos, .smartAlbumScreenshots] {
-            add(PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: kind, options: nil))
-        }
-        add(PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil))
-        albums = all
-        pick(all.first { $0.id == album?.id } ?? all.first)
+        album = nil
+        put(shelves[videos]?.recents)
     }
 
     func pick(_ album: Album?) {
         self.album = album
-        assets = album.map { PHAsset.fetchAssets(in: $0.collection, options: Self.options(videos)) }
+        put(album.map { InstagramExport.assets(in: $0.collection, videos) } ?? shelves[videos]?.recents)
     }
 
+    private func put(_ new: PHFetchResult<PHAsset>?) {
+        if new === assets { return }
+        assets = new
+        version += 1
+    }
+
+    private func read(_ videos: Bool) async {
+        let recents = await Task.detached(priority: .userInitiated) { InstagramExport.recents(videos) }.value
+        let old = shelves[videos]?.recents
+        // The same photos as before stay put, so the grid doesn't jump.
+        if old == nil || old?.count != recents.count || old?.firstObject?.localIdentifier != recents.firstObject?.localIdentifier {
+            shelves[videos, default: Shelf()].recents = recents
+            if videos == self.videos, album == nil { put(recents) }
+        }
+        // Counting every album is the slow part, and only the menu needs it.
+        shelves[videos]?.albums = await Task.detached(priority: .utility) { InstagramExport.albums(videos) }.value
+    }
+}
+
+/// Reading photos and videos, away from the main thread.
+nonisolated enum InstagramExport {
     private static func options(_ videos: Bool) -> PHFetchOptions {
         let o = PHFetchOptions()
         o.predicate = NSPredicate(format: "mediaType == %d", (videos ? PHAssetMediaType.video : .image).rawValue)
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         return o
     }
-}
+    static func recents(_ videos: Bool) -> PHFetchResult<PHAsset> {
+        let o = PHFetchOptions()
+        o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        return PHAsset.fetchAssets(with: videos ? .video : .image, options: o)
+    }
+    static func assets(in collection: PHAssetCollection, _ videos: Bool) -> PHFetchResult<PHAsset> {
+        PHAsset.fetchAssets(in: collection, options: options(videos))
+    }
+    /// The albums that have any of what's wanted. Recents isn't one of them.
+    static func albums(_ videos: Bool) -> [InstagramLibrary.Album] {
+        let smart = [PHAssetCollectionSubtype.smartAlbumFavorites, .smartAlbumSelfPortraits, .smartAlbumDepthEffect, .smartAlbumLivePhotos, .smartAlbumScreenshots]
+        let found = smart.map { PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: $0, options: nil) }
+            + [PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)]
+        return found.flatMap { list in (0..<list.count).map { list.object(at: $0) } }.compactMap { c in
+            let n = assets(in: c, videos).count
+            return n > 0 ? InstagramLibrary.Album(id: c.localIdentifier, name: c.localizedTitle ?? "Album", count: n, collection: c) : nil
+        }
+    }
 
-/// Reading photos and videos, away from the main thread.
-nonisolated private enum InstagramExport {
-    static func image(_ asset: PHAsset, _ size: CGSize, fill: Bool) async -> UIImage? {
+    /// A small version at once, then the good one, which may have to come from iCloud.
+    static func previews(_ asset: PHAsset, _ size: CGSize, fill: Bool) -> AsyncStream<UIImage> {
+        AsyncStream { more in
+            let o = PHImageRequestOptions()
+            o.deliveryMode = .opportunistic
+            o.resizeMode = .fast
+            o.isNetworkAccessAllowed = true
+            let id = PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: fill ? .aspectFill : .aspectFit, options: o) { image, info in
+                if let image { more.yield(image) }
+                if info?[PHImageResultIsDegradedKey] as? Bool != true { more.finish() }
+            }
+            more.onTermination = { _ in PHImageManager.default().cancelImageRequest(id) }
+        }
+    }
+
+    private static func image(_ asset: PHAsset, _ size: CGSize) async -> UIImage? {
         let o = PHImageRequestOptions()
         // One answer per request, including photos that are only in iCloud.
         o.deliveryMode = .highQualityFormat
         o.resizeMode = .fast
         o.isNetworkAccessAllowed = true
         return await withCheckedContinuation { done in
-            PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: fill ? .aspectFill : .aspectFit, options: o) { image, _ in
+            PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: .aspectFit, options: o) { image, _ in
                 done.resume(returning: image)
             }
         }
@@ -81,7 +143,7 @@ nonisolated private enum InstagramExport {
     static func file(_ asset: PHAsset) async -> InstagramFile? {
         if asset.mediaType == .video { return await video(asset) }
         // No bigger than Instagram keeps.
-        guard let image = await image(asset, CGSize(width: 2048, height: 2048), fill: false) else { return nil }
+        guard let image = await image(asset, CGSize(width: 2048, height: 2048)) else { return nil }
         return photo(image)
     }
 
@@ -116,8 +178,8 @@ nonisolated private enum InstagramExport {
 
 struct InstagramNewPost: View {
     let tabs: InstagramTabs
-    let close: () -> Void
-    @State private var library = InstagramLibrary()
+    /// True if a post may have been shared, and still be uploading.
+    let done: (Bool) -> Void
     @State private var kind = InstagramPostKind.post
     @State private var picked: [PHAsset] = []
     @State private var several = false
@@ -127,8 +189,17 @@ struct InstagramNewPost: View {
     @State private var site: InstagramSite?
     @State private var step = Step.picking
     @State private var problem = ""
+    /// What `site` was opened for.
+    @State private var opened: Opened?
+    /// The preview is small, to give the gallery room.
+    @State private var small = false
+    @State private var width: CGFloat = 400
     @Namespace private var glass
     private enum Step { case picking, opening, editing, failed }
+    private struct Opened: Equatable { var kind: InstagramPostKind; var desktop: Bool }
+    private var library: InstagramLibrary { tabs.library }
+    /// Instagram's phone website takes one photo. Its computer one takes several, and videos.
+    private var needs: Opened { Opened(kind: kind, desktop: kind.videos || picked.count > 1) }
     /// Instagram's own limit on the web.
     private static let most = 10
 
@@ -155,13 +226,23 @@ struct InstagramNewPost: View {
         }
         .foregroundStyle(InstagramLook.ink)
         .background(InstagramLook.page.ignoresSafeArea())
-        .task { await library.start(videos: kind.videos); pickFirst() }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .task { library.show(videos: kind.videos); pickFirst(); await library.start(videos: kind.videos) }
+        .onChange(of: library.version) { if picked.isEmpty, taken == nil { pickFirst() } }
+        // Instagram's page loads while you're still choosing, so Next doesn't wait for it.
+        .task(id: needs) {
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled, step == .picking { ready() }
+        }
         .task(id: step) { if step == .opening { await send() } }
         // Shared or thrown away: the site leaves its new post pages.
         .onChange(of: site?.creating) { was, now in if step == .editing, was == true, now == false { close() } }
         .onChange(of: kind) {
-            taken = nil
             several = false
+            // Post and Story share the same photos, so the one picked stays.
+            guard kind.videos != library.videos else { picked = Array(picked.suffix(1)); return }
+            taken = nil
+            picked = []
             library.show(videos: kind.videos)
             pickFirst()
         }
@@ -175,6 +256,8 @@ struct InstagramNewPost: View {
         .sensoryFeedback(.selection, trigger: picked.count)
         .sensoryFeedback(.selection, trigger: kind)
     }
+
+    private func close() { done(step == .editing) }
 
     private func pickFirst() { picked = library.assets?.firstObject.map { [$0] } ?? [] }
 
@@ -236,17 +319,24 @@ struct InstagramNewPost: View {
     }
 
     private var preview: some View {
-        Color.clear.frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
+        Color.clear.frame(maxWidth: .infinity).frame(height: small ? width * 0.45 : width)
             .overlay {
                 if let taken { Image(uiImage: taken).resizable().scaledToFit() }
                 else if let asset = picked.last { InstagramPhoto(asset: asset, size: 1200, fill: false).id(asset.localIdentifier) }
                 else { Text(kind.videos ? "Pick a video" : "Pick a photo").foregroundStyle(InstagramLook.soft) }
             }
             .clipped()
+            .contentShape(.rect)
+            .onTapGesture { small = false }
+            .animation(.smooth(duration: 0.3), value: small)
     }
 
     private var albumMenu: some View {
         Menu {
+            Button { library.pick(nil) } label: {
+                Text("Recents")
+                if library.album == nil { Image(systemName: "checkmark") }
+            }
             ForEach(library.albums) { album in
                 Button { library.pick(album) } label: {
                     Text(album.name)
@@ -282,6 +372,11 @@ struct InstagramNewPost: View {
         }
         .scrollIndicators(.hidden)
         .ignoresSafeArea(.container, edges: .bottom)
+        // Into the gallery shrinks the preview; back at the top brings it back.
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
+            if y > 30, !small { small = true } else if y <= 0, small { small = false }
+        }
+        .animation(.smooth(duration: 0.3), value: small)
     }
 
     private func cell(_ asset: PHAsset) -> some View {
@@ -347,8 +442,18 @@ struct InstagramNewPost: View {
             Text("Nothing was posted. Copy the details and send them to Claude to fix it.")
         } actions: {
             Button("Copy details") { UIPasteboard.general.string = problem }
-            Button("Pick again") { step = .picking }
+            Button("Pick again") { site = nil; opened = nil; step = .picking }
         }
+    }
+
+    /// The site's page for what's being made, opened now unless it already is.
+    @discardableResult
+    private func ready() -> InstagramSite {
+        if let site, opened == needs, site.problem == nil { return site }
+        let new = tabs.newPost(kind, desktop: needs.desktop)
+        site = new
+        opened = needs
+        return new
     }
 
     private func send() async {
@@ -362,9 +467,7 @@ struct InstagramNewPost: View {
             step = .failed
             return
         }
-        // Instagram's phone website takes one photo. Its computer one takes several, and videos.
-        let site = tabs.newPost(kind, desktop: kind.videos || files.count > 1)
-        self.site = site
+        let site = ready()
         let wrong = await site.post(files)
         if Task.isCancelled { return }
         if let wrong { problem = "\(kind.rawValue), \(files.count) files. \(wrong)"; step = .failed } else { step = .editing }
@@ -382,7 +485,7 @@ private struct InstagramPhoto: View {
                 if fill { Image(uiImage: image).resizable().scaledToFill() } else { Image(uiImage: image).resizable().scaledToFit() }
             } else if fill { InstagramLook.field }
         }
-        .task { image = await InstagramExport.image(asset, CGSize(width: size, height: size), fill: fill) }
+        .task { for await new in InstagramExport.previews(asset, CGSize(width: size, height: size), fill: fill) { image = new } }
     }
 }
 

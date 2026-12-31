@@ -65,7 +65,13 @@
     }
     // The app draws the header on Home, over this space.
     if (o.header && path === '/') more += 'body{padding-top:' + o.header + 'px!important}[data-hub-head]{display:none!important}';
-    if (/^\/direct\/inbox/.test(path)) more += '[data-hub-back]{visibility:hidden!important}';
+    if (/^\/direct\/inbox/.test(path)) {
+      more += '[data-hub-back]{visibility:hidden!important}@keyframes hub-up{to{transform:translateY(calc(-1*var(--hub-room)))}}'
+        + '[data-hub-inbox]{timeline-scope:--hub-list;overflow:clip!important}[data-hub-branch]{margin-top:calc(-1*var(--hub-room))!important}'
+        + '[data-hub-list]{scroll-timeline:--hub-list block;padding-top:var(--hub-room)!important;box-sizing:border-box!important}'
+        + '[data-hub-title]{position:relative!important;z-index:3;background:rgb(var(--ig-primary-background,12,16,20))!important}'
+        + '[data-hub-top]{position:relative!important;z-index:2;animation:hub-up linear both;animation-timeline:--hub-list;animation-range:0px var(--hub-room)}';
+    }
     return (hide.length ? hide.join(',') + '{display:none!important}' : '') + (anyOn(o) || creating || o.header ? more : '');
   }
 
@@ -199,11 +205,22 @@
     return bar || hidden;
   }
 
-  /// A pop-up over the page, which the tab bar shouldn't sit on.
-  const covered = () => [0.5, 0.96].some((y) => {
-    const e = document.elementFromPoint(innerWidth / 2, innerHeight * y);
-    return !!(e && e.closest('[role="dialog"]'));
-  });
+  /// A pop-up or a sheet over the page, which the tab bar shouldn't sit on.
+  function covered() {
+    const seen = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().height > 100;
+    if ([...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].some(seen)) return true;
+    // Not every sheet says it's one, but it floats over the page from outside it.
+    for (const y of [0.5, 0.96]) {
+      for (let e = document.elementFromPoint(innerWidth / 2, innerHeight * y); e && e !== document.body; e = e.parentElement) {
+        if (e.matches('main,article,[data-hub-nav]')) break;
+        const b = getComputedStyle(e).position === 'fixed' && !e.querySelector('main') && e.getBoundingClientRect();
+        if (b && b.width > innerWidth * 0.8 && b.height > innerHeight * 0.25) return true;
+      }
+    }
+    // The account switcher, by what's in it.
+    return place(location.pathname, read('hub.me', null)) === 'profile' && [...document.querySelectorAll('button,[role="button"],[role="menuitem"],a')]
+      .some((e) => /^(switch accounts?|add account|add instagram account|log into (an )?existing account|create new account)$/i.test(e.textContent.trim()) && e.checkVisibility());
+  }
 
   /// Marks the feed's reels as they arrive, before they're drawn.
   function mark(node) {
@@ -215,12 +232,52 @@
     }
   }
 
+  /// Lets the inbox's notes and search scroll away with the conversations, as in the app. The site scrolls only the list,
+  /// so the list is stretched up behind them, with room at its top, and they move up as it scrolls.
+  function unstick() {
+    const row = document.querySelector('a[href^="/direct/t/"],[role="listitem"]') || document.querySelector('main [role="list"],main [role="listbox"]');
+    let list = document.querySelector('[data-hub-list]');
+    for (let e = row; e && !list && e !== document.body; e = e.parentElement) {
+      if (/auto|scroll/.test(getComputedStyle(e).overflowY) && e.clientHeight > innerHeight * 0.3) list = e;
+    }
+    if (!list) return;
+    // The nearest level with something above the list. The strip with the title and the pencil stays.
+    const title = (e) => e.offsetHeight < 80 && !!e.querySelector('svg[aria-label="New message"],svg[aria-label="Back"],[data-hub-back],h1');
+    let branch = list, tops = [];
+    while (branch.parentElement && !branch.matches('main') && branch.parentElement !== document.body) {
+      tops = [...branch.parentElement.children].slice(0, [...branch.parentElement.children].indexOf(branch))
+        .filter((e) => e.offsetHeight > 0 && !title(e) && !/^(fixed|absolute)$/.test(getComputedStyle(e).position));
+      if (tops.length) break;
+      branch = branch.parentElement;
+    }
+    const room = tops.reduce((n, e) => n + e.offsetHeight, 0);
+    if (!room || room > innerHeight * 0.6) return;
+    const set = (e, name) => { if (!e.hasAttribute(name)) e.setAttribute(name, ''); };
+    set(list, 'data-hub-list'); set(branch, 'data-hub-branch'); set(branch.parentElement, 'data-hub-inbox');
+    for (const e of tops) set(e, 'data-hub-top');
+    for (const e of branch.parentElement.children) if (e !== branch && e.offsetHeight > 0 && title(e)) set(e, 'data-hub-title');
+    const was = document.documentElement.style;
+    if (was.getPropertyValue('--hub-room') !== room + 'px') was.setProperty('--hub-room', room + 'px');
+  }
+
+  /// The app's button is Share profile, where the site has View archive.
+  function shareButton() {
+    for (const a of document.querySelectorAll('a[href^="/archive/"],main [role="button"],main button')) {
+      if (a.hasAttribute('data-hub-share') || !/^view archive$/i.test(a.textContent.trim())) continue;
+      const words = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
+      while (words.nextNode()) if (words.currentNode.nodeValue.trim()) { words.currentNode.nodeValue = 'Share profile'; break; }
+      a.setAttribute('data-hub-share', '');
+    }
+  }
+
   /// Hides the site's header on Home, where the app draws one, and the inbox's back button, which has nowhere to go.
   function tidy() {
     const path = location.pathname;
     if (/^\/direct\/inbox/.test(path)) {
       for (const i of document.querySelectorAll('svg[aria-label="Back"]')) (i.closest('a,button,[role="button"]') || i).setAttribute('data-hub-back', '');
+      unstick();
     }
+    if (place(path, read('hub.me', null)) === 'profile') shareButton();
     if (!o.header || path !== '/' || document.querySelector('[data-hub-head]')) return;
     for (const i of document.querySelectorAll('svg[aria-label="Back"],svg[aria-label="Instagram"],svg[aria-label="Notifications"]')) {
       if (i.closest('article,[data-hub-nav],[role="dialog"]')) continue;
@@ -365,6 +422,12 @@
   }
 
   const say = (what) => { try { webkit.messageHandlers.hub.postMessage(what); } catch {} };
+
+  addEventListener('click', (e) => {
+    if (!e.target.closest || !e.target.closest('[data-hub-share]')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    say('share');
+  }, true);
 
   // A post tapped on someone's profile opens the app's feed of all their posts, starting there.
   if (!o.create) addEventListener('click', (e) => {

@@ -137,7 +137,7 @@ private struct InstagramBrowser: View {
         }
         .animation(.smooth(duration: 0.25), value: tabs.showsBar)
         .overlay {
-            if posting { InstagramNewPost(tabs: tabs) { posting = false; tabs.finishSending() }.transition(.move(edge: .bottom)) }
+            if posting { InstagramNewPost(tabs: tabs) { shared in posting = false; tabs.finishSending(keep: shared) }.transition(.move(edge: .bottom)) }
         }
         .animation(.smooth(duration: 0.3), value: posting)
         .background(InstagramLook.page.ignoresSafeArea())
@@ -187,11 +187,14 @@ private struct InstagramBrowser: View {
         HStack(spacing: 0) {
             tab(.home, "Home", tabs.tab == .home ? "house.fill" : "house")
             tab(.messages, "Messages", tabs.tab == .messages ? "paperplane.fill" : "paperplane", badge: tabs.account.unread)
-            if tabs.tab != .home {
-                Button { taps += 1; posting = true } label: { slot(nil) { Image(systemName: "plus.app").font(.system(size: 22, weight: .medium)) } }
-                    .accessibilityLabel("New post")
-                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
-            }
+            // Always there, just closed up on Home, so it can't go missing between tabs.
+            Button { taps += 1; posting = true } label: { slot(nil) { Image(systemName: "plus.app").font(.system(size: 22, weight: .medium)) } }
+                .accessibilityLabel("New post")
+                .frame(maxWidth: tabs.tab == .home ? 0 : .infinity)
+                .opacity(tabs.tab == .home ? 0 : 1)
+                .clipped()
+                .disabled(tabs.tab == .home)
+                .accessibilityHidden(tabs.tab == .home)
             tab(.search, "Search", "magnifyingglass")
             Button { taps += 1; tabs.go(.profile) } label: { slot(.profile) { InstagramFace(url: tabs.account.face, size: 26) } }
                 .accessibilityLabel("Profile")
@@ -520,6 +523,7 @@ final class InstagramTabs {
     /// Videos in the app's feed play with sound. Off to start, like Instagram.
     private(set) var sound = false
     let account = InstagramAccount()
+    let library = InstagramLibrary()
     @ObservationIgnored private let hides: InstagramHides
     /// The new post page. Kept a while after sharing, since the site goes on uploading.
     private(set) var sending: InstagramSite?
@@ -544,7 +548,9 @@ final class InstagramTabs {
             }
             _ = site(.messages)
             try? await Task.sleep(for: .seconds(1.5))
-            if !Task.isCancelled { _ = site(.profile) }
+            if Task.isCancelled { return }
+            _ = site(.profile)
+            await library.warm()
         }
     }
 
@@ -624,7 +630,8 @@ final class InstagramTabs {
     }
 
     /// Long enough for a photo on a slow connection.
-    func finishSending() {
+    func finishSending(keep: Bool) {
+        guard keep else { sending = nil; return }
         let site = sending
         Task {
             try? await Task.sleep(for: .seconds(120))
@@ -810,6 +817,7 @@ final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             return
         }
         let words = text.split(separator: " ").map(String.init)
+        if text == "share" { shareProfile(); return }
         if words.count == 2, words[0] == "leave" { keepShot(words[1]); return }
         if words.count == 3, words[0] == "post" { onPost?(words[1], words[2]); return }
         guard let news = try? JSONDecoder().decode(News.self, from: Data(text.utf8)) else { return }
@@ -829,6 +837,15 @@ final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                 returned()
             }
         }
+    }
+
+    /// Your profile's address, in the usual share sheet.
+    private func shareProfile() {
+        guard let me = account.me, let url = URL(string: "https://www.instagram.com/\(me)/"), var top = web.window?.rootViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = web
+        top.present(sheet, animated: true)
     }
 
     /// Back to the tab's first page, or to the top if it's showing.
