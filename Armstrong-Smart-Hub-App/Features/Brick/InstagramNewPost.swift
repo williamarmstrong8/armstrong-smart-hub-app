@@ -4,8 +4,8 @@ import SwiftUI
 import AVFoundation
 import Photos
 
-// New post, laid out like Instagram's: a preview, your albums, one or several, and Post, Story or Reel. The files then
-// go to Instagram's own website, which has its edit and caption pages.
+// New post, laid out like Instagram's: pick, edit (InstagramEditor), caption, share. Instagram's own website does the
+// posting, out of sight. If it does something unexpected it's brought up, to finish there.
 
 enum InstagramPostKind: String, CaseIterable {
     case post, story, reel
@@ -127,7 +127,7 @@ nonisolated enum InstagramExport {
         }
     }
 
-    private static func image(_ asset: PHAsset, _ size: CGSize) async -> UIImage? {
+    static func image(_ asset: PHAsset, _ size: CGSize) async -> UIImage? {
         let o = PHImageRequestOptions()
         // One answer per request, including photos that are only in iCloud.
         o.deliveryMode = .highQualityFormat
@@ -140,28 +140,7 @@ nonisolated enum InstagramExport {
         }
     }
 
-    static func file(_ asset: PHAsset) async -> InstagramFile? {
-        if asset.mediaType == .video { return await video(asset) }
-        // No bigger than Instagram keeps.
-        guard let image = await image(asset, CGSize(width: 2048, height: 2048)) else { return nil }
-        return photo(image)
-    }
-
-    /// Upright, as a JPEG.
-    static func photo(_ image: UIImage) -> InstagramFile? {
-        let scale = min(1, 2048 / max(image.size.width * image.scale, image.size.height * image.scale))
-        let size = CGSize(width: image.size.width * image.scale * scale, height: image.size.height * image.scale * scale)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let data = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.92) { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".jpg")
-        return (try? data.write(to: url)).map { InstagramFile(url: url, type: "image/jpeg") }
-    }
-
-    private static func video(_ asset: PHAsset) async -> InstagramFile? {
+    static func video(_ asset: PHAsset) async -> InstagramFile? {
         let o = PHVideoRequestOptions()
         o.isNetworkAccessAllowed = true
         o.deliveryMode = .highQualityFormat
@@ -189,13 +168,17 @@ struct InstagramNewPost: View {
     @State private var site: InstagramSite?
     @State private var step = Step.picking
     @State private var problem = ""
+    @State private var drafts: [InstagramDraft] = []
+    @State private var ratio = InstagramRatio.original
+    @State private var caption = ""
+    @FocusState private var typing: Bool
     /// What `site` was opened for.
     @State private var opened: Opened?
     /// The preview is small, to give the gallery room.
     @State private var small = false
     @State private var width: CGFloat = 400
     @Namespace private var glass
-    private enum Step { case picking, opening, editing, failed }
+    private enum Step { case picking, editor, caption, sending, site, failed }
     private struct Opened: Equatable { var kind: InstagramPostKind; var desktop: Bool }
     private var library: InstagramLibrary { tabs.library }
     /// Instagram's phone website takes one photo. Its computer one takes several, and videos.
@@ -206,19 +189,32 @@ struct InstagramNewPost: View {
     var body: some View {
         ZStack {
             if let site {
-                InstagramSiteView(site: site).opacity(step == .editing ? 1 : 0)
+                InstagramSiteView(site: site).opacity(step == .site ? 1 : 0)
                     // Its new post pages have their own way out. A pop-up might not.
                     .overlay(alignment: .bottomTrailing) {
-                        if step == .editing, !site.creating { Button("Close", action: close).buttonStyle(.glass).padding(16) }
+                        if step == .site, !site.creating { Button("Close", action: close).buttonStyle(.glass).padding(16) }
+                    }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if step == .site {
+                            Text(caption.isEmpty ? "Finish on Instagram's own page." : "Finish on Instagram's own page. Your caption is copied.")
+                                .font(.system(size: 13, weight: .medium)).padding(8).frame(maxWidth: .infinity).background(InstagramLook.field)
+                        }
                     }
             }
-            if step != .editing {
+            switch step {
+            case .site: EmptyView()
+            case .editor:
+                InstagramEditor(drafts: drafts, story: kind == .story, ratio: $ratio, back: { step = .picking },
+                                add: kind == .post && taken == nil && drafts.count < Self.most ? { several = true; step = .picking } : nil,
+                                next: { step = kind == .story ? .sending : .caption })
+            default:
                 VStack(spacing: 0) {
                     top
                     switch step {
                     case .picking: picker
+                    case .caption: captioning
                     case .failed: failed
-                    default: ProgressView(kind.videos ? "Getting your video ready" : "Opening Instagram's editor").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    default: ProgressView("Sharing. Keep Instagram open.").frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                 .background(InstagramLook.page.ignoresSafeArea())
@@ -232,13 +228,14 @@ struct InstagramNewPost: View {
         // Instagram's page loads while you're still choosing, so Next doesn't wait for it.
         .task(id: needs) {
             try? await Task.sleep(for: .milliseconds(700))
-            if !Task.isCancelled, step == .picking { ready() }
+            if !Task.isCancelled, [.picking, .editor, .caption].contains(step) { ready() }
         }
-        .task(id: step) { if step == .opening { await send() } }
+        .task(id: step) { if step == .sending { await send() } }
         // Shared or thrown away: the site leaves its new post pages.
-        .onChange(of: site?.creating) { was, now in if step == .editing, was == true, now == false { close() } }
+        .onChange(of: site?.creating) { was, now in if step == .site, was == true, now == false { close() } }
         .onChange(of: kind) {
             several = false
+            ratio = .original
             // Post and Story share the same photos, so the one picked stays.
             guard kind.videos != library.videos else { picked = Array(picked.suffix(1)); return }
             taken = nil
@@ -257,20 +254,22 @@ struct InstagramNewPost: View {
         .sensoryFeedback(.selection, trigger: kind)
     }
 
-    private func close() { done(step == .editing) }
+    private func close() { done(step == .site) }
 
     private func pickFirst() { picked = library.assets?.firstObject.map { [$0] } ?? [] }
 
     private var top: some View {
         HStack {
-            Button(action: close) {
-                Image(systemName: "xmark").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
+            if step != .sending {
+                Button { if step == .caption { step = kind.videos ? .picking : .editor } else { close() } } label: {
+                    Image(systemName: step == .caption ? "chevron.left" : "xmark").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                }
+                .accessibilityLabel(step == .caption ? "Back" : "Close")
             }
-            .accessibilityLabel("Close")
             Spacer()
             if step == .picking {
-                Button { step = .opening } label: {
+                Button(action: edit) {
                     Text("Next").font(.system(size: 17, weight: .semibold)).foregroundStyle(InstagramLook.link)
                         .padding(.horizontal, 18).frame(height: 44)
                         .glassEffect(.regular.interactive(), in: .capsule)
@@ -280,8 +279,50 @@ struct InstagramNewPost: View {
             }
         }
         .buttonStyle(.plain)
+        .frame(minHeight: 44)
         .overlay { Text(kind.title).font(.system(size: 17, weight: .semibold)) }
         .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+
+    /// On to the editor. Photos already edited keep their edits. A video goes straight to its caption.
+    private func edit() {
+        if kind.videos { step = .caption; return }
+        if let taken { drafts = [InstagramDraft(image: taken)] }
+        else { drafts = picked.map { asset in drafts.first { $0.asset?.localIdentifier == asset.localIdentifier } ?? InstagramDraft(asset: asset) } }
+        step = .editor
+    }
+
+    private var captioning: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            if kind.videos {
+                                if let asset = picked.last { InstagramPhoto(asset: asset, size: 600, fill: true).frame(width: 150, height: 220).clipShape(.rect(cornerRadius: 12)) }
+                            } else {
+                                ForEach(drafts) { d in
+                                    if let image = d.shown { Image(uiImage: image).resizable().scaledToFill().frame(width: 176, height: 220).clipShape(.rect(cornerRadius: 12)) }
+                                }
+                            }
+                        }
+                        .containerRelativeFrame(.horizontal, alignment: .center) { length, _ in max(length, CGFloat(drafts.count) * 184) }
+                    }
+                    .scrollIndicators(.hidden)
+                    TextField("Add a caption...", text: $caption, axis: .vertical)
+                        .font(.system(size: 16)).focused($typing).padding(.horizontal, 16)
+                }
+                .padding(.vertical, 12)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            Button { typing = false; step = .sending } label: {
+                Text("Share").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 50).background(InstagramLook.button, in: .rect(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+            .padding(16)
+            if let me = tabs.account.me { Text("Posts to \(me)").font(.system(size: 13)).foregroundStyle(InstagramLook.soft).padding(.bottom, 8) }
+        }
     }
 
     @ViewBuilder private var picker: some View {
@@ -437,12 +478,12 @@ struct InstagramNewPost: View {
 
     private var failed: some View {
         ContentUnavailableView {
-            Label("\(kind.title) didn't open", systemImage: "photo.badge.exclamationmark")
+            Label("\(kind.title) wasn't shared", systemImage: "photo.badge.exclamationmark")
         } description: {
-            Text("Nothing was posted. Copy the details and send them to Claude to fix it.")
+            Text("Instagram's website didn't take it. Copy the details and send them to Claude to fix it.")
         } actions: {
             Button("Copy details") { UIPasteboard.general.string = problem }
-            Button("Pick again") { site = nil; opened = nil; step = .picking }
+            Button("Try again") { site = nil; opened = nil; step = kind.videos ? .picking : .editor }
         }
     }
 
@@ -459,18 +500,34 @@ struct InstagramNewPost: View {
     private func send() async {
         var files: [InstagramFile] = []
         defer { for file in files { try? FileManager.default.removeItem(at: file.url) } }
-        if let taken { if let file = InstagramExport.photo(taken) { files = [file] } }
-        else { for asset in picked { if let file = await InstagramExport.file(asset) { files.append(file) } } }
-        if Task.isCancelled { return }
-        guard files.count == max(1, picked.count) else {
-            problem = "Reading the photos: \(files.count) of \(max(1, picked.count)) could be read."
+        var square = false
+        let wanted: Int
+        if kind.videos {
+            wanted = 1
+            if let asset = picked.last, let file = await InstagramExport.video(asset) { files = [file] }
+        } else {
+            wanted = drafts.count
+            await drafts.first?.load()
+            // Instagram shows every photo in a post at the first one's shape.
+            let shape = ratio.value(drafts.first?.base?.size ?? CGSize(width: 1, height: 1), story: kind == .story)
+            square = abs(shape - 1) < 0.01
+            for draft in drafts { if let file = await draft.finish(ratio: shape) { files.append(file) } }
+        }
+        guard !files.isEmpty, files.count == wanted else {
+            problem = "Reading what you picked: \(files.count) of \(wanted) could be read."
             step = .failed
             return
         }
         let site = ready()
-        let wrong = await site.post(files)
-        if Task.isCancelled { return }
-        if let wrong { problem = "\(kind.rawValue), \(files.count) files. \(wrong)"; step = .failed } else { step = .editing }
+        if let wrong = await site.post(files) {
+            problem = "\(kind.rawValue), \(files.count) files. \(wrong)"
+            step = .failed
+        } else if await site.share(caption: caption, square: square) {
+            done(true)
+        } else {
+            if !caption.isEmpty { UIPasteboard.general.string = caption }
+            step = .site
+        }
     }
 }
 

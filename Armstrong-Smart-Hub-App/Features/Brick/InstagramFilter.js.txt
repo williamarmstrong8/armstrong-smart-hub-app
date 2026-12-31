@@ -66,11 +66,9 @@
     // The app draws the header on Home, over this space.
     if (o.header && path === '/') more += 'body{padding-top:' + o.header + 'px!important}[data-hub-head]{display:none!important}';
     if (/^\/direct\/inbox/.test(path)) {
-      more += '[data-hub-loose]{position:static!important}[data-hub-back]{visibility:hidden!important}@keyframes hub-up{to{transform:translateY(calc(-1*var(--hub-room)))}}'
-        + '[data-hub-inbox]{timeline-scope:--hub-list;overflow:clip!important}[data-hub-branch]{margin-top:calc(-1*var(--hub-room))!important}'
-        + '[data-hub-list]{scroll-timeline:--hub-list block;padding-top:var(--hub-room)!important;box-sizing:border-box!important}'
-        + '[data-hub-title]{position:relative!important;z-index:3;background:rgb(var(--ig-primary-background,12,16,20))!important}'
-        + '[data-hub-top]{position:relative!important;z-index:2;animation:hub-up linear both;animation-timeline:--hub-list;animation-range:0px var(--hub-room)}';
+      more += '[data-hub-back]{visibility:hidden!important}[data-hub-notes]{height:var(--hub-notes)!important;transition:height .25s ease,opacity .2s ease}'
+        + 'html[data-hub-down] [data-hub-notes]{height:0!important;min-height:0!important;padding-top:0!important;padding-bottom:0!important;'
+        + 'margin-top:0!important;margin-bottom:0!important;opacity:0;overflow:hidden!important}';
     }
     return (hide.length ? hide.join(',') + '{display:none!important}' : '') + (anyOn(o) || creating || o.header ? more : '');
   }
@@ -131,7 +129,8 @@
     a, button, [role="button"] { transition: opacity .12s ease-out; }
     a:active, button:active, [role="button"]:active { opacity: .55; }
     a[href^="intent:"], a[href^="instagram:"], a[href*="/_u/"], a[href*="apps.apple.com"], a[href^="itms"],
-    [data-hub-nav], [data-hub-nudge], [data-hub-social] { display: none !important; }
+    [data-hub-threads="top"] { visibility: hidden !important; }
+    [data-hub-threads="link"], [data-hub-nav], [data-hub-nudge], [data-hub-social] { display: none !important; }
   `;
   const appLink = 'a[href^="intent:"],a[href^="instagram:"],a[href*="/_u/"],a[href*="apps.apple.com"]';
 
@@ -242,39 +241,41 @@
     }
   }
 
-  /// Lets the inbox's notes and search scroll away with the conversations, as in the app. The site scrolls only the list,
-  /// so the list is stretched up behind them, with room at its top, and they move up as it scrolls.
-  let mover = null;
-  function unstick() {
-    const title = (e) => e.offsetHeight < 80 && !!e.querySelector('svg[aria-label="New message"],svg[aria-label="Back"],[data-hub-back],h1');
-    // Anything above the conversations that's pinned to the top is let go.
-    for (const y of [70, 110, 150, 190, 230, 270]) {
-      for (let e = document.elementFromPoint(innerWidth / 2, y); e && e !== document.body; e = e.parentElement) {
-        if (e.offsetHeight < innerHeight * 0.6 && getComputedStyle(e).position === 'sticky' && !title(e)) e.setAttribute('data-hub-loose', '');
-      }
+  /// The inbox's notes fold away once you scroll, and come back at the top, as in the app. Only them: the title, search
+  /// and the conversations are left as the site made them.
+  function notes() {
+    let strip = document.querySelector('[data-hub-notes]');
+    if (strip) return strip;
+    const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let e = null;
+    while (!e && words.nextNode()) if (/^(your note|note(\.\.\.|…)|leave a note|share a (note|thought).*)$/i.test(words.currentNode.nodeValue.trim())) e = words.currentNode.parentElement;
+    const more = (x) => !x || x.matches('main,body') || x.offsetHeight > 230
+      || !!x.querySelector('input,svg[aria-label="New message"],[data-hub-back],a[href^="/direct/t/"],a[href^="/direct/requests"],[role="tab"]');
+    while (e && !more(e.parentElement)) e = e.parentElement;
+    if (!e || e.offsetHeight < 50 || e.offsetWidth < innerWidth * 0.7) return null;
+    document.documentElement.style.setProperty('--hub-notes', e.offsetHeight + 'px');
+    e.setAttribute('data-hub-notes', '');
+    return e;
+  }
+  function foldNotes(list) {
+    const strip = document.querySelector('[data-hub-notes]'), down = document.documentElement.hasAttribute('data-hub-down');
+    // One that scrolls with the list already goes by itself.
+    if (!strip || (list.contains(strip) && !stuck(strip, list))) return;
+    if (!down && list.scrollTop > 24 && list.scrollHeight - list.clientHeight > strip.offsetHeight + 80) document.documentElement.setAttribute('data-hub-down', '');
+    else if (down && list.scrollTop <= 2) document.documentElement.removeAttribute('data-hub-down');
+  }
+  function stuck(e, top) {
+    for (; e && e !== top; e = e.parentElement) if (/sticky|fixed/.test(getComputedStyle(e).position)) return true;
+    return false;
+  }
+
+  /// The way to Threads: the button at the top of a profile, whose space is kept so the name stays in the middle, and the link under it.
+  function hideThreads() {
+    for (const e of document.querySelectorAll('a[href*="threads.net"],a[href*="threads.com"],svg[aria-label="Threads"]')) {
+      const b = e.closest('a,button,[role="button"]') || e;
+      if (b.hasAttribute('data-hub-threads')) continue;
+      b.setAttribute('data-hub-threads', b.getBoundingClientRect().top + scrollY < 70 ? 'top' : 'link');
     }
-    // The list is whatever scrolled last, or what's under the lower half of the screen.
-    let list = document.querySelector('[data-hub-list]') || (mover && mover.isConnected ? mover : null);
-    for (let e = document.elementFromPoint(innerWidth / 2, innerHeight * 0.65); e && !list && e !== document.body; e = e.parentElement) {
-      if (/auto|scroll/.test(getComputedStyle(e).overflowY) && e.clientHeight > innerHeight * 0.3) list = e;
-    }
-    if (!list) return;
-    // The nearest level with something above the list. The strip with the title and the pencil stays.
-    let branch = list, tops = [];
-    while (branch.parentElement && !branch.matches('main') && branch.parentElement !== document.body) {
-      tops = [...branch.parentElement.children].slice(0, [...branch.parentElement.children].indexOf(branch))
-        .filter((e) => e.offsetHeight > 0 && !title(e) && !/^(fixed|absolute)$/.test(getComputedStyle(e).position));
-      if (tops.length) break;
-      branch = branch.parentElement;
-    }
-    const room = tops.reduce((n, e) => n + e.offsetHeight, 0);
-    if (!room || room > innerHeight * 0.6) return;
-    const set = (e, name) => { if (!e.hasAttribute(name)) e.setAttribute(name, ''); };
-    set(list, 'data-hub-list'); set(branch, 'data-hub-branch'); set(branch.parentElement, 'data-hub-inbox');
-    for (const e of tops) set(e, 'data-hub-top');
-    for (const e of branch.parentElement.children) if (e !== branch && e.offsetHeight > 0 && title(e)) set(e, 'data-hub-title');
-    const was = document.documentElement.style;
-    if (was.getPropertyValue('--hub-room') !== room + 'px') was.setProperty('--hub-room', room + 'px');
   }
 
   /// The app's button is Share profile, where the site has View archive.
@@ -292,9 +293,10 @@
     const path = location.pathname;
     if (/^\/direct\/inbox/.test(path)) {
       for (const i of document.querySelectorAll('svg[aria-label="Back"]')) (i.closest('a,button,[role="button"]') || i).setAttribute('data-hub-back', '');
-      unstick();
+      notes();
     }
     if (place(path, read('hub.me', null)) === 'profile') shareButton();
+    if (/^\/[\w.]+\/$/.test(path) && path !== '/explore/') hideThreads();
     if (!o.header || path !== '/' || document.querySelector('[data-hub-head]')) return;
     for (const i of document.querySelectorAll('svg[aria-label="Back"],svg[aria-label="Instagram"],svg[aria-label="Notifications"]')) {
       if (i.closest('article,[data-hub-nav],[role="dialog"]')) continue;
@@ -318,22 +320,25 @@
 
   /// Hides who liked or reposted a post: the line, with the little faces beside it, and faces floating on the picture.
   const judged = new WeakSet();
+  /// The lines take up room, so they go before the post is drawn. Later, every post would shrink while you scroll.
+  function hideLines(node) {
+    if (location.pathname !== '/' && !/\/p\//.test(location.pathname)) return;
+    const words = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    while (words.nextNode()) {
+      if (!/liked by|reposted/i.test(words.currentNode.nodeValue)) continue;
+      let e = words.currentNode.parentElement;
+      if (!e || !e.closest('article,main') || e.closest('[data-hub-social]')) continue;
+      while (e && e.textContent.length < 160 && !social.test(e.textContent.trim())) e = e.parentElement;
+      if (!e || e.textContent.length >= 160) continue;
+      const text = e.textContent.trim();
+      // Up to the largest box that says nothing else, which has the little faces in it too.
+      while (e.parentElement && !e.parentElement.matches('article,main,body') && e.parentElement.textContent.trim() === text) e = e.parentElement;
+      e.setAttribute('data-hub-social', '');
+    }
+  }
   function hideSocial() {
     const posts = document.querySelectorAll('article');
-    const alone = (e, text) => {
-      // Up to the largest box that says nothing else.
-      while (e.parentElement && !e.parentElement.matches('article,main,body') && e.parentElement.textContent.trim() === text) e = e.parentElement;
-      return e;
-    };
     for (const box of posts.length ? posts : /\/p\//.test(location.pathname) ? document.querySelectorAll('main') : []) {
-      for (const e of box.querySelectorAll('span,div,a')) {
-        if (judged.has(e)) continue;
-        const text = e.textContent.trim();
-        if (!text) continue;
-        judged.add(e);
-        if (text.length > 160 || !social.test(text) || e.closest('[data-hub-social]')) continue;
-        alone(e, text).setAttribute('data-hub-social', '');
-      }
       const faces = [...box.querySelectorAll('img[alt*="profile picture"]')].filter((f) => !judged.has(f));
       if (!faces.length) continue;
       const picture = [...box.querySelectorAll('img,video')].map((m) => m.getBoundingClientRect()).sort((a, b) => b.width * b.height - a.width * a.height)[0];
@@ -398,7 +403,7 @@
   let held = 0;
   new MutationObserver((changes) => {
     let added = false;
-    for (const c of changes) for (const n of c.addedNodes) if (n.nodeType === 1) { added = true; mark(n); }
+    for (const c of changes) for (const n of c.addedNodes) if (n.nodeType === 1) { added = true; mark(n); hideLines(n); }
     if (added) hideBar();
     if (waiting) return;
     waiting = true;
@@ -421,17 +426,19 @@
       if (all && all.delete(e) && !all.size) watched.delete(this);
     };
     Watcher.prototype.disconnect = function () { end.call(this); watched.delete(this); };
-    let height = 0, tries = 0, turn = 0;
+    let height = 0, tries = 0, turn = 0, still = 0;
     setInterval(() => {
       // Posts the feed has thrown away aren't kept alive by this list.
       if (++turn % 20 === 0) for (const [by, all] of watched) { for (const e of all) if (!e.isConnected) all.delete(e); if (!all.size) watched.delete(by); }
       if (location.pathname !== '/' || document.hidden || o.feed || Date.now() - scrolled < 150) return;
       const page = document.scrollingElement, now = page.scrollHeight;
-      if (now !== height) { height = now; tries = 0; return; }
+      if (now !== height) { height = now; tries = 0; still = 0; return; }
+      // Only once it has plainly stopped: the site is left to load by itself first.
+      if (++still < 4) return;
       // A feed that has really ended is left alone after a few tries.
       if (now - page.scrollTop - innerHeight > innerHeight * 1.5) { tries = 0; return; }
       const last = [...document.querySelectorAll('article')].pop();
-      if (!last || tries >= 6) return;
+      if (!last || !last.hasAttribute('data-hub-reel') || tries >= 6) return;
       tries++;
       for (const [by, all] of [...watched]) for (const e of [...all]) {
         if (!e.isConnected || !(last.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) || last.contains(e)) continue;
@@ -452,7 +459,7 @@
   // A post tapped on someone's profile opens the app's feed of all their posts, starting there.
   if (!o.create) addEventListener('click', (e) => {
     const a = e.target.closest && e.target.closest('a[href]'), who = location.pathname.match(/^\/([\w.]+)\/$/);
-    if (!a || !who || who[1] === 'explore' || a.closest('article,[role="dialog"]')) return;
+    if (!a || !who || who[1] === 'explore' || a.closest('[role="dialog"]')) return;
     const at = a.getAttribute('href').match(/^\/(?:[\w.]+\/)?p\/([\w-]+)\/?/);
     if (!at) return;
     e.preventDefault(); e.stopImmediatePropagation();
@@ -497,9 +504,69 @@
     return (form && form.form_data && form.form_data.username) || null;
   };
 
+  // The posts a profile page has already been sent, by whose they are, in the profile's order. The app's feed starts from these.
+  const kept = new Map();
+  function keep(text) {
+    if (!text || !text.includes('user_timeline')) return;
+    const found = [], look = (x, depth) => {
+      if (!x || typeof x !== 'object' || depth > 40) return;
+      if (typeof x.code === 'string' && x.user && (x.image_versions2 || x.carousel_media)) { found.push(x); return; }
+      for (const v of Array.isArray(x) ? x : Object.values(x)) look(v, depth + 1);
+    };
+    // One answer can hold several, a line each.
+    for (const line of [text, ...text.split('\n')]) {
+      try { look(JSON.parse(line.replace(/^for \(;;\);/, '')), 0); } catch { continue; }
+      if (line === text) break;
+    }
+    if (!found.length) return;
+    // Posts made with someone else can carry their name, so the most common one is whose profile it is.
+    const count = {};
+    for (const x of found) for (const u of [x.user, ...(x.coauthor_producers || [])]) if (u && u.username) count[u.username] = (count[u.username] || 0) + 1;
+    const who = Object.keys(count).sort((a, b) => count[b] - count[a])[0], list = kept.get(who) || [];
+    for (const x of found) if (!list.some((y) => y.code === x.code)) list.push(x);
+    kept.set(who, list);
+  }
+  const open = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function () {
+    this.addEventListener('load', () => { try { if (!this.responseType || this.responseType === 'text') keep(this.responseText); } catch {} });
+    return open.apply(this, arguments);
+  };
+  const usualFetch = root.fetch;
+  root.fetch = function (what) {
+    const answer = usualFetch.apply(this, arguments);
+    if (/graphql/.test(String((what && what.url) || what))) answer.then((r) => r.clone().text()).then(keep).catch(() => {});
+    return answer;
+  };
+  const read2 = new WeakSet();
+  root.__hubHave = (username) => {
+    for (const e of document.querySelectorAll('script[type="application/json"]')) if (!read2.has(e)) { read2.add(e); keep(e.textContent); }
+    return JSON.stringify((kept.get(username) || []).map(post).filter((x) => x.code && !(o.reels && x.reel)));
+  };
+  /// Has the profile page under the app's feed load more, by going to its end. The number of posts it now has.
+  let profileAt = null;
+  root.__hubMore = async (username) => {
+    const page = document.scrollingElement, had = (kept.get(username) || []).length;
+    if (profileAt === null) profileAt = page.scrollTop;
+    for (let i = 0; i < 16; i++) {
+      page.scrollTo(0, page.scrollHeight - (i % 2) * innerHeight);
+      await new Promise((done) => setTimeout(done, 250));
+      if ((kept.get(username) || []).length > had) break;
+    }
+    return (kept.get(username) || []).length - had;
+  };
+  root.__hubBack = () => { if (profileAt !== null) document.scrollingElement.scrollTo(0, profileAt); profileAt = null; return true; };
+
   /// A page of someone's posts, newest first, or null. `next` asks for the page after.
   root.__hubPosts = async (username, id, next) => {
-    const r = await ask('/api/v1/feed/user/' + (id ? id + '/' : username + '/username/') + '?count=24' + (next ? '&max_id=' + encodeURIComponent(next) : ''));
+    const after = '?count=12' + (next ? '&max_id=' + encodeURIComponent(next) : '');
+    let r = id ? null : await ask('/api/v1/feed/user/' + username + '/username/' + after);
+    if (!r || !r.items) {
+      if (!id) {
+        const info = await ask('/api/v1/users/web_profile_info/?username=' + username);
+        id = (info && info.data && info.data.user && info.data.user.id) || null;
+      }
+      r = id && await ask('/api/v1/feed/user/' + id + '/' + after);
+    }
     if (!r || !r.items) return null;
     return JSON.stringify({ posts: r.items.map(post).filter((x) => x.code && !(o.reels && x.reel)),
       id: r.user && (r.user.pk || r.user.pk_id) ? String(r.user.pk || r.user.pk_id) : id, next: r.more_available && r.next_max_id ? String(r.next_max_id) : null });
@@ -535,6 +602,7 @@
     if (parts.length !== types.length) return false;
     files = types.map((type, i) => new File(parts[i], (i + 1) + (type === 'video/mp4' ? '.mp4' : '.jpg'), { type }));
     parts = []; given = false; pressed = 0; presses = 0;
+    shared = 0; tapped = 0; filled = false; whole = false; looked = 0;
     return true;
   };
   /// Called until it says 'open': presses the site's +, then Post or Story if that opens a menu.
@@ -578,6 +646,59 @@
     walk(document.body, 0);
     return out.join('\n');
   };
+  // Shares the post for you once you've tapped Share in the app: past the site's crop and filter pages, the caption, then its
+  // Share, once. Anything unexpected stops with 'look', and you finish on the site's own page.
+  let shared = 0, tapped = 0, filled = false, whole = false, looked = 0;
+  root.__hubShare = (caption, square) => {
+    const now = Date.now();
+    const button = (re) => [...document.querySelectorAll('button,[role="button"],a')].find((e) => !e.closest('article') && re.test(e.textContent.trim()) && e.checkVisibility());
+    const press = (e) => { tapped = now; e.click(); return 'wait'; };
+    const said = [...document.querySelectorAll('[role="dialog"],[role="alert"]')].map((e) => e.textContent).join(' ');
+    if (shared) {
+      if (/couldn.t|could not|something went wrong|try again/i.test(said)) return 'look';
+      if (/has been shared|post shared|reel shared|story shared|added to your story/i.test(said) || !making()) return 'shared';
+      return now - shared > 120000 ? 'look' : 'sharing';
+    }
+    if (now - tapped < 900) return 'wait';
+    const fine = button(/^ok$/i);
+    if (fine) return press(fine);
+    if (o.mode === 'story') {
+      const add = button(/^(add to (your )?story|share to (your )?story|your story|share)$/i);
+      if (!add) return 'wait';
+      shared = now; press(add);
+      return 'sharing';
+    }
+    const box = document.querySelector('textarea[aria-label*="caption" i],textarea[placeholder*="caption" i],[contenteditable="true"][aria-label*="caption" i]');
+    if (box) {
+      const has = () => (box.value === undefined ? box.textContent : box.value) || '';
+      if (caption && !filled) {
+        filled = true; tapped = now;
+        box.focus();
+        if (box.value === undefined) document.execCommand('insertText', false, caption);
+        else {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, caption);
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        return 'wait';
+      }
+      if (caption && !has().includes(caption.trim().split('\n')[0])) return 'look';
+      const share = button(/^share$/i);
+      if (!share || share.disabled || share.getAttribute('aria-disabled') === 'true') return 'wait';
+      shared = now; press(share);
+      return 'sharing';
+    }
+    if (!square && !whole) {
+      // The site crops to a square unless told not to.
+      const original = button(/^original$/i);
+      if (original) { whole = true; return press(original); }
+      const icon = [...document.querySelectorAll('svg[aria-label]')].find((e) => /^(select crop|expand)$/i.test(e.getAttribute('aria-label')) && e.checkVisibility());
+      const grow = (icon && (icon.closest('button,[role="button"]') || icon.parentElement)) || button(/^expand$/i);
+      if (grow) { if (!icon || /expand/i.test(icon.getAttribute('aria-label'))) whole = true; return press(grow); }
+      return ++looked > 12 ? 'look' : 'wait';
+    }
+    const next = button(/^next$/i);
+    return next ? press(next) : 'wait';
+  };
   /// The names of the buttons on the page, for finding out what Instagram calls the + now.
   root.__hubNames = () => [...new Set([...document.querySelectorAll('svg[aria-label],button[aria-label],[role="button"][aria-label]')]
     .filter((e) => !e.closest('main article')).map((e) => e.getAttribute('aria-label')))].filter((n) => n.length < 24).slice(0, 30).join(', ');
@@ -590,10 +711,9 @@
   addEventListener('DOMContentLoaded', check);
   addEventListener('scroll', (e) => {
     scrolled = Date.now();
-    const t = e.target;
-    if (mover === t || t.nodeType !== 1 || !/^\/direct\/inbox/.test(location.pathname) || t.clientHeight < innerHeight * 0.3 || t.scrollTop <= 0) return;
-    mover = t;
-    unstick();
+    if (!/^\/direct\/inbox/.test(location.pathname)) return;
+    const t = e.target === document ? document.scrollingElement : e.target;
+    if (t.clientHeight > innerHeight * 0.3) foldNotes(t);
   }, { capture: true, passive: true });
   check();
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -26,42 +26,83 @@ final class InstagramFeed {
     let start: String
     private(set) var posts: [InstagramPost] = []
     private(set) var ready = false
-    private(set) var next: String?
+    /// There may be more to load.
+    private(set) var more = true
+    @ObservationIgnored private var next: String?
+    /// The profile page the post was tapped on. It already has these posts, and can load more.
+    @ObservationIgnored private weak var page: InstagramSite?
+    @ObservationIgnored private var fromPage = false
     @ObservationIgnored private var owner: String?
     @ObservationIgnored private var busy = false
     @ObservationIgnored private weak var tabs: InstagramTabs?
 
-    init(username: String, start: String, tabs: InstagramTabs) {
+    init(username: String, start: String, tabs: InstagramTabs, page: InstagramSite?) {
         self.username = username
         self.start = start
         self.tabs = tabs
+        self.page = page
     }
 
     /// Loads down to the post that was tapped. False if it can't be found, so the website's page of it opens instead.
     func load() async -> Bool {
-        for _ in 0..<10 {
-            guard await more() else { return false }
+        if let had = await held(), had.contains(where: { $0.code == start }) {
+            posts = had
+            fromPage = true
+            ready = true
+            return true
+        }
+        for _ in 0..<15 {
+            guard await ask() else { return false }
             if posts.contains(where: { $0.code == start }) { ready = true; return true }
             if next == nil { return false }
         }
         return false
     }
 
-    @discardableResult
-    func more() async -> Bool {
-        if busy || (!posts.isEmpty && next == nil) { return false }
+    /// Older posts, for the end of the list.
+    func loadMore() async {
+        guard !busy, more else { return }
         busy = true
         defer { busy = false }
+        if fromPage {
+            _ = try? await page?.web.callAsyncJavaScript("return await __hubMore(username)", arguments: ["username": username], contentWorld: .page)
+            if add(await held() ?? []) { return }
+            // The page has no more, or isn't saying. Instagram is asked itself, past the ones already here.
+            fromPage = false
+        }
+        repeat {
+            let before = posts.count
+            guard await ask() else { break }
+            if posts.count > before { more = next != nil; return }
+        } while next != nil && !Task.isCancelled
+        if !Task.isCancelled { more = false }
+    }
+
+    private func held() async -> [InstagramPost]? {
+        guard let text = try? await page?.web.callAsyncJavaScript("return __hubHave(username)", arguments: ["username": username], contentWorld: .page) as? String else { return nil }
+        return try? JSONDecoder().decode([InstagramPost].self, from: Data(text.utf8))
+    }
+
+    private func ask() async -> Bool {
         struct Page: Decodable { var posts: [InstagramPost]; var id, next: String? }
         guard let text = await tabs?.ask("return await __hubPosts(username, id, next)",
                                          ["username": username, "id": owner ?? NSNull(), "next": next ?? NSNull()]),
               let page = try? JSONDecoder().decode(Page.self, from: Data(text.utf8)) else { return false }
-        let had = Set(posts.map(\.code))
-        posts += page.posts.filter { !had.contains($0.code) }
+        add(page.posts)
         owner = page.id ?? owner
         next = page.next
         return true
     }
+
+    @discardableResult
+    private func add(_ new: [InstagramPost]) -> Bool {
+        let had = Set(posts.map(\.code)), more = new.filter { !had.contains($0.code) }
+        posts += more
+        return !more.isEmpty
+    }
+
+    /// Puts the profile page back where it was.
+    func closed() { page?.web.evaluateJavaScript("window.__hubBack && __hubBack()") }
 
     func like(_ post: InstagramPost, _ on: Bool) {
         change(post, on ? "like" : "unlike") { $0.liked = on; if let n = $0.likes { $0.likes = max(0, n + (on ? 1 : -1)) } }
@@ -122,7 +163,7 @@ struct InstagramFeedView: View {
                 ForEach(feed.posts, id: \.code) { post in
                     InstagramPostView(post: post, feed: feed, tabs: tabs, active: active, open: open)
                 }
-                if feed.next != nil { ProgressView().padding(24).task(id: feed.posts.count) { await feed.more() } }
+                if feed.more { ProgressView().padding(24).task(id: feed.posts.count) { await feed.loadMore() } }
             }
             .scrollTargetLayout()
             .padding(.bottom, InstagramLook.barHeight + 12)

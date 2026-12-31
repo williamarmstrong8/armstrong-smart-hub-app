@@ -475,6 +475,7 @@ enum InstagramLook {
     static let soft = HubDesign.adaptive(0x737373, 0xA8A8A8)
     static let field = HubDesign.adaptive(0xEFEFEF, 0x25292E)
     static let link = HubDesign.adaptive(0x0064E0, 0x85A1FF)
+    static let button = Color(red: 0.29, green: 0.36, blue: 0.98)
     static let badge = Color(red: 1, green: 0.19, blue: 0.25)
     static let barHeight: CGFloat = 60
     static let headerHeight: CGFloat = 48
@@ -615,9 +616,9 @@ final class InstagramTabs {
     private func wire(_ site: InstagramSite, _ tab: InstagramTab) {
         site.onEnded = { [weak self, weak site] in if self?.showing === site { site?.wake() } }
         site.onUser = { [weak self] id in self?.signedIn(as: id) }
-        site.onPost = { [weak self] username, code in
+        site.onPost = { [weak self, weak site] username, code in
             guard let self else { return }
-            slide(.feed(InstagramFeed(username: username, start: code, tabs: self)), over: tab)
+            slide(.feed(InstagramFeed(username: username, start: code, tabs: self, page: site)), over: tab)
         }
     }
 
@@ -642,6 +643,7 @@ final class InstagramTabs {
         }
         if over[target]?.isEmpty == false {
             pauseAll()
+            for page in over[target] ?? [] { if case .feed(let feed) = page { feed.closed() } }
             withAnimation(.smooth(duration: 0.3)) { over[target] = [] }
         } else { sites[target]?.top() }
     }
@@ -663,6 +665,7 @@ final class InstagramTabs {
     func pop(_ tab: InstagramTab, slide: Bool) {
         guard let top = over[tab]?.last else { return }
         top.site?.web.pauseAllMediaPlayback()
+        if case .feed(let feed) = top { feed.closed() }
         withAnimation(slide ? .smooth(duration: 0.3) : nil) { _ = over[tab]?.removeLast() }
     }
 
@@ -956,6 +959,26 @@ final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         }
         let names = (try? await web.evaluateJavaScript("__hubNames()")) as? String ?? "none"
         return "Stopped at: \(last). Page: \(web.url?.path() ?? "none"). Buttons there: \(names)"
+    }
+
+    /// Takes the site from its first new post page to shared. False if it did something unexpected, and needs a person.
+    func share(caption: String, square: Bool) async -> Bool {
+        var waits = 0, pressed = false
+        while waits < 90 {
+            try? await Task.sleep(for: .milliseconds(400))
+            let said = (try? await web.callAsyncJavaScript("return window.__hubShare ? __hubShare(caption, square) : 'wait'",
+                                                           arguments: ["caption": caption, "square": square], contentWorld: .page)) as? String
+            switch said {
+            case "shared": return true
+            case "look": return false
+            case "sharing": pressed = true
+            default:
+                // Share was pressed, and the site has gone on to a new page.
+                if pressed { return true }
+                waits += 1
+            }
+        }
+        return false
     }
 
     /// In pieces, since a video is too big for one message.
