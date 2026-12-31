@@ -1,7 +1,7 @@
 import SwiftUI
 
 #if os(iOS)
-import PhotosUI
+import AVFoundation
 import WebKit
 
 // Instagram without Reels. iOS won't let one app change another, so this is Instagram's website with parts
@@ -120,10 +120,9 @@ private struct InstagramBrowser: View {
             ForEach(InstagramTab.allCases, id: \.self) { tab in
                 ZStack {
                     if tab == .search { InstagramSearch(tabs: tabs) }
-                    if let site = tabs.sites[tab] { InstagramSiteView(site: site) }
-                    if tab == .home, tabs.showsHeader { header }
-                    if let over = tabs.over[tab] {
-                        InstagramSiteView(site: over).id(ObjectIdentifier(over)).transition(.move(edge: .trailing))
+                    if let site = tabs.sites[tab] { InstagramSiteView(site: site) { if tab == .home, tabs.account.isIn { header } } }
+                    ForEach(tabs.over[tab] ?? []) { page in
+                        over(page, on: tab).transition(.move(edge: .trailing))
                     }
                 }
                 .opacity(tabs.tab == tab ? 1 : 0)
@@ -146,7 +145,18 @@ private struct InstagramBrowser: View {
         .ignoresSafeArea(.keyboard)
         .sensoryFeedback(.selection, trigger: taps)
         .onAppear { tabs.start() }
-        .onDisappear { tabs.pauseAll() }
+        .onDisappear { tabs.closed() }
+    }
+
+    /// A page slid over a tab.
+    @ViewBuilder private func over(_ page: InstagramOver, on tab: InstagramTab) -> some View {
+        switch page {
+        case .site(let site): InstagramSiteView(site: site)
+        case .feed(let feed):
+            InstagramFeedView(feed: feed, tabs: tabs, active: tabs.tab == tab && tabs.over[tab]?.last?.id == page.id && !posting) { slide in
+                tabs.pop(tab, slide: slide)
+            } open: { tabs.push($0, on: tab) }
+        }
     }
 
     /// Home's own header: new post, the name, likes.
@@ -242,23 +252,44 @@ private struct InstagramBrowser: View {
     }
 }
 
-/// One of the site's pages, covered until it has something to show.
-private struct InstagramSiteView: View {
+/// One of the site's pages, covered until it has something to show. A swipe from the left edge drags it off the page
+/// before it, a picture that stays up until the site has drawn that page again.
+struct InstagramSiteView<Header: View>: View {
     let site: InstagramSite
+    @ViewBuilder var header: Header
 
     var body: some View {
-        InstagramWeb(web: site.web).id(ObjectIdentifier(site))
-            // Under the bar and the home indicator, so posts show through the glass.
-            .ignoresSafeArea(.container, edges: .bottom)
-            .overlay {
-                if let problem = site.problem { failure(problem) } else if !site.ready {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(InstagramLook.page).ignoresSafeArea(.container, edges: .bottom)
-                        .transition(.opacity)
+        ZStack {
+            if let under = site.under {
+                ZStack {
+                    InstagramShot(view: under).ignoresSafeArea(.container, edges: .bottom)
+                    if site.backIsHome { header }
                 }
+                .background(InstagramLook.page.ignoresSafeArea())
+                .zIndex(site.returning ? 2 : 0)
             }
-            .animation(.easeOut(duration: 0.2), value: site.ready)
-            .background(InstagramLook.page.ignoresSafeArea())
+            page.offset(x: site.closing ? 0 : site.drag).zIndex(1)
+        }
+        .offset(x: site.closing ? site.drag : 0)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { site.width = $0 }
+    }
+
+    private var page: some View {
+        ZStack {
+            InstagramWeb(web: site.web).id(ObjectIdentifier(site))
+                // Under the bar and the home indicator, so posts show through the glass.
+                .ignoresSafeArea(.container, edges: .bottom)
+                .overlay {
+                    if let problem = site.problem { failure(problem) } else if !site.ready {
+                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(InstagramLook.page).ignoresSafeArea(.container, edges: .bottom)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: site.ready)
+            if site.place == .home { header }
+        }
+        .background(InstagramLook.page.ignoresSafeArea())
     }
 
     private func failure(_ problem: String) -> some View {
@@ -271,7 +302,21 @@ private struct InstagramSiteView: View {
     }
 }
 
-private struct InstagramFace: View {
+extension InstagramSiteView where Header == EmptyView {
+    init(site: InstagramSite) { self.init(site: site) { EmptyView() } }
+}
+
+private struct InstagramShot: UIViewRepresentable {
+    let view: UIView
+    func makeUIView(context: Context) -> UIView { UIView() }
+    func updateUIView(_ box: UIView, context: Context) {
+        if view.superview === box { return }
+        box.subviews.forEach { $0.removeFromSuperview() }
+        box.addSubview(view)
+    }
+}
+
+struct InstagramFace: View {
     let url: URL?
     let size: CGFloat
     var body: some View {
@@ -296,6 +341,7 @@ private struct InstagramSearch: View {
     let tabs: InstagramTabs
     @State private var text = ""
     @State private var found: [InstagramPerson] = []
+    @State private var everyone = true
     @State private var state = Answer.none
     @State private var recent = BrickEngine.load([InstagramPerson].self, "brick.instagram.recent") ?? []
     @FocusState private var typing: Bool
@@ -330,7 +376,7 @@ private struct InstagramSearch: View {
             Group {
                 if query.isEmpty { Text("Search for people") }
                 else if state == .failed { Text("Instagram didn't answer. Check your connection and try again.") }
-                else if state == .some { Text("Nobody found for “\(query)”") }
+                else if state == .some { VStack(spacing: 0) { Text("Nobody found for “\(query)”"); exact } }
                 else { ProgressView() }
             }
             .font(.system(size: 17)).foregroundStyle(InstagramLook.soft).multilineTextAlignment(.center)
@@ -342,17 +388,39 @@ private struct InstagramSearch: View {
                         HStack {
                             Text("Recent").font(.system(size: 17, weight: .semibold))
                             Spacer()
-                            Button("Clear") { recent = []; BrickEngine.save(recent, "brick.instagram.recent") }.foregroundStyle(InstagramLook.soft)
+                            Button("Clear all") { recent = []; BrickEngine.save(recent, "brick.instagram.recent") }.foregroundStyle(InstagramLook.soft)
                         }
                         .padding(.horizontal, 16).padding(.vertical, 8)
                     }
                     ForEach(people, id: \.username) { row($0) }
+                    if !query.isEmpty {
+                        if !everyone {
+                            Text("Instagram only answered with people you follow.").font(.system(size: 14)).foregroundStyle(InstagramLook.soft)
+                                .padding(.horizontal, 16).padding(.top, 12)
+                        }
+                        exact
+                    }
                 }
                 .padding(.bottom, InstagramLook.barHeight + 12)
             }
             .scrollDismissesKeyboard(.immediately)
             .buttonStyle(.plain)
         }
+    }
+
+    /// Straight to a username, whatever the search found.
+    @ViewBuilder private var exact: some View {
+        let name = query.lowercased().replacing("@", with: "")
+        if name.wholeMatch(of: #/[a-z0-9._]{1,30}/#) != nil, !found.contains(where: { $0.username == name }) {
+            Button("Go to @\(name)") { typing = false; tabs.push("/\(name)/", on: .search) }
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(InstagramLook.link)
+                .padding(.horizontal, 16).frame(minHeight: 48)
+        }
+    }
+
+    private func forget(_ person: InstagramPerson) {
+        withAnimation(.smooth(duration: 0.2)) { recent.removeAll { $0.username == person.username } }
+        BrickEngine.save(recent, "brick.instagram.recent")
     }
 
     private func row(_ person: InstagramPerson) -> some View {
@@ -375,7 +443,17 @@ private struct InstagramSearch: View {
                 .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16).padding(.vertical, 8).contentShape(.rect)
+            .padding(.leading, 16).padding(.trailing, query.isEmpty ? 56 : 16).padding(.vertical, 8).contentShape(.rect)
+        }
+        .overlay(alignment: .trailing) {
+            if query.isEmpty {
+                Button { forget(person) } label: {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .medium)).foregroundStyle(InstagramLook.soft)
+                        .frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .padding(.trailing, 6)
+                .accessibilityLabel("Remove \(person.username) from recent searches")
+            }
         }
     }
 
@@ -384,125 +462,21 @@ private struct InstagramSearch: View {
         // Waits for a pause in typing. A new letter cancels this and starts again.
         try? await Task.sleep(for: .milliseconds(250))
         if Task.isCancelled { return }
-        let people = await tabs.people(query)
+        let answer = await tabs.people(query)
         if Task.isCancelled { return }
-        found = people ?? []
-        state = people == nil ? .failed : .some
-    }
-}
-
-/// New post, like the app's: your photos, then Instagram's own edit and caption pages with the one you picked.
-private struct InstagramNewPost: View {
-    let tabs: InstagramTabs
-    let close: () -> Void
-    @State private var pick: [PhotosPickerItem] = []
-    @State private var photo: UIImage?
-    @State private var site: InstagramSite?
-    @State private var step = Step.picking
-    @State private var details = ""
-    private enum Step { case picking, opening, editing, failed }
-
-    var body: some View {
-        ZStack {
-            if let site {
-                InstagramSiteView(site: site).opacity(step == .editing ? 1 : 0)
-                    // Its new post pages have their own way out. A pop-up might not.
-                    .overlay(alignment: .bottomTrailing) {
-                        if step == .editing, !site.creating {
-                            Button("Close", action: close).buttonStyle(.glass).padding(16)
-                        }
-                    }
-            }
-            if step != .editing {
-                VStack(spacing: 0) {
-                    top
-                    switch step {
-                    case .picking: picker
-                    case .failed: failed
-                    default: ProgressView("Opening your photo").frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .background(InstagramLook.page.ignoresSafeArea())
-            }
-        }
-        .foregroundStyle(InstagramLook.ink)
-        .background(InstagramLook.page.ignoresSafeArea())
-        .task(id: pick) {
-            guard let data = try? await pick.first?.loadTransferable(type: Data.self), !Task.isCancelled else { return }
-            photo = UIImage(data: data)
-        }
-        .task(id: step) { if step == .opening { await send() } }
-        // Shared or thrown away: the site leaves its new post pages.
-        .onChange(of: site?.creating) { was, now in if step == .editing, was == true, now == false { close() } }
-    }
-
-    private var top: some View {
-        HStack {
-            Button(action: close) { Image(systemName: "xmark").font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44) }
-                .buttonStyle(.plain).accessibilityLabel("Close")
-            Spacer()
-            if step == .picking {
-                Button("Next") { step = .opening }.font(.system(size: 17, weight: .semibold)).frame(minWidth: 44, minHeight: 44)
-                    .disabled(photo == nil)
-            }
-        }
-        .overlay { Text("New post").font(.system(size: 17, weight: .semibold)) }
-        .padding(.horizontal, 8)
-    }
-
-    private var picker: some View {
-        VStack(spacing: 0) {
-            Color.clear.aspectRatio(1.15, contentMode: .fit)
-                .overlay {
-                    if let photo { Image(uiImage: photo).resizable().scaledToFit() }
-                    else { Text("Pick a photo").foregroundStyle(InstagramLook.soft) }
-                }
-                .clipped()
-            PhotosPicker(selection: $pick, maxSelectionCount: 1, selectionBehavior: .continuous, matching: .images) { Text("Photos") }
-                .photosPickerStyle(.inline)
-                .photosPickerDisabledCapabilities([.stagingArea, .selectionActions])
-                .photosPickerAccessoryVisibility(.hidden, edges: .all)
-                .ignoresSafeArea(.container, edges: .bottom)
-        }
-    }
-
-    private var failed: some View {
-        ContentUnavailableView {
-            Label("New post didn't open", systemImage: "photo.badge.exclamationmark")
-        } description: {
-            Text("Instagram's website may have changed its + button. Copy the details and send them to Claude to fix it.")
-        } actions: {
-            Button("Copy details") { UIPasteboard.general.string = details }
-            Button("Pick again") { step = .picking }
-        }
-    }
-
-    private func send() async {
-        guard let photo, let data = Self.jpeg(photo) else { step = .picking; return }
-        let site = tabs.newPost()
-        self.site = site
-        if let problem = await site.post(data) { details = problem; step = .failed } else if !Task.isCancelled { step = .editing }
-    }
-
-    /// Upright and no bigger than Instagram keeps.
-    private static func jpeg(_ image: UIImage) -> Data? {
-        let scale = min(1, 2048 / max(image.size.width, image.size.height))
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.92) { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }
+        found = answer?.people ?? []
+        everyone = answer?.everyone ?? false
+        state = answer == nil ? .failed : .some
     }
 }
 
 /// The site's own colors, so the bar and the page are one surface.
-private enum InstagramLook {
+enum InstagramLook {
     static let page = HubDesign.adaptive(0xFFFFFF, 0x0C1014)
     static let ink = HubDesign.adaptive(0x0C1014, 0xF5F5F5)
     static let soft = HubDesign.adaptive(0x737373, 0xA8A8A8)
     static let field = HubDesign.adaptive(0xEFEFEF, 0x25292E)
+    static let link = HubDesign.adaptive(0x0064E0, 0x85A1FF)
     static let badge = Color(red: 1, green: 0.19, blue: 0.25)
     static let barHeight: CGFloat = 60
     static let headerHeight: CGFloat = 48
@@ -514,11 +488,11 @@ private struct InstagramWeb: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
-private enum InstagramTab: CaseIterable { case home, messages, search, profile }
+enum InstagramTab: CaseIterable { case home, messages, search, profile }
 
 /// Whose Instagram this is, as the pages report it.
 @MainActor @Observable
-private final class InstagramAccount {
+final class InstagramAccount {
     /// Your username, from the site's own bar. Kept, so the tab bar is there from the start next time.
     var me = BrickEngine.defaults.string(forKey: "brick.instagram.me") {
         didSet { if me != oldValue { BrickEngine.defaults.set(me, forKey: "brick.instagram.me") } }
@@ -529,13 +503,22 @@ private final class InstagramAccount {
     var isIn: Bool { signedIn && me != nil }
 }
 
+/// A page slid over a tab: one of the site's, or a feed of someone's posts.
+enum InstagramOver: Identifiable {
+    case site(InstagramSite), feed(InstagramFeed)
+    var id: ObjectIdentifier { switch self { case .site(let s): ObjectIdentifier(s); case .feed(let f): ObjectIdentifier(f) } }
+    var site: InstagramSite? { if case .site(let s) = self { s } else { nil } }
+}
+
 /// The pages behind the tabs. Home loads first, then the others, so they're ready before they're tapped.
 @MainActor @Observable
-private final class InstagramTabs {
+final class InstagramTabs {
     private(set) var tab = InstagramTab.home
     private(set) var sites: [InstagramTab: InstagramSite] = [:]
-    /// A page slid over a tab: likes over Home, a person over Search.
-    private(set) var over: [InstagramTab: InstagramSite] = [:]
+    /// What's slid over each tab, the last on top.
+    private(set) var over: [InstagramTab: [InstagramOver]] = [:]
+    /// Videos in the app's feed play with sound. Off to start, like Instagram.
+    private(set) var sound = false
     let account = InstagramAccount()
     @ObservationIgnored private let hides: InstagramHides
     /// The new post page. Kept a while after sharing, since the site goes on uploading.
@@ -544,10 +527,10 @@ private final class InstagramTabs {
 
     init(hides: InstagramHides) { self.hides = hides }
 
-    var showing: InstagramSite? { over[tab] ?? sites[tab] }
+    /// The site's page that's showing. Nil for the app's own.
+    var showing: InstagramSite? { over[tab]?.last.map { $0.site } ?? sites[tab] }
     /// Stories and a conversation take the whole screen.
     var showsBar: Bool { account.isIn && showing?.place != .full }
-    var showsHeader: Bool { account.isIn && sites[.home]?.place == .home }
 
     /// Runs again when something that covered the page closes, which mustn't reload it.
     func start() {
@@ -569,10 +552,18 @@ private final class InstagramTabs {
     private func site(_ tab: InstagramTab) -> InstagramSite {
         if let site = sites[tab] { return site }
         let site = InstagramSite(path: path(tab), kind: tab == .home ? .home : .tab, hides: hides, account: account)
-        site.onEnded = { [weak self, weak site] in if self?.showing === site { site?.wake() } }
+        wire(site, tab)
         sites[tab] = site
         site.open()
         return site
+    }
+
+    private func wire(_ site: InstagramSite, _ tab: InstagramTab) {
+        site.onEnded = { [weak self, weak site] in if self?.showing === site { site?.wake() } }
+        site.onPost = { [weak self] username, code in
+            guard let self else { return }
+            slide(.feed(InstagramFeed(username: username, start: code, tabs: self)), over: tab)
+        }
     }
 
     private func path(_ tab: InstagramTab) -> String {
@@ -593,24 +584,40 @@ private final class InstagramTabs {
             showing?.wake()
             return
         }
-        if over[target] != nil { pop(target) } else { sites[target]?.top() }
+        if over[target]?.isEmpty == false {
+            pauseAll()
+            withAnimation(.smooth(duration: 0.3)) { over[target] = [] }
+        } else { sites[target]?.top() }
     }
 
     func push(_ path: String, on tab: InstagramTab) {
         let site = InstagramSite(path: path, kind: .over, hides: hides, account: account)
-        site.onBack = { [weak self] in self?.pop(tab) }
-        site.onEnded = { [weak self, weak site] in if self?.showing === site { site?.wake() } }
-        withAnimation(.smooth(duration: 0.3)) { over[tab] = site }
+        wire(site, tab)
+        site.onBack = { [weak self] slide in self?.pop(tab, slide: slide) }
+        slide(.site(site), over: tab)
         site.open()
     }
 
-    private func pop(_ tab: InstagramTab) {
-        over[tab]?.web.pauseAllMediaPlayback()
-        withAnimation(.smooth(duration: 0.3)) { over[tab] = nil }
+    private func slide(_ page: InstagramOver, over tab: InstagramTab) {
+        showing?.web.pauseAllMediaPlayback()
+        withAnimation(.smooth(duration: 0.3)) { over[tab, default: []].append(page) }
     }
 
-    func newPost() -> InstagramSite {
-        let site = InstagramSite(path: "/", kind: .post, hides: hides, account: account)
+    /// Takes the top page off. `slide` is false when a swipe has already moved it away.
+    func pop(_ tab: InstagramTab, slide: Bool) {
+        guard let top = over[tab]?.last else { return }
+        top.site?.web.pauseAllMediaPlayback()
+        withAnimation(slide ? .smooth(duration: 0.3) : nil) { _ = over[tab]?.removeLast() }
+    }
+
+    func setSound(_ on: Bool) {
+        sound = on
+        // Heard with the ring switch off too, like Instagram once you've turned it on.
+        if on { try? AVAudioSession.sharedInstance().setCategory(.playback); try? AVAudioSession.sharedInstance().setActive(true) }
+    }
+
+    func newPost(_ kind: InstagramPostKind, desktop: Bool) -> InstagramSite {
+        let site = InstagramSite(path: "/", kind: .post(kind, desktop: desktop), hides: hides, account: account)
         sending = site
         site.open()
         return site
@@ -625,23 +632,36 @@ private final class InstagramTabs {
         }
     }
 
-    /// Asked through the Home page, which is signed in. Nil when Instagram doesn't answer.
-    func people(_ query: String) async -> [InstagramPerson]? {
-        guard let web = sites[.home]?.web,
-              let text = try? await web.callAsyncJavaScript("return window.__hubSearch ? await __hubSearch(q) : null",
-                                                            arguments: ["q": query], contentWorld: .page) as? String else { return nil }
-        return try? JSONDecoder().decode([InstagramPerson].self, from: Data(text.utf8))
+    struct People: Decodable { var people: [InstagramPerson]; var everyone: Bool }
+    func people(_ query: String) async -> People? {
+        guard let text = await ask("return await __hubSearch(q)", ["q": query]) else { return nil }
+        return try? JSONDecoder().decode(People.self, from: Data(text.utf8))
     }
 
-    func pauseAll() { for site in Array(sites.values) + Array(over.values) { site.web.pauseAllMediaPlayback() } }
+    /// Asked through the Home page, which is signed in. Nil when Instagram doesn't answer.
+    func ask(_ code: String, _ with: [String: Any]) async -> String? { await run(code, with) as? String }
+    func does(_ code: String, _ with: [String: Any]) async -> Bool { await run(code, with) as? Bool == true }
+    private func run(_ code: String, _ with: [String: Any]) async -> Any? {
+        guard let web = sites[.home]?.web else { return nil }
+        return (try? await web.callAsyncJavaScript(code, arguments: with, contentWorld: .page)) ?? nil
+    }
+
+    func pauseAll() {
+        for site in Array(sites.values) + over.values.joined().compactMap(\.site) { site.web.pauseAllMediaPlayback() }
+    }
+    /// Gives the speaker back to whatever was playing before.
+    func closed() {
+        pauseAll()
+        if sound { sound = false; try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    }
 }
 
 /// One web view and its rules. The sign-in is kept by iOS's own web storage for this app; the app never reads it.
 @MainActor @Observable
-private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     /// What the filter calls the page showing (its `place`). `other` is someone else's page, `full` one without the bar.
     enum Place: String { case home, search, messages, profile, full, other = "" }
-    enum Kind { case home, tab, over, post }
+    enum Kind: Equatable { case home, tab, over, post(InstagramPostKind, desktop: Bool) }
 
     private(set) var problem: String?
     private(set) var place = Place.other { didSet { makeRoom() } }
@@ -649,7 +669,24 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate,
     private(set) var ready = false
     /// On the site's new post pages.
     private(set) var creating = false
-    @ObservationIgnored var onBack: (() -> Void)?
+    /// For a page slid over another: takes it away, sliding unless a swipe already did.
+    @ObservationIgnored var onBack: ((Bool) -> Void)?
+    /// A post tapped on a profile: whose, and which.
+    @ObservationIgnored var onPost: ((String, String) -> Void)?
+
+    // The swipe back. The website draws the page before again from nothing, so a picture of it stands in till it has.
+    private(set) var drag: CGFloat = 0
+    private(set) var under: UIView?
+    /// The swipe is done and the site is drawing the page.
+    private(set) var returning = false
+    /// The swipe is taking this whole page away, not going back within it.
+    private(set) var closing = false
+    private(set) var backIsHome = false
+    @ObservationIgnored var width: CGFloat = 400
+    @ObservationIgnored private var shots: [(path: String, view: UIView)] = []
+    @ObservationIgnored private var backPath: String?
+    @ObservationIgnored private let edge = InstagramEdgePan()
+
     @ObservationIgnored var onEnded: (() -> Void)?
     @ObservationIgnored let web: WKWebView
     @ObservationIgnored private let path: String
@@ -667,12 +704,14 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate,
         c.allowsInlineMediaPlayback = true
         c.mediaTypesRequiringUserActionForPlayback = []
         c.defaultWebpagePreferences.preferredContentMode = .mobile
+        var post: (kind: InstagramPostKind, desktop: Bool)?
+        if case .post(let k, let desktop) = kind { post = (k, desktop) }
         // Without Safari's name Instagram treats this as an unknown browser.
         c.applicationNameForUserAgent = "Version/26.0 Mobile/15E148 Safari/604.1"
-        struct Options: Encodable { var reels, explore, suggested, feed, pushed, create: Bool; var header: Int }
+        struct Options: Encodable { var reels, explore, suggested, feed, pushed, create: Bool; var header: Int; var mode: String? }
         // The header takes this much of Home, once you're signed in.
         let options = Options(reels: hides.reels, explore: hides.explore, suggested: hides.suggested, feed: hides.feed,
-                              pushed: kind == .over, create: kind == .post, header: kind == .home ? Int(InstagramLook.headerHeight) : 0)
+                              pushed: kind == .over, create: post != nil, header: kind == .home ? Int(InstagramLook.headerHeight) : 0, mode: post?.kind.rawValue)
         var ready = false
         if let url = Bundle.main.url(forResource: "InstagramFilter.js", withExtension: "txt"),
            let filter = try? String(contentsOf: url, encoding: .utf8),
@@ -686,49 +725,93 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate,
         super.init()
         web.navigationDelegate = self
         web.uiDelegate = self
-        web.allowsBackForwardNavigationGestures = true
+        if post?.desktop == true {
+            web.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+        }
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.showsVerticalScrollIndicator = false
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.decelerationRate = .normal
-        if kind != .post {
+        if post == nil {
             // Pull down to refresh, like the app. On Home it shows below the header.
             let pull = UIRefreshControl()
             pull.addAction(UIAction { [weak self] _ in self?.web.reload() }, for: .valueChanged)
             if kind == .home { pull.bounds.origin.y = -InstagramLook.headerHeight }
             web.scrollView.refreshControl = pull
         }
-        if kind == .over {
-            // Swipe back closes the page once it has nowhere else to go back to.
-            let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swipedBack))
-            edge.edges = .left
-            web.addGestureRecognizer(edge)
+        if post == nil {
+            edge.begins = { [weak self] in self?.swipeBegins() ?? false }
+            edge.moved = { [weak self] x in self?.drag = x }
+            edge.ended = { [weak self] back in self?.swipeEnded(back) }
+            web.addGestureRecognizer(edge.recognizer)
         }
         c.userContentController.add(WeakHandler(self), name: "hub")
         makeRoom()
     }
 
-    @objc private func swipedBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard gesture.state == .ended, !web.canGoBack, gesture.translation(in: web).x > 60 || gesture.velocity(in: web).x > 500 else { return }
-        onBack?()
+    private func swipeBegins() -> Bool {
+        guard !returning, drag == 0 else { return false }
+        if let back = web.backForwardList.backItem {
+            let path = Self.path(of: back.url)
+            backPath = path
+            backIsHome = kind == .home && back.url.path() == "/"
+            under = shots.last { $0.path == path }?.view ?? UIView()
+            closing = false
+            return true
+        }
+        closing = onBack != nil
+        return closing
     }
 
-    /// Lets the last post scroll clear of the bar.
+    private func swipeEnded(_ back: Bool) {
+        withAnimation(.easeOut(duration: 0.22)) { drag = back ? width : 0 } completion: { [self] in
+            guard back else { if !returning { under = nil }; return }
+            if closing { onBack?(false); return }
+            returning = true
+            drag = 0
+            web.goBack()
+            Task {
+                try? await Task.sleep(for: .seconds(1.6))
+                returned()
+            }
+        }
+    }
+
+    /// The page is drawn, so the picture of it can go.
+    private func returned() {
+        guard returning else { return }
+        returning = false
+        under = nil
+        backPath = nil
+    }
+
+    /// Keeps a picture of the page being left.
+    private func keepShot(_ path: String) {
+        guard !returning, web.window != nil, let view = web.snapshotView(afterScreenUpdates: false) else { return }
+        shots.removeAll { $0.path == path }
+        shots.append((path, view))
+        if shots.count > 10 { shots.removeFirst() }
+    }
+
+    /// Lets the last post scroll clear    /// Lets the last post scroll clear of the bar.
     private func makeRoom() {
-        let room: CGFloat = kind == .post || place == .full ? 0 : InstagramLook.barHeight + 12
+        let room: CGFloat = web.scrollView.refreshControl == nil || place == .full ? 0 : InstagramLook.barHeight + 12
         if web.scrollView.contentInset.bottom != room { web.scrollView.contentInset.bottom = room }
     }
 
     /// Where the filter says the site is.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        struct News: Decodable { var tab: String; var signedIn, bar, ready, create: Bool; var me, face: String?; var unread: Int }
+        struct News: Decodable { var tab: String; var signedIn, bar, ready, create: Bool; var me, face: String?; var unread: Int; var path: String }
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host.hasSuffix("instagram.com"),
               let text = message.body as? String else { return }
         if text == "back" {
-            if web.canGoBack { web.goBack() } else { onBack?() }
+            if web.canGoBack { web.goBack() } else { onBack?(true) }
             return
         }
+        let words = text.split(separator: " ").map(String.init)
+        if words.count == 2, words[0] == "leave" { keepShot(words[1]); return }
+        if words.count == 3, words[0] == "post" { onPost?(words[1], words[2]); return }
         guard let news = try? JSONDecoder().decode(News.self, from: Data(text.utf8)) else { return }
         // Home is where signing in and out happens.
         if kind == .home { account.signedIn = news.signedIn }
@@ -739,6 +822,13 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate,
         if place != now { place = now }
         if creating != news.create { creating = news.create }
         if news.ready { ready = true }
+        if returning, news.path == backPath, news.ready {
+            // The address changes a moment before the page does.
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                returned()
+            }
+        }
     }
 
     /// Back to the tab's first page, or to the top if it's showing.
@@ -768,25 +858,41 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate,
         }
     }
 
-    /// Hands a photo to the site's own + button. Nil once its new post page is up, or what went wrong.
-    func post(_ photo: Data) async -> String? {
+    /// Hands files to the site's own + button. Nil once its new post page is up, or what went wrong.
+    func post(_ files: [InstagramFile]) async -> String? {
         var handed = false, last = "the page didn't load"
-        for _ in 0..<60 {
+        for _ in 0..<80 {
             try? await Task.sleep(for: .milliseconds(350))
             if Task.isCancelled { return nil }
             if let problem { return problem }
             if !handed {
-                handed = (try? await web.callAsyncJavaScript("if (!window.__hubPhoto || document.readyState === 'loading') return false; __hubPhoto(photo); return true",
-                                                             arguments: ["photo": photo.base64EncodedString()], contentWorld: .page)) as? Bool == true
+                let up = (try? await web.evaluateJavaScript("!!window.__hubPart && document.readyState !== 'loading'")) as? Bool == true
+                if up { handed = await hand(files) }
                 continue
             }
             last = (try? await web.evaluateJavaScript("__hubCreate()")) as? String ?? "no answer"
             if last == "open" { return nil }
-            // The page loaded again and lost it.
-            if last == "no photo" { handed = false }
+            // The page loaded again and lost them.
+            if last == "no files" { handed = false }
         }
         let names = (try? await web.evaluateJavaScript("__hubNames()")) as? String ?? "none"
-        return "New post stopped at: \(last). Page: \(web.url?.path() ?? "none"). Buttons there: \(names)"
+        return "Stopped at: \(last). Page: \(web.url?.path() ?? "none"). Buttons there: \(names)"
+    }
+
+    /// In pieces, since a video is too big for one message.
+    private func hand(_ files: [InstagramFile]) async -> Bool {
+        for (i, file) in files.enumerated() {
+            guard let reader = try? FileHandle(forReadingFrom: file.url) else { return false }
+            defer { try? reader.close() }
+            var first = i == 0
+            while let piece = try? reader.read(upToCount: 3_000_000), !piece.isEmpty {
+                let ok = (try? await web.callAsyncJavaScript("return __hubPart(file, piece, first)",
+                                                             arguments: ["file": i, "piece": piece.base64EncodedString(), "first": first], contentWorld: .page)) as? Bool
+                guard ok == true else { return false }
+                first = false
+            }
+        }
+        return (try? await web.callAsyncJavaScript("return __hubFiles(types)", arguments: ["types": files.map(\.type)], contentWorld: .page)) as? Bool == true
     }
 
     /// Instagram, and Facebook's sign-in pages only, so this can't become a browser with no filter.
@@ -804,7 +910,10 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate,
         if let frame = action.targetFrame, !frame.isMainFrame { return .allow }
         // "Open in the app" links.
         if url.path().hasPrefix("/_u/") || ["apps.apple.com", "applink.instagram.com"].contains(url.host() ?? "") { return .cancel }
-        if Self.stays(url) { return .allow }
+        if Self.stays(url) {
+            if let from = web.url, from.host()?.hasSuffix("instagram.com") == true { keepShot(Self.path(of: from)) }
+            return .allow
+        }
         // Other sites open in the browser, where the Brick's website blocks apply. App links go nowhere.
         if url.scheme == "https" || url.scheme == "http" { _ = await UIApplication.shared.open(url) }
         return .cancel

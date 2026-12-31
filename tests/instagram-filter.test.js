@@ -1,7 +1,7 @@
 // node --test tests/instagram-filter.test.js
 const test = require('node:test');
 const assert = require('node:assert');
-const { decide, css, reelID, place, merge } = require('../Armstrong-Smart-Hub-App/Features/Brick/InstagramFilter.js.txt');
+const { decide, css, reelID, place, merge, post, social } = require('../Armstrong-Smart-Hub-App/Features/Brick/InstagramFilter.js.txt');
 
 const on = { reels: true, explore: true, suggested: true, feed: false };
 const off = { reels: false, explore: false, suggested: false, feed: false };
@@ -61,6 +61,17 @@ test('people you follow come first, best match first, nobody twice', () => {
   assert.deepEqual(merge(mine, all, 'may').map((u) => u.username), ['maya', 'mayapal', 'zed_mayan', 'mayafamous']);
   assert.deepEqual(merge(null, all, 'may').map((u) => u.following), [true, false, false]);
   assert.deepEqual(merge(null, null, 'x'), []);
+});
+test('lines about who liked or reposted are found, and nothing else', () => {
+  for (const x of ['Liked by ana.b and others', 'ana.b reposted', 'ana and 3 others reposted', 'Reposted by ana']) assert.ok(social.test(x), x);
+  for (const x of ['1,204 likes', 'I reposted this because it is good', 'Repost', 'ana.b', 'View all 12 comments']) assert.ok(!social.test(x), x);
+});
+test('a post keeps its long number, and all its pictures', () => {
+  const x = post({ id: '3141592653589793238_42', code: 'DAbc', user: { username: 'ana' }, like_count: 3, original_width: 4, original_height: 5,
+    carousel_media: [{ image_versions2: { candidates: [{ url: 'a' }] } }, { video_versions: [{ url: 'v' }] }] });
+  assert.equal(x.id, '3141592653589793238');
+  assert.deepEqual(x.media.map((m) => m.image || m.video), ['a', 'v']);
+  assert.equal(post({ like_and_view_counts_disabled: true, like_count: 3 }).likes, null);
 });
 test('Home makes room for the app header, and the inbox loses its back button', () => {
   assert.match(css('/', { ...on, header: 48 }), /padding-top:48px/);

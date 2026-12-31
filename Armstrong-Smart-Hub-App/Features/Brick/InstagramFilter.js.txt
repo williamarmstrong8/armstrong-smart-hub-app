@@ -96,6 +96,24 @@
     return [...out.values()].map((u, i) => [rank(u), i, u]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
   }
 
+  /// Lines saying who liked or reposted something: "Liked by ana and others", "ana reposted".
+  const social = /^(liked by\s.{1,120}|reposted by\s.{1,120}|[\w.]+(,? and (\d+ others|[\w.]+))? reposted( this)?\.?)$/i;
+
+  /// One post from Instagram's list, cut down to what the app's feed draws.
+  function post(x) {
+    const size = (m) => (m.original_width && m.original_height ? m.original_width / m.original_height : 1);
+    const media = (x.carousel_media && x.carousel_media.length ? x.carousel_media : [x]).map((m) => ({
+      image: (((m.image_versions2 || {}).candidates || [])[0] || {}).url || null,
+      video: ((m.video_versions || [])[0] || {}).url || null, ratio: size(m) }));
+    return {
+      // As text: these numbers are too long for JavaScript to hold.
+      id: String(x.id || x.strong_id__ || '').split('_')[0], code: x.code || '', username: (x.user || {}).username || '',
+      face: (x.user || {}).profile_pic_url || null, where: (x.location || {}).name || null, caption: (x.caption || {}).text || '',
+      likes: x.like_and_view_counts_disabled || !(x.like_count >= 0) ? null : x.like_count, comments: x.comment_count || 0,
+      liked: !!x.has_liked, saved: !!x.has_viewer_saved, at: x.taken_at || 0, reel: x.product_type === 'clips', media,
+    };
+  }
+
   /// Makes the site behave like an app: nothing to select or hold, taps that dim, no nudges to the real app.
   const feel = `
     * { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
@@ -107,13 +125,13 @@
     a, button, [role="button"] { transition: opacity .12s ease-out; }
     a:active, button:active, [role="button"]:active { opacity: .55; }
     a[href^="intent:"], a[href^="instagram:"], a[href*="/_u/"], a[href*="apps.apple.com"], a[href^="itms"],
-    [data-hub-nav], [data-hub-nudge] { display: none !important; }
+    [data-hub-nav], [data-hub-nudge], [data-hub-social] { display: none !important; }
   `;
   const appLink = 'a[href^="intent:"],a[href^="instagram:"],a[href*="/_u/"],a[href*="apps.apple.com"]';
 
   const nudge = /^(open app|open instagram|use the app|use app|get the app|switch to the app)$/i;
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { reelID, decide, css, place, merge }; return; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { reelID, decide, css, place, merge, post, social }; return; }
   if (!/(^|\.)instagram\.com$/.test(location.hostname) || root.__hubInstagramOn) return;
   root.__hubInstagramOn = true;
 
@@ -171,6 +189,8 @@
 
   /// Instagram draws a new bar for most pages. This runs before the screen does, so it's never seen.
   function hideBar() {
+    // Making a post goes through the site's own menu, which may be in its bar.
+    if (o.create) return null;
     const hidden = document.querySelector('[data-hub-nav]');
     if (hidden && [...document.querySelectorAll('a[href="/explore/"]')].every((a) => a.closest('[data-hub-nav],main,article'))) return hidden;
     if (!document.body || !/(^|; )ds_user_id=/.test(document.cookie)) return null;
@@ -222,6 +242,42 @@
     return !!document.querySelector('main img,main input,main header,form');
   }
 
+  /// Hides who liked or reposted a post: the line, with the little faces beside it, and faces floating on the picture.
+  const judged = new WeakSet();
+  function hideSocial() {
+    const posts = document.querySelectorAll('article');
+    const alone = (e, text) => {
+      // Up to the largest box that says nothing else.
+      while (e.parentElement && !e.parentElement.matches('article,main,body') && e.parentElement.textContent.trim() === text) e = e.parentElement;
+      return e;
+    };
+    for (const box of posts.length ? posts : /\/p\//.test(location.pathname) ? document.querySelectorAll('main') : []) {
+      for (const e of box.querySelectorAll('span,div,a')) {
+        if (judged.has(e)) continue;
+        const text = e.textContent.trim();
+        if (!text) continue;
+        judged.add(e);
+        if (text.length > 160 || !social.test(text) || e.closest('[data-hub-social]')) continue;
+        alone(e, text).setAttribute('data-hub-social', '');
+      }
+      const faces = [...box.querySelectorAll('img[alt*="profile picture"]')].filter((f) => !judged.has(f));
+      if (!faces.length) continue;
+      const picture = [...box.querySelectorAll('img,video')].map((m) => m.getBoundingClientRect()).sort((a, b) => b.width * b.height - a.width * a.height)[0];
+      if (!picture || picture.width < innerWidth * 0.6) continue;
+      for (const f of faces) {
+        const b = f.getBoundingClientRect();
+        if (!b.width) continue;
+        judged.add(f);
+        // Below the top strip, where a post drawn edge to edge has its owner's name.
+        if (b.width > 60 || b.top < picture.top + 70 || b.bottom > picture.bottom || f.closest('[data-hub-social]')) continue;
+        let e = f;
+        while (e.parentElement && !e.parentElement.querySelector('video') && !e.parentElement.textContent.trim()
+          && e.parentElement.getBoundingClientRect().width < 160) e = e.parentElement;
+        e.setAttribute('data-hub-social', '');
+      }
+    }
+  }
+
   function look() {
     if (!document.body) return;
     const signedIn = /(^|; )ds_user_id=/.test(document.cookie);
@@ -249,9 +305,10 @@
     }
     document.documentElement.toggleAttribute('data-hub-free', ![...document.querySelectorAll('[role="dialog"]')].some((e) => e.getClientRects().length));
     tidy();
+    hideSocial();
     const inbox = document.querySelector('a[href^="/direct/inbox"]');
     const unread = parseInt((inbox && inbox.textContent.match(/\d+/) || ['0'])[0], 10);
-    const news = JSON.stringify({ tab: covered() ? 'full' : place(location.pathname, me || read('hub.me', null)), signedIn, bar: !!bar, me, face, unread, ready: ready(), create: /^\/create\//.test(location.pathname) });
+    const news = JSON.stringify({ tab: covered() ? 'full' : place(location.pathname, me || read('hub.me', null)), signedIn, bar: !!bar, me, face, unread, ready: ready(), create: making(), path: location.pathname + location.search });
     if (news === told) return;
     told = news;
     try { webkit.messageHandlers.hub.postMessage(news); } catch {}
@@ -307,62 +364,105 @@
     }, 700);
   }
 
+  const say = (what) => { try { webkit.messageHandlers.hub.postMessage(what); } catch {} };
+
+  // A post tapped on someone's profile opens the app's feed of all their posts, starting there.
+  if (!o.create) addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[href]'), who = location.pathname.match(/^\/([\w.]+)\/$/);
+    if (!a || !who || who[1] === 'explore' || a.closest('article,[role="dialog"]')) return;
+    const at = a.getAttribute('href').match(/^\/(?:[\w.]+\/)?p\/([\w-]+)\/?/);
+    if (!at) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    say('post ' + who[1] + ' ' + at[1]);
+  }, true);
+
   // A page the app has slid over another: its Back button takes the app back.
   if (o.pushed) addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('a,button,[role="button"]');
     if (!b || !b.querySelector('svg[aria-label="Back"]') || b.closest('[role="dialog"]')) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    try { webkit.messageHandlers.hub.postMessage('back'); } catch {}
+    say('back');
   }, true);
 
-  /// People for the app's search page, or null if Instagram didn't answer. The same requests its own site makes.
+  // The same requests Instagram's own site makes, for the parts the app draws itself.
+  const headers = () => ({ 'x-ig-app-id': '936619743392459', 'x-requested-with': 'XMLHttpRequest',
+    'x-csrftoken': (document.cookie.match(/(?:^|; )csrftoken=([^;]+)/) || [])[1] || '' });
+  const ask = (url) => fetch(url, { credentials: 'include', headers: headers() }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+  /// People for the app's search page, or null if Instagram didn't answer. `everyone` is false if only who you follow came back.
   root.__hubSearch = async (q) => {
-    const id = (document.cookie.match(/(?:^|; )ds_user_id=(\d+)/) || [])[1];
-    const ask = (url) => fetch(url, { credentials: 'include', headers: { 'x-ig-app-id': '936619743392459', 'x-requested-with': 'XMLHttpRequest' } })
-      .then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const text = encodeURIComponent(q);
-    const [mine, all] = await Promise.all([
-      id ? ask('/api/v1/friendships/' + id + '/following/?count=12&query=' + text) : null,
-      ask('/web/search/topsearch/?context=user&include_reel=false&query=' + text)]);
-    return mine || all ? JSON.stringify(merge(mine, all, q).slice(0, 40)) : null;
+    const id = (document.cookie.match(/(?:^|; )ds_user_id=(\d+)/) || [])[1], text = encodeURIComponent(q);
+    const everyone = async () => {
+      // Instagram has moved this around, so each place it's been is tried.
+      for (const url of ['/api/v1/web/search/topsearch/?context=blended&include_reel=false&search_surface=web_top_search&query=',
+        '/api/v1/users/search/?count=30&q=', '/web/search/topsearch/?context=blended&include_reel=false&query=']) {
+        const r = await ask(url + text);
+        if (r && r.users) return r;
+      }
+      return null;
+    };
+    const [mine, all] = await Promise.all([id ? ask('/api/v1/friendships/' + id + '/following/?count=12&query=' + text) : null, everyone()]);
+    return mine || all ? JSON.stringify({ people: merge(mine, all, q).slice(0, 50), everyone: !!all }) : null;
   };
 
-  // A new post. The app has already picked the photo, so when the site asks for a file it gets that, not the photo picker.
-  let photo = null, given = false, pressed = 0, presses = 0;
+  /// A page of someone's posts, newest first, or null. `next` asks for the page after.
+  root.__hubPosts = async (username, id, next) => {
+    const r = await ask('/api/v1/feed/user/' + (id ? id + '/' : username + '/username/') + '?count=24' + (next ? '&max_id=' + encodeURIComponent(next) : ''));
+    if (!r || !r.items) return null;
+    return JSON.stringify({ posts: r.items.map(post).filter((x) => x.code && !(o.reels && x.reel)),
+      id: r.user && (r.user.pk || r.user.pk_id) ? String(r.user.pk || r.user.pk_id) : id, next: r.more_available && r.next_max_id ? String(r.next_max_id) : null });
+  };
+  /// Likes or saves a post, or takes it back. Only those.
+  root.__hubDo = (id, what) => (/^\d+$/.test(id) && ['like', 'unlike', 'save', 'unsave'].includes(what)
+    ? fetch('/api/v1/web/' + (/like/.test(what) ? 'likes' : 'save') + '/' + id + '/' + what + '/', { method: 'POST', credentials: 'include', headers: headers() })
+      .then((r) => r.ok).catch(() => false) : false);
+
+  // A new post. The app has already picked the files, so when the site asks for some it gets those, not the photo picker.
+  let parts = [], files = null, given = false, pressed = 0, presses = 0;
   const isFile = (e) => e instanceof HTMLInputElement && e.type === 'file';
+  function making() {
+    return /^\/create\//.test(location.pathname) || !!(o.create && given && document.querySelector('[role="dialog"]'));
+  }
   function give(input) {
-    const files = new DataTransfer();
-    files.items.add(photo);
-    photo = null; given = true;
-    input.files = files.files;
+    const all = new DataTransfer();
+    for (const f of files) all.items.add(f);
+    files = null; given = true;
+    input.files = all.files;
     for (const kind of ['input', 'change']) input.dispatchEvent(new Event(kind, { bubbles: true }));
   }
   if (o.create) {
     for (const name of ['click', 'showPicker']) {
       const usual = HTMLInputElement.prototype[name];
-      if (usual) HTMLInputElement.prototype[name] = function () { if (photo && isFile(this)) give(this); else return usual.call(this); };
+      if (usual) HTMLInputElement.prototype[name] = function () { if (files && isFile(this)) give(this); else return usual.call(this); };
     }
-    addEventListener('click', (e) => { if (photo && isFile(e.target)) { e.preventDefault(); give(e.target); } }, true);
+    addEventListener('click', (e) => { if (files && isFile(e.target)) { e.preventDefault(); give(e.target); } }, true);
   }
-  root.__hubPhoto = (base64) => {
-    photo = new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], 'photo.jpg', { type: 'image/jpeg' });
-    given = false; pressed = 0; presses = 0;
+  /// Files arrive in pieces, since a video is too big for one message. `file` counts from 0.
+  root.__hubPart = (file, base64, first) => { if (first) parts = []; (parts[file] = parts[file] || []).push(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))); return true; };
+  root.__hubFiles = (types) => {
+    if (parts.length !== types.length) return false;
+    files = types.map((type, i) => new File(parts[i], (i + 1) + (type === 'video/mp4' ? '.mp4' : '.jpg'), { type }));
+    parts = []; given = false; pressed = 0; presses = 0;
+    return true;
   };
-  /// Called until it says 'open': presses the site's +, then Post if that opens a menu.
+  /// Called until it says 'open': presses the site's +, then Post or Story if that opens a menu.
   root.__hubCreate = () => {
-    if (given) return /^\/create\//.test(location.pathname) || document.querySelector('[role="dialog"]') ? 'open' : 'wait';
-    if (!photo) return 'no photo';
+    if (given) return making() ? 'open' : 'wait';
+    if (!files) return 'no files';
     const outside = (e) => !e.closest('article');
-    const post = pressed && [...document.querySelectorAll('a,button,[role="button"],[role="menuitem"]')].find((e) => outside(e) && /^post$/i.test(e.textContent.trim()));
-    if (post) { post.click(); return 'wait'; }
+    const boxes = [...document.querySelectorAll('input[type="file"]')].filter((e) => outside(e) && /image|video|^$/.test(e.accept));
+    const inside = boxes.find((e) => e.closest('[role="dialog"]'));
+    if (pressed && inside) { give(inside); return 'wait'; }
+    const story = o.mode === 'story', want = story ? /^(story|add to story|your story)$/i : /^post$/i;
+    const choice = [...document.querySelectorAll('a,button,[role="button"],[role="menuitem"]')].find((e) => outside(e) && want.test(e.textContent.trim()));
+    if (choice && (pressed || story) && Date.now() - pressed > 300) { pressed = Date.now(); choice.click(); return 'wait'; }
     if (Date.now() - pressed < 2000) return 'wait';
     const icon = [...document.querySelectorAll('svg[aria-label],[role="button"][aria-label],button[aria-label],a[href^="/create"]')].find((e) => outside(e)
       && (e.matches('a[href^="/create"]') || /^(new post|create|create new post|new|create new|add post)$/i.test(e.getAttribute('aria-label') || '')));
     const button = icon && (icon.closest('a,button,[role="button"],[role="menuitem"]') || icon.parentElement);
-    // No +, or pressing it did nothing: the file box it would have opened.
-    const box = (!button || presses >= 2) && [...document.querySelectorAll('input[type="file"]')].find((e) => outside(e) && /image/.test(e.accept));
-    if (box) { give(box); return 'wait'; }
-    if (!button) return 'none';
+    // No +, or pressing it did nothing: the file box it would have opened. Not for a story, which must not become a post.
+    if (!story && boxes.length && (!button || presses >= 2)) { give(boxes[0]); return 'wait'; }
+    if (!button) return 'no + button';
     pressed = Date.now(); presses++;
     button.click();
     return 'wait';
@@ -372,7 +472,7 @@
     .filter((e) => !e.closest('main article')).map((e) => e.getAttribute('aria-label')))].filter((n) => n.length < 24).slice(0, 30).join(', ');
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name];
-    history[name] = function () { const r = original.apply(this, arguments); check(); return r; };
+    history[name] = function () { if (name === 'pushState') say('leave ' + location.pathname + location.search); const r = original.apply(this, arguments); check(); return r; };
   }
   addEventListener('popstate', check);
   addEventListener('pageshow', check);

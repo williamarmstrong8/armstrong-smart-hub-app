@@ -30,7 +30,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Scans a page from a book so you can save a quote from it, and scans office snacks and their labels for the diet log.</string>
+	<string>Scans a page from a book so you can save a quote from it, and scans office snacks and their labels for the diet log. Also takes a photo for a new Instagram post.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Lets the hub check what it has already written to Health.</string>
 	<key>NSHealthUpdateUsageDescription</key>
@@ -44,7 +44,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saves a workout's share card to your photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Reads the video part of a Live Photo you pick so it can play as the app's background.</string>
+	<string>Reads the video part of a Live Photo you pick so it can play as the app's background, and shows your photos and albums when you make an Instagram post.</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
