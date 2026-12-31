@@ -66,7 +66,7 @@
     // The app draws the header on Home, over this space.
     if (o.header && path === '/') more += 'body{padding-top:' + o.header + 'px!important}[data-hub-head]{display:none!important}';
     if (/^\/direct\/inbox/.test(path)) {
-      more += '[data-hub-back]{visibility:hidden!important}@keyframes hub-up{to{transform:translateY(calc(-1*var(--hub-room)))}}'
+      more += '[data-hub-loose]{position:static!important}[data-hub-back]{visibility:hidden!important}@keyframes hub-up{to{transform:translateY(calc(-1*var(--hub-room)))}}'
         + '[data-hub-inbox]{timeline-scope:--hub-list;overflow:clip!important}[data-hub-branch]{margin-top:calc(-1*var(--hub-room))!important}'
         + '[data-hub-list]{scroll-timeline:--hub-list block;padding-top:var(--hub-room)!important;box-sizing:border-box!important}'
         + '[data-hub-title]{position:relative!important;z-index:3;background:rgb(var(--ig-primary-background,12,16,20))!important}'
@@ -160,7 +160,17 @@
     set('keydown', stopKey, true);
   }
 
+  // Whose sign-in this page was loaded with. The other tabs share it, so it can change under a page.
+  let loadedAs = null, toldUser = null;
+  function user() {
+    const id = (document.cookie.match(/(?:^|; )ds_user_id=(\d+)/) || [])[1] || null;
+    loadedAs = loadedAs || id;
+    if (id && id !== toldUser) { toldUser = id; try { webkit.messageHandlers.hub.postMessage('user ' + id); } catch {} }
+    return id;
+  }
+
   function check() {
+    user();
     const path = location.pathname;
     if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     const tried = read('hub.tried', []);
@@ -205,20 +215,20 @@
     return bar || hidden;
   }
 
-  /// A pop-up or a sheet over the page, which the tab bar shouldn't sit on.
+  /// A pop-up over the page, which the tab bar shouldn't sit on.
   function covered() {
-    const seen = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().height > 100;
-    if ([...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].some(seen)) return true;
-    // Not every sheet says it's one, but it floats over the page from outside it.
-    for (const y of [0.5, 0.96]) {
-      for (let e = document.elementFromPoint(innerWidth / 2, innerHeight * y); e && e !== document.body; e = e.parentElement) {
-        if (e.matches('main,article,[data-hub-nav]')) break;
+    const points = [0.5, 0.96].map((y) => document.elementFromPoint(innerWidth / 2, innerHeight * y));
+    if (points.some((e) => e && e.closest('[role="dialog"]'))) return true;
+    // The account switcher doesn't always say it's one. Only looked for on your profile: other pages, like the inbox,
+    // are themselves drawn in ways that look like a sheet.
+    if (place(location.pathname, read('hub.me', null)) !== 'profile') return false;
+    for (let e of points) {
+      for (; e && e !== document.body && !e.matches('main,article,[data-hub-nav]'); e = e.parentElement) {
         const b = getComputedStyle(e).position === 'fixed' && !e.querySelector('main') && e.getBoundingClientRect();
         if (b && b.width > innerWidth * 0.8 && b.height > innerHeight * 0.25) return true;
       }
     }
-    // The account switcher, by what's in it.
-    return place(location.pathname, read('hub.me', null)) === 'profile' && [...document.querySelectorAll('button,[role="button"],[role="menuitem"],a')]
+    return [...document.querySelectorAll('button,[role="button"],[role="menuitem"],a')]
       .some((e) => /^(switch accounts?|add account|add instagram account|log into (an )?existing account|create new account)$/i.test(e.textContent.trim()) && e.checkVisibility());
   }
 
@@ -234,15 +244,22 @@
 
   /// Lets the inbox's notes and search scroll away with the conversations, as in the app. The site scrolls only the list,
   /// so the list is stretched up behind them, with room at its top, and they move up as it scrolls.
+  let mover = null;
   function unstick() {
-    const row = document.querySelector('a[href^="/direct/t/"],[role="listitem"]') || document.querySelector('main [role="list"],main [role="listbox"]');
-    let list = document.querySelector('[data-hub-list]');
-    for (let e = row; e && !list && e !== document.body; e = e.parentElement) {
+    const title = (e) => e.offsetHeight < 80 && !!e.querySelector('svg[aria-label="New message"],svg[aria-label="Back"],[data-hub-back],h1');
+    // Anything above the conversations that's pinned to the top is let go.
+    for (const y of [70, 110, 150, 190, 230, 270]) {
+      for (let e = document.elementFromPoint(innerWidth / 2, y); e && e !== document.body; e = e.parentElement) {
+        if (e.offsetHeight < innerHeight * 0.6 && getComputedStyle(e).position === 'sticky' && !title(e)) e.setAttribute('data-hub-loose', '');
+      }
+    }
+    // The list is whatever scrolled last, or what's under the lower half of the screen.
+    let list = document.querySelector('[data-hub-list]') || (mover && mover.isConnected ? mover : null);
+    for (let e = document.elementFromPoint(innerWidth / 2, innerHeight * 0.65); e && !list && e !== document.body; e = e.parentElement) {
       if (/auto|scroll/.test(getComputedStyle(e).overflowY) && e.clientHeight > innerHeight * 0.3) list = e;
     }
     if (!list) return;
     // The nearest level with something above the list. The strip with the title and the pencil stays.
-    const title = (e) => e.offsetHeight < 80 && !!e.querySelector('svg[aria-label="New message"],svg[aria-label="Back"],[data-hub-back],h1');
     let branch = list, tops = [];
     while (branch.parentElement && !branch.matches('main') && branch.parentElement !== document.body) {
       tops = [...branch.parentElement.children].slice(0, [...branch.parentElement.children].indexOf(branch))
@@ -344,6 +361,9 @@
       const m = a.getAttribute('href').match(/^\/([\w.]+)\/$/), img = a.querySelector('img');
       if (m && img && !['explore', 'reels', 'direct'].includes(m[1])) { me = m[1]; face = img.src; }
     }
+    // A page from before the account changed doesn't get a say in whose this is.
+    const now = user();
+    if (now && now !== loadedAs) return;
     if (me) write('hub.me', me);
     // "Open app" is a link on some phones and a plain button on iPhone, where only its words give it away.
     for (const a of document.querySelectorAll('a,button,[role="button"]')) {
@@ -468,6 +488,15 @@
     return mine || all ? JSON.stringify({ people: merge(mine, all, q).slice(0, 50), everyone: !!all }) : null;
   };
 
+  /// Your username, asked for in case the page showing doesn't have the site's bar to read it from.
+  root.__hubMe = async () => {
+    const id = user();
+    const info = id && await ask('/api/v1/users/' + id + '/info/');
+    if (info && info.user && info.user.username) return info.user.username;
+    const form = await ask('/api/v1/accounts/edit/web_form_data/');
+    return (form && form.form_data && form.form_data.username) || null;
+  };
+
   /// A page of someone's posts, newest first, or null. `next` asks for the page after.
   root.__hubPosts = async (username, id, next) => {
     const r = await ask('/api/v1/feed/user/' + (id ? id + '/' : username + '/username/') + '?count=24' + (next ? '&max_id=' + encodeURIComponent(next) : ''));
@@ -530,6 +559,25 @@
     button.click();
     return 'wait';
   };
+  /// How the page is built, without anything it says: for matching the app's changes to Instagram's layout.
+  root.__hubLayout = () => {
+    const out = [location.pathname.split('/').slice(0, 3).join('/') + ' ' + innerWidth + 'x' + innerHeight + ' page ' + document.scrollingElement.scrollHeight];
+    const walk = (e, depth) => {
+      if (out.length > 260 || depth > 40) return;
+      const b = e.getBoundingClientRect(), c = getComputedStyle(e);
+      if (b.width < 2 || b.height < 2 || c.display === 'none') return;
+      const marks = [...e.attributes].filter((a) => /^data-hub/.test(a.name)).map((a) => a.name.slice(9));
+      const scrolls = /auto|scroll/.test(c.overflowY) ? ' scrolls' + e.scrollHeight : '';
+      const role = e.getAttribute('role') ? ' ' + e.getAttribute('role') : '';
+      const plainBox = e.childElementCount === 1 && c.position === 'static' && !scrolls && !role && !marks.length;
+      if (!plainBox) out.push(' '.repeat(depth) + e.tagName.toLowerCase() + role + ' ' + [b.x, b.y, b.width, b.height].map(Math.round).join(',')
+        + (c.position === 'static' ? '' : ' ' + c.position) + scrolls + (marks.length ? ' [' + marks + ']' : ''));
+      // Conversations are all alike, so a few are enough.
+      if (e.tagName.toLowerCase() !== 'svg') [...e.children].slice(0, 6).forEach((k) => walk(k, plainBox ? depth : depth + 1));
+    };
+    walk(document.body, 0);
+    return out.join('\n');
+  };
   /// The names of the buttons on the page, for finding out what Instagram calls the + now.
   root.__hubNames = () => [...new Set([...document.querySelectorAll('svg[aria-label],button[aria-label],[role="button"][aria-label]')]
     .filter((e) => !e.closest('main article')).map((e) => e.getAttribute('aria-label')))].filter((n) => n.length < 24).slice(0, 30).join(', ');
@@ -540,6 +588,12 @@
   addEventListener('popstate', check);
   addEventListener('pageshow', check);
   addEventListener('DOMContentLoaded', check);
-  addEventListener('scroll', () => { scrolled = Date.now(); }, { capture: true, passive: true });
+  addEventListener('scroll', (e) => {
+    scrolled = Date.now();
+    const t = e.target;
+    if (mover === t || t.nodeType !== 1 || !/^\/direct\/inbox/.test(location.pathname) || t.clientHeight < innerHeight * 0.3 || t.scrollTop <= 0) return;
+    mover = t;
+    unstick();
+  }, { capture: true, passive: true });
   check();
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -182,24 +182,19 @@ private struct InstagramBrowser: View {
         .accessibilityLabel(name)
     }
 
-    /// New post sits in the middle, except on Home, which has it in the header.
+    /// New post sits in the middle, on every tab.
     private var bar: some View {
         HStack(spacing: 0) {
             tab(.home, "Home", tabs.tab == .home ? "house.fill" : "house")
             tab(.messages, "Messages", tabs.tab == .messages ? "paperplane.fill" : "paperplane", badge: tabs.account.unread)
-            // Always there, just closed up on Home, so it can't go missing between tabs.
             Button { taps += 1; posting = true } label: { slot(nil) { Image(systemName: "plus.app").font(.system(size: 22, weight: .medium)) } }
                 .accessibilityLabel("New post")
-                .frame(maxWidth: tabs.tab == .home ? 0 : .infinity)
-                .opacity(tabs.tab == .home ? 0 : 1)
-                .clipped()
-                .disabled(tabs.tab == .home)
-                .accessibilityHidden(tabs.tab == .home)
             tab(.search, "Search", "magnifyingglass")
             Button { taps += 1; tabs.go(.profile) } label: { slot(.profile) { InstagramFace(url: tabs.account.face, size: 26) } }
                 .accessibilityLabel("Profile")
                 .contextMenu {
                     Button("Reload", systemImage: "arrow.clockwise") { tabs.showing?.web.reload() }
+                    Button("Copy page layout", systemImage: "doc.on.doc") { tabs.copyLayout() }
                     Button("Close Instagram", systemImage: "xmark") { close() }
                 }
         }
@@ -500,6 +495,12 @@ final class InstagramAccount {
     var me = BrickEngine.defaults.string(forKey: "brick.instagram.me") {
         didSet { if me != oldValue { BrickEngine.defaults.set(me, forKey: "brick.instagram.me") } }
     }
+    /// The number Instagram knows you by, from the sign-in the pages share.
+    @ObservationIgnored var id = BrickEngine.defaults.string(forKey: "brick.instagram.id") {
+        didSet { if id != oldValue { BrickEngine.defaults.set(id, forKey: "brick.instagram.id") } }
+    }
+    /// `me` has been checked against `id`.
+    var known = false
     var signedIn = true
     var unread = 0
     var face: URL?
@@ -529,6 +530,9 @@ final class InstagramTabs {
     private(set) var sending: InstagramSite?
     @ObservationIgnored private var loading: Task<Void, Never>?
 
+    /// Whose Instagram has been showing since it was opened.
+    @ObservationIgnored private var current: String?
+
     init(hides: InstagramHides) { self.hides = hides }
 
     /// The site's page that's showing. Nil for the app's own.
@@ -542,7 +546,13 @@ final class InstagramTabs {
         let home = site(.home)
         loading = Task {
             // The others wait for Home, and for signing in.
-            while !(home.ready && account.isIn) {
+            var asked = 0
+            while !(home.ready && account.isIn && account.known) {
+                asked += 1
+                if home.ready, account.signedIn, !account.known, asked % 8 == 0, let name = await ask("return await __hubMe()", [:]), !Task.isCancelled {
+                    account.me = name
+                    account.known = true
+                }
                 try? await Task.sleep(for: .milliseconds(300))
                 if Task.isCancelled { return }
             }
@@ -552,6 +562,44 @@ final class InstagramTabs {
             _ = site(.profile)
             await library.warm()
         }
+    }
+
+    /// A page says who is signed in. A different account means every page is out of date: they'd each go on as the old
+    /// one, and their replies would even switch it back. So all of them go, and Home opens again as the new one.
+    private func signedIn(as id: String) {
+        guard id != current else { return }
+        let switched = current != nil
+        current = id
+        // The first time, there's a name saved but no number to check it against, so it's believed.
+        if account.id == id || (account.id == nil && account.me != nil) {
+            account.id = id
+            account.known = account.me != nil
+        } else {
+            account.id = id
+            account.me = nil
+            account.face = nil
+            account.unread = 0
+            account.known = false
+        }
+        guard switched else { return }
+        loading?.cancel()
+        for site in Array(sites.values) + over.values.joined().compactMap(\.site) + [sending].compactMap({ $0 }) { site.end() }
+        sites = [:]
+        over = [:]
+        sending = nil
+        tab = .home
+        loading = Task {
+            // Lets the old pages' last requests finish, so they can't sign the old account back in.
+            try? await Task.sleep(for: .seconds(1))
+            if Task.isCancelled { return }
+            loading = nil
+            start()
+        }
+    }
+
+    func copyLayout() {
+        guard let web = showing?.web else { return }
+        Task { UIPasteboard.general.string = (try? await web.evaluateJavaScript("window.__hubLayout ? __hubLayout() : ''")) as? String }
     }
 
     @discardableResult
@@ -566,6 +614,7 @@ final class InstagramTabs {
 
     private func wire(_ site: InstagramSite, _ tab: InstagramTab) {
         site.onEnded = { [weak self, weak site] in if self?.showing === site { site?.wake() } }
+        site.onUser = { [weak self] id in self?.signedIn(as: id) }
         site.onPost = { [weak self] username, code in
             guard let self else { return }
             slide(.feed(InstagramFeed(username: username, start: code, tabs: self)), over: tab)
@@ -583,7 +632,8 @@ final class InstagramTabs {
 
     /// Shows a tab. Tapped again, it closes what's over it, then goes back to its first page, then to the top.
     func go(_ target: InstagramTab) {
-        if target != .search { site(target) }
+        // Your profile's address isn't known for a moment after switching accounts. `start` opens it then.
+        if target != .search, target != .profile || account.known { site(target) }
         guard target == tab else {
             showing?.web.pauseAllMediaPlayback()
             tab = target
@@ -679,6 +729,9 @@ final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     /// For a page slid over another: takes it away, sliding unless a swipe already did.
     @ObservationIgnored var onBack: ((Bool) -> Void)?
     /// A post tapped on a profile: whose, and which.
+    /// Who is signed in, by number.
+    @ObservationIgnored var onUser: ((String) -> Void)?
+    @ObservationIgnored private var over = false
     @ObservationIgnored var onPost: ((String, String) -> Void)?
 
     // The swipe back. The website draws the page before again from nothing, so a picture of it stands in till it has.
@@ -811,20 +864,21 @@ final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         struct News: Decodable { var tab: String; var signedIn, bar, ready, create: Bool; var me, face: String?; var unread: Int; var path: String }
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host.hasSuffix("instagram.com"),
-              let text = message.body as? String else { return }
+              !over, let text = message.body as? String else { return }
         if text == "back" {
             if web.canGoBack { web.goBack() } else { onBack?(true) }
             return
         }
         let words = text.split(separator: " ").map(String.init)
         if text == "share" { shareProfile(); return }
+        if words.count == 2, words[0] == "user" { onUser?(words[1]); return }
         if words.count == 2, words[0] == "leave" { keepShot(words[1]); return }
         if words.count == 3, words[0] == "post" { onPost?(words[1], words[2]); return }
         guard let news = try? JSONDecoder().decode(News.self, from: Data(text.utf8)) else { return }
         // Home is where signing in and out happens.
         if kind == .home { account.signedIn = news.signedIn }
         if news.bar { account.unread = news.unread }
-        if let name = news.me { account.me = name }
+        if let name = news.me { account.me = name; account.known = true }
         if account.face == nil, let url = news.face.flatMap(URL.init(string:)), url.scheme == "https" { account.face = url }
         let now = Place(rawValue: news.tab) ?? .other
         if place != now { place = now }
@@ -837,6 +891,14 @@ final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                 returned()
             }
         }
+    }
+
+    /// Stops the page for good.
+    func end() {
+        over = true
+        web.stopLoading()
+        web.configuration.userContentController.removeAllScriptMessageHandlers()
+        web.load(URLRequest(url: URL(string: "about:blank")!))
     }
 
     /// Your profile's address, in the usual share sheet.
