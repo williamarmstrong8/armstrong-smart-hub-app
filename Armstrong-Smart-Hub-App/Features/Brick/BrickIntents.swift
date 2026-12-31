@@ -123,6 +123,20 @@ struct ToggleDumbPhoneIntent: AppIntent {
     }
 }
 
+/// Instagram without Reels (InstagramPage.swift), for a Home Screen icon of its own.
+struct OpenInstagramIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open Instagram without Reels"
+    static let description = IntentDescription("Opens the Brick's Instagram page.")
+    static let openAppWhenRun = true
+
+    init() {}
+
+    @MainActor func perform() async throws -> some IntentResult {
+        await InstagramLauncher.shared.openWhenReady()
+        return .result()
+    }
+}
+
 struct BrickShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: TapBrickTagIntent(),
@@ -138,6 +152,10 @@ struct BrickShortcuts: AppShortcutsProvider {
                     phrases: ["Toggle Dumb Phone in \(.applicationName)", "Dumb Phone in \(.applicationName)"],
                     shortTitle: "Dumb Phone",
                     systemImageName: "candybarphone")
+        AppShortcut(intent: OpenInstagramIntent(),
+                    phrases: ["Open Instagram in \(.applicationName)"],
+                    shortTitle: "Instagram, no Reels",
+                    systemImageName: "camera")
     }
 }
 #endif

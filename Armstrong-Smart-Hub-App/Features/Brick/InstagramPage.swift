@@ -21,7 +21,6 @@ struct InstagramHides: Codable, Equatable {
 struct InstagramPage: View {
     let store: BrickStore
     @State private var hides = InstagramHides.saved
-    @State private var isOpen = false
 
     var body: some View {
         BrickPage(title: "Instagram") {
@@ -30,7 +29,7 @@ struct InstagramPage: View {
                     .font(.system(size: 17)).foregroundStyle(BrickLook.soft)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            BrickGlassButton(title: "Open Instagram") { isOpen = true }
+            BrickGlassButton(title: "Open Instagram") { InstagramLauncher.shared.open() }
             BrickCard {
                 toggle(\.reels, "Hide Reels", "The Reels tab, reels in the feed and on profiles. One sent in a message still opens, by itself.")
                 BrickDivider().padding(.vertical, 18)
@@ -42,8 +41,15 @@ struct InstagramPage: View {
             }
             Takeaway(text: "Add the Instagram app to a mode's blocked apps, so this is the only way in. While bricked, these can be turned on but not off.")
                 .padding(.horizontal, 4)
+            BrickCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Give it its own icon").font(.system(size: 18))
+                    Text("In Shortcuts, tap + and add Open Instagram without Reels. Then Share → Add to Home Screen, name it Instagram and pick a picture for the icon.")
+                        .font(.system(size: 15)).foregroundStyle(BrickLook.soft)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
-        .fullScreenCover(isPresented: $isOpen) { InstagramBrowser(hides: hides) }
     }
 
     private func toggle(_ key: WritableKeyPath<InstagramHides, Bool>, _ title: String, _ detail: String) -> some View {
@@ -58,12 +64,49 @@ struct InstagramPage: View {
     }
 }
 
+/// Puts Instagram over whatever the app is showing, from the Brick's page or a Home Screen shortcut.
+/// UIKit, because a SwiftUI cover can't open while another page's sheet or cover is up.
+@MainActor
+final class InstagramLauncher {
+    static let shared = InstagramLauncher()
+    private weak var shown: UIViewController?
+
+    /// False when there's no window to show it in yet.
+    @discardableResult
+    func open() -> Bool {
+        if shown?.presentingViewController != nil { return true }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }),
+              var top = scene.keyWindow?.rootViewController else { return false }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        guard !top.isBeingPresented else { return false }
+        let page = UIHostingController(rootView: InstagramBrowser(hides: .saved) { [weak self] in
+            self?.shown?.presentingViewController?.dismiss(animated: true)
+        })
+        page.modalPresentationStyle = .fullScreen
+        shown = page
+        top.present(page, animated: false)
+        return true
+    }
+
+    /// A shortcut can run a moment before the app's window is ready.
+    func openWhenReady() async {
+        for _ in 0..<50 {
+            if open() { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+}
+
 /// The site, full screen, with a way back and out.
 private struct InstagramBrowser: View {
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State private var site: InstagramSite
 
-    init(hides: InstagramHides) { _site = State(initialValue: InstagramSite(hides: hides)) }
+    init(hides: InstagramHides, close: @escaping () -> Void) {
+        self.close = close
+        _site = State(initialValue: InstagramSite(hides: hides))
+    }
 
     var body: some View {
         NavigationStack {
@@ -87,7 +130,7 @@ private struct InstagramBrowser: View {
                             .disabled(!site.canGoBack)
                         Button("Reload", systemImage: "arrow.clockwise") { site.reload() }
                     }
-                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { close() } }
                 }
         }
         .onAppear { site.open() }
@@ -130,6 +173,7 @@ private final class InstagramSite: NSObject, WKNavigationDelegate, WKUIDelegate 
         super.init()
         web.navigationDelegate = self
         web.uiDelegate = self
+        web.allowsBackForwardNavigationGestures = true
         watch = web.observe(\.canGoBack) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
