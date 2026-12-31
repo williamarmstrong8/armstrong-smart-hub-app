@@ -1,0 +1,90 @@
+// Runs on instagram.com inside the Brick's Instagram page, before the site's own code.
+// It goes by page addresses, not the site's class names, which change every week.
+// The app sets window.__hubInstagram to the switches first. Checked by tests/instagram-filter.test.js.
+(function (root) {
+  'use strict';
+
+  /// The one reel an address points at: /reel/ID, /reels/ID or /name/reel/ID.
+  function reelID(path) {
+    const m = path.match(/^(?:\/[^/]+)?\/reels?\/([\w-]{5,})\/?$/);
+    return m && m[1] !== 'audio' ? m[1] : null;
+  }
+
+  /// What to do at an address. `from` is the address before it, `tried` the reels already sent to their post page.
+  /// `to` is where to go instead; `lock` stops scrolling, so one reel can't lead to the next.
+  function decide(path, search, o, from, tried, signedIn) {
+    if (o.reels) {
+      const id = reelID(path);
+      if (id) {
+        const before = from && reelID(from);
+        if (before && before !== id) return { to: from, lock: true };
+        // A post page has no next reel. If Instagram sends it back here, it stays, locked.
+        return tried.includes(id) ? { to: null, lock: true } : { to: '/p/' + id + '/', lock: true, tried: id };
+      }
+      if (/^\/reels(\/|$)/.test(path)) return { to: '/', lock: true };
+      const tab = path.match(/^\/([^/]+)\/reels\/?$/);
+      if (tab) return { to: '/' + tab[1] + '/', lock: false };
+    }
+    // Instagram's own Following feed: only accounts you follow, newest first.
+    if (o.suggested && !o.feed && signedIn && path === '/' && !/[?&]variant=/.test(search)) {
+      return { to: '/?variant=following', lock: false };
+    }
+    return { to: null, lock: false };
+  }
+
+  /// The styles for an address. Messages are left alone, so a reel a friend sends still shows.
+  function css(path, o) {
+    const hide = [];
+    if (o.reels) {
+      hide.push('a[href="/reels/"]', 'a[href^="/reels/?"]');
+      if (!path.startsWith('/direct')) hide.push('a[href*="/reel/"]', 'a[href*="/reels/"]');
+      if (path === '/') hide.push('article:has(a[href*="/reel/"])', 'article:has(a[href*="/reels/"])');
+    }
+    if (o.feed && path === '/') hide.push('main article');
+    // The search box lives on the Explore page, so only its grid goes.
+    if (o.explore && /^\/explore\/?$/.test(path)) hide.push('main a[href*="/p/"]', 'main a[href*="/reel/"]');
+    return hide.length ? hide.join(',') + '{display:none!important}' : '';
+  }
+
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { reelID, decide, css }; return; }
+  if (!/(^|\.)instagram\.com$/.test(location.hostname) || root.__hubInstagramOn) return;
+  root.__hubInstagramOn = true;
+
+  const o = root.__hubInstagram || { reels: true, explore: true, suggested: true, feed: false };
+  const sheet = new CSSStyleSheet();
+  let from = null, locked = false;
+
+  const read = (k, none) => { try { return JSON.parse(sessionStorage.getItem(k)) || none; } catch { return none; } };
+  const write = (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+  function check() {
+    const path = location.pathname;
+    if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    const tried = read('hub.tried', []);
+    const d = decide(path, location.search, o, from, tried, /(^|; )ds_user_id=/.test(document.cookie));
+    sheet.replaceSync(css(path, o));
+    locked = d.lock;
+    if (d.tried) write('hub.tried', [...tried, d.tried].slice(-200));
+    if (d.to) {
+      // If Instagram keeps undoing the same move, stop after one, rather than reload forever.
+      const last = read('hub.moved', {});
+      if (last.to === d.to && Date.now() - last.at < 5000) { from = path; return; }
+      write('hub.moved', { to: d.to, at: Date.now() });
+      location.replace(d.to);
+      return;
+    }
+    from = path;
+  }
+
+  for (const name of ['pushState', 'replaceState']) {
+    const original = history[name];
+    history[name] = function () { const r = original.apply(this, arguments); check(); return r; };
+  }
+  addEventListener('popstate', check);
+  addEventListener('pageshow', check);
+  const stop = (e) => { if (locked) { e.preventDefault(); e.stopImmediatePropagation(); } };
+  addEventListener('touchmove', stop, { capture: true, passive: false });
+  addEventListener('wheel', stop, { capture: true, passive: false });
+  addEventListener('keydown', (e) => { if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'].includes(e.key)) stop(e); }, true);
+  check();
+})(typeof window !== 'undefined' ? window : globalThis);
